@@ -771,8 +771,23 @@ async fn discord_presence_requires_opt_in_and_persists_only_on_the_desktop() {
     let mut server = Bside::server("discord-server").await;
     assert_eq!(server.get(path).await, (StatusCode::OK, Value::Null));
     assert_eq!(
-        server.json(Method::PUT, path, settings).await.0,
+        server.json(Method::PUT, path, settings.clone()).await.0,
         StatusCode::METHOD_NOT_ALLOWED
     );
+
+    // Connecting the desktop app to a remote server keeps Discord Rich Presence available locally.
+    app.start_app().await;
+    app.connect_to(&server).await;
+    assert_eq!(app.get(path).await, (StatusCode::OK, settings.clone()));
+    settings["enabled"] = json!(true);
+    assert_eq!(
+        app.json(Method::PUT, path, settings.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(app.get("/api/discord/preview").await.0, StatusCode::OK);
+    app.stop().await;
+    app.start_app().await;
+    assert_eq!(app.get(path).await, (StatusCode::OK, settings));
+    app.stop().await;
     server.stop().await;
 }

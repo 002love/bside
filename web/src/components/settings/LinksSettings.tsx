@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { LinkMap, type LinkRoute } from '@/components/settings/LinkMap';
+import { JamProtocolLabel } from '@/components/jam/JamProtocolBadge';
 import { AddressRow, Pick } from '@/components/settings/fields';
 import { SettingsGroup, SettingsHint } from '@/components/settings/primitives';
 import { SettingsScene } from '@/components/settings/SettingsScene';
@@ -113,7 +114,7 @@ function LoadedLinks({
               title: 'README cards',
               from: 'GitHub',
               route: cardsRoute(data, relay),
-              label: 'Choose in Cards',
+              label: 'Choose in Share',
               onAction: onOpenCards,
             },
           ]}
@@ -128,13 +129,15 @@ function LoadedLinks({
             options={[
               {
                 value: 'bside',
-                label: 'bside Jam',
+                label: <JamProtocolLabel protocol="bside" />,
+                ariaLabel: 'bside Jam',
                 disabled: !canStartBside,
                 title: canStartBside ? undefined : 'Needs a relay address',
               },
               {
                 value: 'spotify',
-                label: 'Spotify Jam',
+                label: <JamProtocolLabel protocol="spotify" />,
+                ariaLabel: 'Spotify Jam',
                 disabled: !canStartSpotify,
                 title: canStartSpotify ? undefined : 'Needs an active Spotify session',
               },

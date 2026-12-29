@@ -28,6 +28,20 @@ interface AnchoredState {
   receivedAtMs: number;
 }
 
+type StateListener = (next: SleepTimerState) => void;
+const stateListeners = new Set<StateListener>();
+
+function broadcastState(next: SleepTimerState) {
+  for (const listener of stateListeners) {
+    listener(next);
+  }
+}
+
+export interface UseSleepTimerOptions {
+  /** Fetch the current state immediately on mount (default true). Pass false for passive listeners. */
+  fetchOnMount?: boolean;
+}
+
 function computeRemainingMs(
   anchored: AnchoredState | null,
   nowMs: number,
@@ -47,7 +61,11 @@ function computeRemainingMs(
   return null;
 }
 
-export function useSleepTimer(enabled = true): UseSleepTimerResult {
+export function useSleepTimer(
+  enabled = true,
+  options?: UseSleepTimerOptions,
+): UseSleepTimerResult {
+  const fetchOnMount = options?.fetchOnMount ?? true;
   const [anchored, setAnchored] = useState<AnchoredState | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<PlaybackApiError | null>(null);
@@ -63,26 +81,27 @@ export function useSleepTimer(enabled = true): UseSleepTimerResult {
     try {
       const next = await getSleepTimerState();
       if (isSleepTimerState(next)) {
-        applyState(next);
+        broadcastState(next);
       }
     } catch {
       // Initial/background fetch failures will recover on SSE reconnect.
     }
-  }, [applyState]);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
-    void refresh();
-    return listenToServer({
+    stateListeners.add(applyState);
+    if (fetchOnMount) void refresh();
+    const unlisten = listenToServer({
       onOpen: () => {
-        void refresh();
+        if (fetchOnMount) void refresh();
       },
       on: {
         sleep_timer: (raw) => {
           try {
             const parsed: unknown = JSON.parse(raw);
             if (isSleepTimerState(parsed)) {
-              applyState(parsed);
+              broadcastState(parsed);
               setError(null);
             }
           } catch {
@@ -91,7 +110,11 @@ export function useSleepTimer(enabled = true): UseSleepTimerResult {
         },
       },
     });
-  }, [enabled, refresh, applyState]);
+    return () => {
+      stateListeners.delete(applyState);
+      unlisten();
+    };
+  }, [enabled, fetchOnMount, refresh, applyState]);
 
   const state = anchored?.state ?? null;
   const shouldTick = Boolean(enabled && state?.active && state.mode === 'duration');
@@ -142,7 +165,7 @@ export function useSleepTimer(enabled = true): UseSleepTimerResult {
       setError(null);
       try {
         const next = await action();
-        applyState(next);
+        broadcastState(next);
         return next;
       } catch (err) {
         setError(toPlaybackApiError(err));

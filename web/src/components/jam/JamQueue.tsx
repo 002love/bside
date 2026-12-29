@@ -342,6 +342,66 @@ function SongRow({
         <div className="flex min-w-0 flex-1 items-center gap-3.5">{trackContent}</div>
       )}
       <div className="relative z-[1] flex shrink-0 items-center gap-2.5">
+        {song.is_pick && (
+          <span title="Picked by Smart Shuffle" className="shrink-0 text-[var(--ink-muted)]">
+            <PickIcon className="h-[18px] w-[18px]" />
+            <span className="sr-only">Picked by Smart Shuffle</span>
+          </span>
+        )}
+        {/* With a pointer the buttons take the place of who added it, in the same cell, so the
+            plus never moves. A finger needs them all the time, next to it. */}
+        <div className="grid items-center justify-items-end [@media(hover:none)]:flex [@media(hover:none)]:gap-1">
+          {(isQueued || song.added_by) && (
+            <div
+              className={cn(
+                'flex items-center [grid-area:1/1]',
+                hasActions &&
+                  'transition-opacity [@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0',
+              )}
+            >
+              {song.added_by ? (
+                <AddedBy
+                  name={song.added_by}
+                  imageUrl={faceUrl}
+                  isYou={song.is_mine}
+                  className="max-w-none"
+                />
+              ) : (
+                <span title="Added by hand" className="shrink-0 text-[var(--ink-secondary)]">
+                  <ListMusic aria-hidden="true" className="size-4" />
+                  <span className="sr-only">Added by hand</span>
+                </span>
+              )}
+            </div>
+          )}
+          {hasActions && (
+            <div className="flex items-center opacity-0 transition-opacity [grid-area:1/1] group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+              {onRemove && (
+                <button
+                  type="button"
+                  onClick={onRemove}
+                  aria-label={`Remove ${song.name}`}
+                  title="Remove"
+                  className={ICON_BUTTON}
+                >
+                  <X className="h-[18px] w-[18px]" />
+                </button>
+              )}
+              {canMove && (
+                <button
+                  type="button"
+                  onPointerDown={(event) => drag.start(event)}
+                  onKeyDown={handleKey}
+                  aria-label={`Move ${song.name}. Use the arrow keys.`}
+                  title="Drag to move"
+                  className={`${ICON_BUTTON} touch-none cursor-grab active:cursor-grabbing`}
+                >
+                  <GripVertical className="h-[18px] w-[18px]" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
         <RowSaveButton
           song={{
             uri: song.uri,
@@ -350,66 +410,7 @@ function SongRow({
             coverUrl: song.cover_url,
           }}
         />
-        {song.is_pick && (
-          <span title="Picked by Smart Shuffle" className="shrink-0 text-[var(--ink-muted)]">
-            <PickIcon className="h-[18px] w-[18px]" />
-            <span className="sr-only">Picked by Smart Shuffle</span>
-          </span>
-        )}
-        {isQueued && !song.added_by && (
-          <span
-            title="Added by hand"
-            className={cn(
-              'shrink-0 text-[var(--ink-secondary)] transition-opacity',
-              hasActions &&
-                '[@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0',
-            )}
-          >
-            <ListMusic aria-hidden="true" className="size-4" />
-            <span className="sr-only">Added by hand</span>
-          </span>
-        )}
-        {song.added_by && (
-          <AddedBy
-            name={song.added_by}
-            imageUrl={faceUrl}
-            isYou={song.is_mine}
-            className={cn(
-              'max-w-none transition-opacity',
-              hasActions &&
-                '[@media(hover:hover)]:group-focus-within:opacity-0 [@media(hover:hover)]:group-hover:opacity-0',
-            )}
-          />
-        )}
       </div>
-      {/* With a pointer they take the place of the name. A finger needs them all the time. */}
-      {hasActions && (
-        <div className="absolute inset-y-0 right-0 z-[2] flex shrink-0 items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:-mr-2 [@media(hover:none)]:-ml-2 [@media(hover:none)]:opacity-100">
-          {onRemove && (
-            <button
-              type="button"
-              onClick={onRemove}
-              aria-label={`Remove ${song.name}`}
-              title="Remove"
-              className={ICON_BUTTON}
-            >
-              <X className="h-[18px] w-[18px]" />
-            </button>
-          )}
-          {canMove && (
-            <button
-              type="button"
-              onPointerDown={(event) => drag.start(event)}
-              onKeyDown={handleKey}
-              aria-label={`Move ${song.name}. Use the arrow keys.`}
-              title="Drag to move"
-              className={`${ICON_BUTTON} touch-none cursor-grab active:cursor-grabbing`}
-            >
-              <GripVertical className="h-[18px] w-[18px]" />
-            </button>
-          )}
-        </div>
-      )}
     </Reorder.Item>
   );
 }

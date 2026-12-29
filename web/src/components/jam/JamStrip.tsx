@@ -1,10 +1,10 @@
-import { AudioLines, Disc3 } from 'lucide-react';
+import { Disc3 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { JamProtocolBadge } from '@/components/jam/JamProtocolBadge';
+import { JamProtocolMark } from '@/components/jam/JamProtocolBadge';
 import { SyncIcon } from '@/components/playerIcons';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import type { UseJamResult } from '@/hooks/useJam';
-import { activeJamProtocol, jamStatus } from '@/lib/jamApi';
+import { activeJamProtocol, jamProtocolLabel, jamStatus } from '@/lib/jamApi';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { cn } from '@/lib/utils';
 import type { JamState } from '@/types/jam';
@@ -74,18 +74,14 @@ export function JamStrip({
             FOCUS_RING,
           )}
         >
+          {/* The logo says which Jam it is, where the cover is in the row below. */}
           <span className="flex w-12 shrink-0 justify-center @dock/bar:w-14">
-            <AudioLines
-              aria-hidden="true"
-              className="h-5 w-5"
-              strokeWidth={2.25}
-              style={{ color: accent }}
-            />
+            <JamProtocolMark protocol={protocol} size={22} />
           </span>
           <span className="min-w-0">
-            <span className="flex items-center gap-2">
-              <span className="truncate font-semibold text-white">{state.name || 'Jam'}</span>
-              <JamProtocolBadge protocol={protocol} size="sm" />
+            <span className="block truncate font-semibold text-white">
+              {state.name || 'Jam'}
+              <span className="sr-only">, {jamProtocolLabel(protocol)}</span>
             </span>
             <span className="block truncate @dock/bar:hidden">{line}</span>
           </span>

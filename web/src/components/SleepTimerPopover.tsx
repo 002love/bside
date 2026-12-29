@@ -22,6 +22,7 @@ export interface SleepTimerPopoverProps {
   onClose: () => void;
   anchorRef: RefObject<HTMLElement | null>;
   sideOffset: number;
+  align?: 'start' | 'end';
   sleepTimer: UseSleepTimerResult;
   hasTrack: boolean;
   accentColor: string;
@@ -32,6 +33,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
   onClose,
   anchorRef,
   sideOffset,
+  align = 'end',
   sleepTimer,
   hasTrack,
   accentColor,
@@ -95,7 +97,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
   };
 
   const rowClass = cn(
-    'tactile-press flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-[8px] px-2.5 text-left text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
+    'tactile-press flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-[10px] px-3 text-left text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
     isPhone ? 'min-h-11 py-2.5 text-[14px]' : 'py-2',
   );
 
@@ -138,8 +140,8 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
                 disabled={sleepTimer.pending}
                 onClick={() => void handleCancel()}
                 className={cn(
-                  'tactile-press shrink-0 cursor-pointer rounded-[8px] px-3 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white disabled:pointer-events-none disabled:opacity-40',
-                  isPhone ? 'min-h-10' : 'h-8',
+                  'tactile-press shrink-0 cursor-pointer rounded-full bg-white/[0.08] px-3.5 text-xs font-medium text-white transition-colors hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:pointer-events-none disabled:opacity-40',
+                  isPhone ? 'h-9' : 'h-8',
                 )}
               >
                 Cancel
@@ -208,7 +210,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
 
         <form
           onSubmit={(event) => void handleCustomSubmit(event)}
-          className="mt-2 flex items-center gap-1.5 border-t border-[var(--hairline)] pt-2.5"
+          className="mt-2 flex items-center gap-2 border-t border-[var(--hairline)] px-1 pt-2.5"
         >
           <input
             type="number"
@@ -223,16 +225,16 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
             placeholder="Custom minutes"
             aria-label="Custom minutes"
             className={cn(
-              'min-w-0 flex-1 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-group)] px-2.5 text-white tabular-nums placeholder:text-[var(--ink-muted)] focus-visible:border-white/30 focus-visible:outline-none',
-              isPhone ? 'h-10 text-[16px]' : 'h-8 text-xs',
+              'min-w-0 flex-1 rounded-full bg-[var(--surface-control)] px-3.5 text-white tabular-nums outline-none transition-shadow placeholder:text-[var(--ink-muted)] focus-visible:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+              isPhone ? 'h-10 px-4 text-[16px]' : 'h-8 text-xs',
             )}
           />
           <button
             type="submit"
             disabled={sleepTimer.pending || customMinutes.trim().length === 0}
             className={cn(
-              'tactile-press shrink-0 cursor-pointer rounded-[8px] bg-white px-3 text-xs font-semibold text-[#09090b] transition-colors hover:bg-[var(--accent-cta-hover)] disabled:pointer-events-none disabled:opacity-40',
-              isPhone ? 'h-10 px-4 text-[14px]' : 'h-8',
+              'tactile-press shrink-0 cursor-pointer rounded-full bg-white px-4 text-xs font-semibold text-[#09090b] transition-colors hover:bg-[var(--accent-cta-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50 disabled:pointer-events-none disabled:opacity-35',
+              isPhone ? 'h-10 px-5 text-[14px]' : 'h-8',
             )}
           >
             Set
@@ -278,7 +280,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
       anchorRef={anchorRef}
       sideOffset={sideOffset}
       preferredWidth={276}
-      align="end"
+      align={align}
       role="dialog"
       aria-label="Sleep timer"
       className="flex flex-col overflow-hidden"

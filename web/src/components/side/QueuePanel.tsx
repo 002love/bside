@@ -15,7 +15,8 @@ import { AudioLines, GripVertical, ListMusic, QrCode, X } from 'lucide-react';
 import { tell } from '@/components/library/edit/notice';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
-import { PickIcon } from '@/components/playerIcons';
+import { PickIcon, SleepTimerIcon } from '@/components/playerIcons';
+import { SleepTimerPopover } from '@/components/SleepTimerPopover';
 import { Caption, EmptyLine, SONG_ROW_PX, Scroller, SongRow } from '@/components/side/parts';
 import { playsFrom } from '@/components/side/playsFrom';
 import { queueLanding, reorderKeys, useQueueDrag } from '@/components/side/queueDrag';
@@ -26,6 +27,9 @@ import { GuestAvatar } from '@/components/party/GuestAvatar';
 import { UserAvatar } from '@/components/UserAvatar';
 import { usePlayerState } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
+import { useSleepTimer } from '@/hooks/useSleepTimer';
+import { useCoverAccent } from '@/lib/extractColor';
+import { formatSleepTimerRemaining } from '@/lib/sleepTimerApi';
 import { unsavedOrder } from '@/lib/songOrders';
 import { cn } from '@/lib/utils';
 import type { PartyHostState, PartyQueueEntry } from '@/types/party';
@@ -41,8 +45,12 @@ export interface QueuePanelProps {
 }
 
 export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelProps) {
-  const { snapshot, queueNext, context, play, refresh, removeFromQueue, clearQueue, moveInQueue } =
+  const { snapshot, track, queueNext, context, play, refresh, removeFromQueue, clearQueue, moveInQueue } =
     usePlayerState();
+  const [sleepTimerOpen, setSleepTimerOpen] = useState(false);
+  const sleepTimer = useSleepTimer(true, { fetchOnMount: sleepTimerOpen });
+  const sleepTimerBtnRef = useRef<HTMLButtonElement>(null);
+  const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
   const { selfUri, open } = useLibraryNav();
   const { avatarMap } = useLibraryPeople();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
@@ -342,7 +350,39 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
             )}
           </RoomButton>
         )}
+        <button
+          ref={sleepTimerBtnRef}
+          type="button"
+          aria-expanded={sleepTimerOpen}
+          onClick={() => setSleepTimerOpen((open) => !open)}
+          className={cn(
+            'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none',
+            sleepTimer.active ? 'text-white' : 'text-[var(--ink-secondary)]',
+          )}
+        >
+          <SleepTimerIcon
+            bold={sleepTimer.active}
+            className="h-4 w-4 shrink-0"
+          />
+          <span className="flex-1">Sleep timer</span>
+          {sleepTimer.active && (
+            <span className="tabular-nums" style={{ color: palette.accent }}>
+              {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+                ? formatSleepTimerRemaining(sleepTimer.remainingMs)
+                : 'End of track'}
+            </span>
+          )}
+        </button>
       </div>
+      <SleepTimerPopover
+        open={sleepTimerOpen}
+        onClose={() => setSleepTimerOpen(false)}
+        anchorRef={sleepTimerBtnRef}
+        sideOffset={8}
+        sleepTimer={sleepTimer}
+        hasTrack={Boolean(track)}
+        accentColor={palette.accent}
+      />
       {contextMenu}
     </>
   );
@@ -537,7 +577,8 @@ const QueueSong = memo(
                 data-row-drag=""
                 aria-hidden="true"
                 title="Drag to reorder"
-                className="relative z-[1] flex w-4 shrink-0 touch-none cursor-grab justify-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] group-hover:text-[var(--ink-secondary)] group-focus-within:text-[var(--ink-secondary)] hover:text-white active:cursor-grabbing [@media(hover:none)]:w-6 [@media(hover:none)]:text-[var(--ink-secondary)]"
+                // Only there under the pointer. Until then it takes no room, like the cross.
+                className="relative z-[1] -ml-2 flex w-0 shrink-0 touch-none cursor-grab justify-center opacity-0 transition-opacity group-hover:ml-0 group-hover:w-4 group-hover:opacity-100 group-focus-within:ml-0 group-focus-within:w-4 group-focus-within:opacity-100 [@media(hover:none)]:ml-0 [@media(hover:none)]:opacity-100 after:absolute after:-inset-x-2 after:-inset-y-3 after:content-[''] group-hover:text-[var(--ink-secondary)] group-focus-within:text-[var(--ink-secondary)] hover:text-white active:cursor-grabbing [@media(hover:none)]:w-6 [@media(hover:none)]:text-[var(--ink-secondary)]"
               >
                 <GripVertical className="h-4 w-4 shrink-0" />
               </span>
