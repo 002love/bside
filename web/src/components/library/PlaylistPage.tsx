@@ -123,7 +123,7 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const [now] = useState(Date.now);
 
   const { isComplete, needAll } = list;
-  const smart = useSmartOrder(uri, list);
+  const smart = useSmartOrder(uri, list, canEdit);
   const isSmart = smart.state === 'new' || smart.state === 'saving';
   const isWaiting = ((effectiveOrder !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
   useEffect(() => {
@@ -298,13 +298,12 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
               {typeof playlist.is_mixed === 'boolean' && (
                 <MixButton playlist={playlist} isMixed={playlist.is_mixed} />
               )}
-              {canEdit && (
-                <SmartOrderButtons
-                  order={smart}
-                  canReorder={hasTuning}
-                  onShow={() => setOrder('own')}
-                />
-              )}
+              <SmartOrderButtons
+                order={smart}
+                canReorder={hasTuning}
+                canSave={canEdit}
+                onShow={() => setOrder('own')}
+              />
               <SongOrderMenu
                 order={effectiveOrder}
                 isLiked={isLiked}
