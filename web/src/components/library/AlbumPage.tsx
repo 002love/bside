@@ -19,6 +19,7 @@ import {
 } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
 import {
+  albumKind,
   playCount,
   playingNow,
   releaseDay,
@@ -95,6 +96,7 @@ function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }
         isGlimpse={isGlimpse}
         line={
           <>
+            {!isGlimpse && `${albumKind(album.kind)} · `}
             {artists.map((artist, index) => (
               <Fragment key={artist.uri || artist.name}>
                 <span className="text-white">

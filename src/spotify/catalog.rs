@@ -488,11 +488,51 @@ pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, S
 
 /// The Made for You page, including playlists the listener has never saved.
 pub async fn made_for_you(session: &Session) -> Result<Vec<PlaylistCard>, ServiceError> {
+    let username = session.username();
+    let mut browse_err = None;
+    match browse_made_for_you(session, "spotify:page:0JQ5DAt0tbjZptfcdMSKl3", &username).await {
+        Ok(mixes) if !mixes.is_empty() => return Ok(mixes),
+        Ok(_) => {
+            match browse_made_for_you(session, "spotify:genre:0JQ5DAt0tbjZptfcdMSKl3", &username)
+                .await
+            {
+                Ok(mixes) if !mixes.is_empty() => return Ok(mixes),
+                Ok(_) => {}
+                Err(err @ ServiceError::Busy(_)) => return Err(err),
+                Err(err) => browse_err = Some(err),
+            }
+        }
+        Err(err @ ServiceError::Busy(_)) => return Err(err),
+        Err(err) => browse_err = Some(err),
+    }
+
+    if let Some(ref err) = browse_err {
+        log::warn!("Made for You browsePage failed ({err}); falling back to playlist search");
+    } else {
+        log::warn!("Made for You browsePage returned no mixes; falling back to playlist search");
+    }
+
+    let fallback = search_made_for_you(session, &username).await;
+    match fallback {
+        Ok(mixes) if !mixes.is_empty() => Ok(mixes),
+        Ok(empty) => match browse_err {
+            Some(err) => Err(err),
+            None => Ok(empty),
+        },
+        Err(err) => Err(browse_err.unwrap_or(err)),
+    }
+}
+
+async fn browse_made_for_you(
+    session: &Session,
+    uri: &str,
+    username: &str,
+) -> Result<Vec<PlaylistCard>, ServiceError> {
     let data = ask(
         session,
         BROWSE,
         json!({
-            "uri": "spotify:page:0JQ5DAt0tbjZptfcdMSKl3",
+            "uri": uri,
             "pagePagination": { "offset": 0, "limit": 10 },
             "sectionPagination": { "offset": 0, "limit": 10 },
             "browseEndUserIntegration": "INTEGRATION_WEB_PLAYER",
@@ -500,15 +540,97 @@ pub async fn made_for_you(session: &Session) -> Result<Vec<PlaylistCard>, Servic
         }),
     )
     .await?;
-    Ok(parse_mixes(&data, &session.username()))
+    Ok(parse_mixes(&data, username))
+}
+
+async fn search_made_for_you(
+    session: &Session,
+    username: &str,
+) -> Result<Vec<PlaylistCard>, ServiceError> {
+    let (daily, weekly, radar) = tokio::join!(
+        ask_search(session, SEARCH_PLAYLISTS, "Daily Mix", 0, 10),
+        ask_search(session, SEARCH_PLAYLISTS, "Discover Weekly", 0, 5),
+        ask_search(session, SEARCH_PLAYLISTS, "Release Radar", 0, 5),
+    );
+    let mut cards = Vec::new();
+    let mut first_err = None;
+    for answer in [weekly, radar, daily] {
+        match answer {
+            Ok(data) => {
+                if let Ok(results) = parse_search(&data, username, 0, 10) {
+                    cards.extend(results.playlists.items);
+                }
+            }
+            Err(err) if first_err.is_none() => first_err = Some(err),
+            Err(_) => {}
+        }
+    }
+    let mixes = filter_personalized_mixes(cards);
+    if mixes.is_empty()
+        && let Some(err) = first_err
+    {
+        return Err(err);
+    }
+    Ok(mixes)
 }
 
 fn parse_mixes(data: &Value, username: &str) -> Vec<PlaylistCard> {
-    let mut seen = HashSet::new();
-    let mut mixes: Vec<_> = items(data, "/browse/sections/items")
+    let sections = items(data, "/browse/sections/items")
         .iter()
+        .chain(items(data, "/browse/sectionContainer/sections/items"));
+    let cards: Vec<_> = sections
         .flat_map(|section| items(section, "/sectionItems/items"))
-        .filter_map(|item| playlist_card(at(item, "/content/data"), username))
+        .filter_map(|item| {
+            let nested = at(item, "/content/data/data");
+            let node = if nested.is_object() {
+                nested
+            } else {
+                let direct = at(item, "/content/data");
+                if direct.is_object() {
+                    direct
+                } else {
+                    at(item, "/data")
+                }
+            };
+            playlist_card(node, username)
+        })
+        .collect();
+    sort_and_limit_mixes(cards)
+}
+
+fn filter_personalized_mixes(cards: Vec<PlaylistCard>) -> Vec<PlaylistCard> {
+    let personalized = cards
+        .into_iter()
+        .filter(is_personalized_mix)
+        .collect();
+    sort_and_limit_mixes(personalized)
+}
+
+fn is_personalized_mix(card: &PlaylistCard) -> bool {
+    if card.is_blend || card.uri.ends_with(SPOTIFY_DJ_PLAYLIST_ID) {
+        return false;
+    }
+    let is_spotify_owned = card.owner.as_ref().is_some_and(|owner| {
+        owner.uri.eq_ignore_ascii_case("spotify:user:spotify")
+            || owner.name.eq_ignore_ascii_case("spotify")
+    });
+    if !is_spotify_owned {
+        return false;
+    }
+    card.uri.starts_with("spotify:playlist:37i9dQZF1E")
+        || card.uri.starts_with("spotify:playlist:37i9dQZEVX")
+        || matches!(
+            card.name.as_str(),
+            "Discover Weekly" | "Release Radar" | "On Repeat" | "Repeat Rewind"
+        )
+        || card.name.starts_with("Daily Mix ")
+        || card.name.ends_with(" Mix")
+}
+
+fn sort_and_limit_mixes(cards: Vec<PlaylistCard>) -> Vec<PlaylistCard> {
+    let mut seen = HashSet::new();
+    let mut mixes: Vec<_> = cards
+        .into_iter()
         .filter(|card| !card.is_blend && !card.uri.ends_with(SPOTIFY_DJ_PLAYLIST_ID))
         .filter(|card| seen.insert(card.uri.clone()))
         .collect();
@@ -516,7 +638,8 @@ fn parse_mixes(data: &Value, username: &str) -> Vec<PlaylistCard> {
     mixes.sort_by_key(|card| match card.name.as_str() {
         "Discover Weekly" | "Release Radar" => 0,
         name if name.starts_with("Daily Mix ") => 1,
-        _ => 2,
+        "On Repeat" | "Repeat Rewind" => 2,
+        _ => 3,
     });
     mixes.truncate(12);
     mixes
@@ -1484,6 +1607,50 @@ mod tests {
         );
         assert_eq!(mixes[0].image_url.as_deref(), Some("cover"));
         assert!(parse_mixes(&Value::Null, "sam").is_empty());
+    }
+
+    #[test]
+    fn discovery_reads_wrapped_browse_items_and_filters_search_fallback_to_spotify_mixes() {
+        let wrapped = json!({"browse": {"sectionContainer": {"sections": {"items": [
+            {"sectionItems": {"items": [
+                {"content": {"data": {
+                    "__typename": "PlaylistResponseWrapper",
+                    "data": {
+                        "__typename": "Playlist",
+                        "uri": "spotify:playlist:37i9dQZF1E35daily1",
+                        "name": "Daily Mix 1"
+                    }
+                }}}
+            ]}}
+        ]}}}});
+        let parsed = parse_mixes(&wrapped, "sam");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "Daily Mix 1");
+
+        let card = |uri: &str, name: &str, owner: &str| PlaylistCard {
+            uri: uri.to_string(),
+            name: name.to_string(),
+            image_url: None,
+            owner: Some(NamedUri {
+                uri: format!("spotify:user:{owner}"),
+                name: owner.to_string(),
+            }),
+            total_songs: None,
+            is_own: false,
+            can_edit: false,
+            added_at_ms: None,
+            is_blend: false,
+        };
+        let mixes = filter_personalized_mixes(vec![
+            card("spotify:playlist:user123", "Daily Mix 1", "someone"),
+            card("spotify:playlist:37i9dQZF1E35daily2", "Daily Mix 2", "spotify"),
+            card("spotify:playlist:37i9dQZEVXcWeekly", "Discover Weekly", "spotify"),
+            card("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", "Today's Top Hits", "spotify"),
+        ]);
+        assert_eq!(
+            mixes.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+            ["Discover Weekly", "Daily Mix 2"]
+        );
     }
 
     #[test]

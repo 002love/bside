@@ -481,7 +481,7 @@ describe('the menu of a song', () => {
 });
 
 describe('RadioPage', () => {
-  it('opens the station without interrupting playback and plays a song in that station', async () => {
+  it('opens the station without interrupting playback, shows album and artist details, and plays a song', async () => {
     const uri = 'spotify:station:track:1';
     await show(<SongList songs={[testSong('1')]} contextUri={null} layout="short" />);
     await fire(rows()[0], 'contextmenu');
@@ -491,16 +491,93 @@ describe('RadioPage', () => {
     await fire(radio, 'click');
     expect(open).toHaveBeenCalledWith(uri);
     vi.stubGlobal('fetch', async () =>
-      Response.json({ name: 'Song 1 Radio', image_url: null, songs: [testSong('2')] }),
+      Response.json({
+        name: 'Song 1 Radio',
+        image_url: null,
+        songs: [
+          testSong('2', {
+            artists: [{ uri: 'spotify:artist:a', name: 'Daft Punk' }],
+            album: { uri: 'spotify:album:disc', name: 'Discovery' },
+          }),
+        ],
+      }),
     );
     await show(<RadioPage uri={uri} />);
     expect(box.querySelector('h1')?.textContent).toBe('Song 1 Radio');
+    expect(box.querySelector('header p')?.textContent).toBe(
+      'Based on this song · 1 song, 4 min. With Daft Punk.',
+    );
+    expect(box.textContent).toContain('Album');
+    expect(rows()[0].textContent).toContain('Discovery');
     expect(player.play).not.toHaveBeenCalled();
     await fire(rows()[0], 'dblclick');
     expect(player.play).toHaveBeenCalledExactlyOnceWith({
       context_uri: uri,
       skip_to_uri: 'spotify:track:2',
     });
+  });
+
+  it('saves the radio station to the library as a playlist and opens it on a second click', async () => {
+    const uri = 'spotify:station:track:save1';
+    const createdUri = 'spotify:playlist:savedradio1';
+    const calls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = String(url).split('?')[0];
+        if (init?.method === 'POST') {
+          calls.push({ url: path, body: JSON.parse(String(init.body)) });
+        }
+        if (path === '/api/radio') {
+          return Response.json({
+            name: 'Night Drive Radio',
+            image_url: null,
+            songs: [testSong('2'), testSong('3')],
+          });
+        }
+        if (path === '/api/playlist/create') {
+          return Response.json({
+            playlist: {
+              uri: createdUri,
+              name: 'Night Drive Radio',
+              image_url: null,
+              owner: null,
+              total_songs: 0,
+              is_own: true,
+              can_edit: true,
+              added_at_ms: null,
+            },
+            library: null,
+          });
+        }
+        if (path === '/api/playlist/songs/add') {
+          return Response.json({ added: 2, total_songs: 2 });
+        }
+        return Response.json({});
+      }),
+    );
+
+    await show(<RadioPage uri={uri} />);
+    const saveButton = box.querySelector<HTMLButtonElement>(
+      'button[aria-label="Save to your library"]',
+    )!;
+    expect(saveButton).not.toBeNull();
+    await fire(saveButton, 'click');
+    await act(async () => {});
+
+    expect(calls).toEqual([
+      { url: '/api/playlist/create', body: { name: 'Night Drive Radio', folder: null } },
+      {
+        url: '/api/playlist/songs/add',
+        body: { uri: createdUri, songs: ['spotify:track:2', 'spotify:track:3'] },
+      },
+    ]);
+    const openSaved = box.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open saved playlist in library"]',
+    )!;
+    expect(openSaved).not.toBeNull();
+    await fire(openSaved, 'click');
+    expect(open).toHaveBeenCalledWith(createdUri);
   });
 });
 
@@ -1304,12 +1381,14 @@ describe('ArtistPage and AlbumPage', () => {
     expect(rows()[0].textContent).toContain('1,026,996,905');
   });
 
-  it('tells the day an album came out at its year', async () => {
+  it('tells the release kind and the day an album came out at its year', async () => {
     vi.stubGlobal('fetch', async () => Response.json(album));
     await show(<AlbumPage uri={album.uri} />);
     const year = box.querySelector<HTMLElement>('header p time');
     expect(year?.textContent).toBe('2001');
-    expect(box.querySelector('header p')?.textContent).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+    expect(box.querySelector('header p')?.textContent).toBe(
+      'Album · Daft Punk, 2001, 1 song, 4 min. ',
+    );
 
     await act(async () => year!.focus());
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('March 12, 2001');
@@ -1318,7 +1397,9 @@ describe('ArtistPage and AlbumPage', () => {
   it('has nothing to add at the year of an album with no known day or month', async () => {
     vi.stubGlobal('fetch', async () => Response.json({ ...album, release_date: '2001' }));
     await show(<AlbumPage uri={album.uri} />);
-    expect(box.querySelector('header p')?.textContent).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+    expect(box.querySelector('header p')?.textContent).toBe(
+      'Album · Daft Punk, 2001, 1 song, 4 min. ',
+    );
     expect(box.querySelector('header p time')).toBeNull();
   });
 });
@@ -1408,7 +1489,7 @@ describe('a page that was opened from a link', () => {
       more_by_artist: [],
       people: nobody,
     });
-    expect(line()).toBe('Daft Punk, 2001, 1 song, 4 min. ');
+    expect(line()).toBe('Album · Daft Punk, 2001, 1 song, 4 min. ');
     expect(rows()).toHaveLength(1);
     expect(button('Remove from your library', box)).toBeDefined();
   });
