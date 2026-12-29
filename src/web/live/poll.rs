@@ -19,10 +19,9 @@ use crate::history_import::spawn_history_import;
 use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
-    OwnSession, OwnSessionStatus, PlayerSnapshot, StreamConfig, TransportPreference,
-    UserProfileSnapshot,
-    cached_username, enrich_activity, enrich_player_snapshot, fetch_user_followers,
-    fetch_user_following, fetch_user_profile,
+    OwnSession, OwnSessionStatus, PlayerSnapshot, SocialConnectEvent, StreamConfig,
+    TransportPreference, UserProfileSnapshot, cached_username, enrich_activity,
+    enrich_player_snapshot, fetch_user_followers, fetch_user_following, fetch_user_profile,
     spawn_activity_stream_with_targets,
 };
 use crate::tracker::{ActivityOutcome, PlayTracker};
@@ -190,6 +189,20 @@ async fn wait_own_player_update(
             }
         },
         None => std::future::pending().await,
+    }
+}
+
+async fn wait_social_connect_event(
+    rx: &mut broadcast::Receiver<SocialConnectEvent>,
+) -> Option<SocialConnectEvent> {
+    loop {
+        match rx.recv().await {
+            Ok(event) => return Some(event),
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                return Some(SocialConnectEvent::Reconnected);
+            }
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
     }
 }
 
@@ -482,6 +495,7 @@ pub(in crate::web) fn spawn_live_stream(
                 None => None,
             };
             let mut own = OwnSession::new(cache_dir.clone());
+            let mut own_social_rx = own.subscribe_social_connect();
             own.ensure(
                 stored_profile.as_ref().map_or("", |p| p.display_name.as_str()),
                 stored_profile.as_ref().and_then(|p| p.image_url.as_deref()),
@@ -700,6 +714,11 @@ pub(in crate::web) fn spawn_live_stream(
                             None => {
                                 own_player_rx = None;
                             }
+                        }
+                    }
+                    maybe_social = wait_social_connect_event(&mut own_social_rx) => {
+                        if let Some(event) = maybe_social {
+                            player_hub.publish_social_connect(event);
                         }
                     }
                     updated = wait_own_update(&mut own_updates_rx) => {

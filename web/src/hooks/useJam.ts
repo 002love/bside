@@ -13,13 +13,16 @@ import {
   removePerson,
   removeSong,
   setEveryoneControls,
+  setPreferredProtocol,
   startJam,
   type JamMoveSongPayload,
   type JamPlayQueueItemPayload,
   type JamRemoveSongPayload,
+  type JoinJamOptions,
+  type StartJamOptions,
 } from '@/lib/jamApi';
 import { PartyApiError } from '@/lib/partyApi';
-import type { JamState } from '@/types/jam';
+import type { JamProtocol, JamState } from '@/types/jam';
 
 /** While the stream is down. */
 const POLL_MS = 6_000;
@@ -33,13 +36,18 @@ export interface UseJamResult {
   /** What was asked for and is not answered yet. */
   pending: string | null;
   error: string | null;
+  /** Which action produced `error` (e.g. `'start'`, `'join'`), or `null` when there is no error. */
+  errorAction: string | null;
+  /** HTTP status code of the last error, when available (e.g. `409` for an active Jam conflict). */
+  errorStatus: number | null;
   clearError: () => void;
   /** All of these resolve to whether it worked. */
-  start: () => Promise<boolean>;
-  join: (link: string) => Promise<boolean>;
+  start: (options?: StartJamOptions) => Promise<boolean>;
+  join: (link: string, options?: JoinJamOptions) => Promise<boolean>;
   leave: () => Promise<boolean>;
   rejoin: () => Promise<boolean>;
   setEveryoneControls: (everyone: boolean) => Promise<boolean>;
+  setPreferredProtocol: (protocol: JamProtocol) => Promise<boolean>;
   removePerson: (guestId: string) => Promise<boolean>;
   addSong: (song: AddedSong) => Promise<boolean>;
   playQueueItem: (item: JamPlayQueueItemPayload) => Promise<boolean>;
@@ -53,6 +61,8 @@ export function useJam(): UseJamResult {
   const [state, setState] = useState<JamState | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorAction, setErrorAction] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   /** Counts what the stream has sent, which is always newer than an answer still under way. */
   const streamedRef = useRef(0);
   const askedRef = useRef(0);
@@ -131,12 +141,16 @@ export function useJam(): UseJamResult {
     const streamedBefore = streamedRef.current;
     setPending(name);
     setError(null);
+    setErrorAction(null);
+    setErrorStatus(null);
     try {
       const next = await ask();
       if (streamedRef.current === streamedBefore) commitState(next);
       return true;
     } catch (err) {
       setError(err instanceof PartyApiError ? err.message : 'That did not work. Try again.');
+      setErrorAction(name);
+      setErrorStatus(err instanceof PartyApiError ? err.status : null);
       return false;
     } finally {
       if (askedRef.current === asked) setPending(null);
@@ -145,13 +159,19 @@ export function useJam(): UseJamResult {
 
   const actions = useMemo(
     () => ({
-      clearError: () => setError(null),
-      start: () => run('start', startJam),
-      join: (link: string) => run('join', () => joinJam(link)),
+      clearError: () => {
+        setError(null);
+        setErrorAction(null);
+        setErrorStatus(null);
+      },
+      start: (options?: StartJamOptions) => run('start', () => startJam(options)),
+      join: (link: string, options?: JoinJamOptions) => run('join', () => joinJam(link, options)),
       leave: () => run('leave', leaveJam),
       rejoin: () => run('rejoin', rejoinJam),
       setEveryoneControls: (everyone: boolean) =>
         run('settings', () => setEveryoneControls(everyone)),
+      setPreferredProtocol: (protocol: JamProtocol) =>
+        run('settings', () => setPreferredProtocol(protocol)),
       removePerson: (guestId: string) => run('person', () => removePerson(guestId)),
       addSong: (song: AddedSong) => run('add', () => addSong(song)),
       playQueueItem: (item: JamPlayQueueItemPayload) => run('play', () => playQueueItem(item)),
@@ -163,7 +183,7 @@ export function useJam(): UseJamResult {
   );
 
   return useMemo(
-    () => ({ state, isOn, pending, error, ...actions }),
-    [state, isOn, pending, error, actions],
+    () => ({ state, isOn, pending, error, errorAction, errorStatus, ...actions }),
+    [state, isOn, pending, error, errorAction, errorStatus, actions],
   );
 }

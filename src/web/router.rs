@@ -21,7 +21,7 @@ use super::api::jam::{
     JamCommands, api_jam_clear_queue, api_jam_join, api_jam_leave, api_jam_look,
     api_jam_move_song, api_jam_play_queue_item, api_jam_queue, api_jam_rejoin,
     api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
-    api_jam_state, api_jam_stream, player_commands_for_the_room,
+    api_jam_state, api_jam_stream, load_jam_protocol, player_commands_for_the_room,
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
@@ -323,6 +323,8 @@ pub fn build_router_with_options(
         let adapter = HubPlayerAdapter::new(Arc::clone(&player));
         Arc::new(JamManager::new(Arc::clone(&party), Arc::new(adapter)))
     });
+    jam.attach_player_hub(Arc::clone(&player));
+    jam.set_preferred_protocol(load_jam_protocol(&db_path));
     let sleep_timer = options.sleep_timer.unwrap_or_else(|| {
         Arc::new(SleepTimerManager::new(Arc::new(HubPlayerAdapter::new(
             Arc::clone(&player),

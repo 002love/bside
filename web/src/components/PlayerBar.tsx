@@ -65,7 +65,7 @@ import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
-import { jamButtons } from '@/lib/jamApi';
+import { activeJamProtocol, jamButtons } from '@/lib/jamApi';
 import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
@@ -488,7 +488,10 @@ export const PlayerBar = memo(function PlayerBar({
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const track = player.track;
-  const effectiveContext = isFollowingJam ? (jamState?.context ?? null) : player.context;
+  const isSpotifyJam = activeJamProtocol(jamState) === 'spotify';
+  const effectiveContext = isFollowingJam
+    ? (jamState?.context ?? (isSpotifyJam ? player.context : null))
+    : player.context;
   const activeDevice = player.activeDevice;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const soloist = useSoloist(devicesOpen);

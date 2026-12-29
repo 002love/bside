@@ -97,7 +97,7 @@ export function JamDoor({
         <div className="px-6 pt-8 pb-6 text-center sm:px-10 sm:pb-8">
           <Dialog.Title className={JAM_DIALOG_TITLE}>Join a friend&rsquo;s Jam</Dialog.Title>
           <Dialog.Description className="mt-3 text-[16px] leading-6 text-[var(--ink-secondary)]">
-            Ask them for the link and paste it here.
+            Ask them for a bside or Spotify Jam link and paste it here.
           </Dialog.Description>
           <label htmlFor="jam-door-link" className="sr-only">
             Link to the Jam

@@ -25,7 +25,8 @@ let root: Root;
 const seen = vi.fn<(jam: UseJamResult) => void>();
 const jam = () => seen.mock.lastCall![0];
 let onServer: JamState;
-let answers: Record<string, () => Promise<Response>>;
+let answers: Record<string, (init?: RequestInit) => Promise<Response>>;
+let requests: { url: string; body: unknown }[];
 
 function Probe() {
   seen(useJam());
@@ -36,10 +37,13 @@ beforeEach(async () => {
   FakeEventSource.open = [];
   onServer = state('none');
   answers = {};
+  requests = [];
   vi.stubGlobal('EventSource', FakeEventSource);
-  vi.stubGlobal('fetch', (url: string) =>
-    answers[url] ? answers[url]() : Promise.resolve(Response.json(onServer)),
-  );
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, body });
+    return answers[url] ? answers[url](init) : Promise.resolve(Response.json(onServer));
+  });
   root = createRoot(document.createElement('div'));
   await act(async () => root.render(<Probe />));
 });
@@ -82,12 +86,43 @@ it('does not go back to an older state when an answer comes after the news', asy
   expect(jam().state?.name).toBe('newer');
 });
 
-it('says why something did not work', async () => {
-  const refusal = { error: 'This Jam is over', code: 'room_not_found' };
-  answers['/api/jam/join'] = () => Promise.resolve(Response.json(refusal, { status: 404 }));
+it('says why something did not work and records HTTP status for 409 conflicts', async () => {
+  const refusal = { error: 'Another Jam is active', code: 'conflict' };
+  answers['/api/jam/join'] = () => Promise.resolve(Response.json(refusal, { status: 409 }));
   let worked = true;
   await act(async () => void (worked = await jam().join('link')));
   expect(worked).toBe(false);
-  expect(jam().error).toBe('This Jam is over');
+  expect(jam().error).toBe('Another Jam is active');
+  expect(jam().errorAction).toBe('join');
+  expect(jam().errorStatus).toBe(409);
   expect(jam().pending).toBeNull();
+
+  await act(async () => jam().clearError());
+  expect(jam().error).toBeNull();
+  expect(jam().errorAction).toBeNull();
+  expect(jam().errorStatus).toBeNull();
+});
+
+it('forwards protocol, preferred_protocol, and replace_active payloads', async () => {
+  onServer = { ...state('none'), preferred_protocol: 'spotify' };
+  await act(async () => void (await jam().setPreferredProtocol('spotify')));
+  expect(requests.at(-1)).toEqual({
+    url: '/api/jam/settings',
+    body: { preferred_protocol: 'spotify' },
+  });
+
+  onServer = { ...state('host', 'Spotify Jam'), protocol: 'spotify' };
+  await act(async () => void (await jam().start({ protocol: 'spotify', replace_active: true })));
+  expect(requests.at(-1)).toEqual({
+    url: '/api/jam/start',
+    body: { protocol: 'spotify', replace_active: true },
+  });
+
+  await act(async () =>
+    void (await jam().join('https://open.spotify.com/socialsession/abc', { replace_active: true })),
+  );
+  expect(requests.at(-1)).toEqual({
+    url: '/api/jam/join',
+    body: { link: 'https://open.spotify.com/socialsession/abc', replace_active: true },
+  });
 });

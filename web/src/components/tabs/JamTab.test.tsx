@@ -105,12 +105,15 @@ const render = (state: JamState, more: Partial<UseJamResult> = {}) => {
     isOn: state.role !== 'none',
     pending: null,
     error: null,
+    errorAction: null,
+    errorStatus: null,
     clearError: vi.fn(),
     start: done(),
     join: done(),
     leave: done(),
     rejoin: done(),
     setEveryoneControls: done(),
+    setPreferredProtocol: done(),
     removePerson: done(),
     addSong: done(),
     playQueueItem: done(),
@@ -186,6 +189,57 @@ describe('without a Jam', () => {
     expect(container.textContent).toContain('The host removed you from the Jam.');
     expect(container.textContent).toContain('A Jam needs a relay.');
     expect(button('Start a Jam')!.disabled).toBe(true);
+  });
+
+  it('switches Jam protocol, disables unavailable modes with hints, and handles 409 replace prompts', async () => {
+    await render({
+      ...NO_JAM,
+      preferred_protocol: 'bside',
+      can_start_bside: true,
+      can_start_spotify: true,
+    });
+    await click(button('Spotify Jam'));
+    expect(jam.setPreferredProtocol).toHaveBeenCalledExactlyOnceWith('spotify');
+
+    // When only Spotify Jam can start, bside Jam is disabled with a helpful hint.
+    await render({
+      ...NO_JAM,
+      preferred_protocol: 'bside',
+      can_start: false,
+      can_start_bside: false,
+      can_start_spotify: true,
+    });
+    expect(button('bside Jam')!.disabled).toBe(true);
+    expect(button('Spotify Jam')!.disabled).toBe(false);
+    expect(container.textContent).toContain('Or switch to Spotify Jam.');
+
+    // When starting goes through pending: 'start' (unmounting JamStart) and returns 409,
+    // remounting JamStart still opens the replace confirmation dialog and sends replace_active: true.
+    const spotifyReady: JamState = {
+      ...NO_JAM,
+      preferred_protocol: 'spotify',
+      can_start: true,
+      can_start_bside: true,
+      can_start_spotify: true,
+    };
+    const startMock = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await render(spotifyReady, { start: startMock });
+    await click(button('Start a Jam'));
+    expect(startMock).toHaveBeenCalledExactlyOnceWith({ protocol: 'spotify' });
+    // Simulates JamTab switching to optimistic JamRoom while pending === 'start'.
+    await render(spotifyReady, { start: startMock, pending: 'start' });
+    expect(button('Start a Jam')).toBeUndefined();
+    // Simulates POST /api/jam/start returning 409 and JamStart remounting.
+    await render(spotifyReady, {
+      start: startMock,
+      pending: null,
+      error: 'Another Jam is active',
+      errorAction: 'start',
+      errorStatus: 409,
+    });
+    expect(document.body.textContent).toContain('Replace active Jam?');
+    await click(button('Leave current Jam and start'));
+    expect(startMock).toHaveBeenLastCalledWith({ protocol: 'spotify', replace_active: true });
   });
 });
 
@@ -386,6 +440,55 @@ describe('in a Jam', () => {
     await render({ ...LISTENING, sync: 'stepped_out' });
     await click(button('Listen again'));
     expect(jam.rejoin).toHaveBeenCalledOnce();
+  });
+
+  it('shows Spotify Jam badge, hides bside step-out rejoin, and confirms switching protocols', async () => {
+    await render({
+      ...LISTENING,
+      protocol: 'spotify',
+      can_start_bside: true,
+      can_start_spotify: true,
+      sync: 'stepped_out',
+      on_a_break: true,
+      drift_ms: null,
+    });
+    expect(container.textContent).toContain('Spotify Jam');
+    expect(button('Listen again')).toBeUndefined();
+
+    await openMenu();
+    await click(button('Switch to bside Jam'));
+    expect(document.body.textContent).toContain('Switch to bside Jam?');
+    await click(button('Leave current Jam and start'));
+    expect(jam.start).toHaveBeenCalledExactlyOnceWith({
+      protocol: 'bside',
+      replace_active: true,
+    });
+  });
+
+  it('shows errors inside the protocol-switch dialog and clears them on close', async () => {
+    const activeSpotify: JamState = {
+      ...LISTENING,
+      protocol: 'spotify',
+      can_start_bside: true,
+      can_start_spotify: true,
+    };
+    const startMock = vi.fn(() => Promise.resolve(false));
+    const clearError = vi.fn();
+    await render(activeSpotify, { start: startMock, clearError });
+    await openMenu();
+    await click(button('Switch to bside Jam'));
+    await click(button('Leave current Jam and start'));
+    await render(activeSpotify, {
+      start: startMock,
+      clearError,
+      error: 'Could not start bside Jam.',
+      errorAction: 'start',
+      errorStatus: 400,
+    });
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Could not start bside Jam.');
+    await click(button('Not now'));
+    expect(clearError).toHaveBeenCalledOnce();
   });
 
   it('offers the built-in player when no Spotify device is open', async () => {

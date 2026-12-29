@@ -1,9 +1,10 @@
 import { AudioLines, Disc3 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { JamProtocolBadge } from '@/components/jam/JamProtocolBadge';
 import { SyncIcon } from '@/components/playerIcons';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import type { UseJamResult } from '@/hooks/useJam';
-import { jamStatus } from '@/lib/jamApi';
+import { activeJamProtocol, jamStatus } from '@/lib/jamApi';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { cn } from '@/lib/utils';
 import type { JamState } from '@/types/jam';
@@ -26,6 +27,8 @@ export function JamStrip({
   onOpenPlayerSettings?: () => void;
   playerActionLabel?: string;
 }) {
+  const protocol = activeJamProtocol(state) ?? 'bside';
+  const isSpotify = protocol === 'spotify';
   const status = jamStatus(state);
   const line = (
     <span
@@ -80,7 +83,10 @@ export function JamStrip({
             />
           </span>
           <span className="min-w-0">
-            <span className="block truncate font-semibold text-white">{state.name || 'Jam'}</span>
+            <span className="flex items-center gap-2">
+              <span className="truncate font-semibold text-white">{state.name || 'Jam'}</span>
+              <JamProtocolBadge protocol={protocol} size="sm" />
+            </span>
             <span className="block truncate @dock/bar:hidden">{line}</span>
           </span>
         </button>
@@ -88,7 +94,7 @@ export function JamStrip({
           {line}
         </div>
         <div className="flex min-w-0 items-center justify-end">
-          {status.action ? (
+          {status.action && !isSpotify ? (
             <button
               type="button"
               onClick={() => void jam.rejoin()}
