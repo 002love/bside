@@ -87,7 +87,9 @@ It goes through the same relay by default, so guests can join from any network. 
 
 ### Jam
 
-A [Jam](jam.md) goes through the same relay as the party queue. bside contacts it when you start or join a Jam, and stops when you leave. When you open somebody's link and the Jam goes through the relay your bside uses itself, it also asks that relay who is in there, so you can see it before you join. It never calls another server before you press **Join**. For the host everything under [Party queue](#party-queue) is true here too, except that a Jam cannot do without a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
+In a native [Spotify Jam](jam.md#spotify-jam), bside uses your connected Spotify account to look up invitations, start or join a session and follow the shared queue. Spotify handles the session. No bside relay is involved.
+
+A [bside Jam](jam.md#bside-jam) goes through the same relay as the party queue. bside contacts it when you start or join a Jam, and stops when you leave. When you open somebody's link and the Jam goes through the relay your bside uses itself, it also asks that relay who is in there, so you can see it before you join. It never calls another server before you press **Join**. For the host everything under [Party queue](#party-queue) is true here too, except that a bside Jam requires a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
 
 - **What the relay passes on**: the names of the people who listen, which are their Spotify display names, and the addresses of their Spotify profile pictures; whether each of them hears the same, is paused or has a problem such as a closed Spotify; and what they do in the room, such as a skip or a new song. Everyone with the link can see who is in the Jam and what plays, also without joining. Their browser loads the pictures from Spotify's CDN.
 - **What never leaves your bside**: your Spotify login and tokens. Each bside controls only its own Spotify, and nobody else's can be reached through the relay. No music goes through it either.
