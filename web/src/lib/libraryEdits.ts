@@ -13,6 +13,7 @@ import {
   isArtistDetails,
   isLibrary,
   isPodcasts,
+  isSearchResults,
   PODCASTS_URL,
   isPlaylistDetails,
   isSaved,
@@ -251,12 +252,29 @@ export const keepThing = (thing: Keepable, isKept: boolean): Promise<void> =>
 
 async function keepPodcast(uri: string, kept: boolean) {
   function mark(is_saved: boolean) {
+    const update = <T extends { uri: string }>(item: T) =>
+      item.uri === uri ? { ...item, is_saved } : item;
     for (const { url } of knownAnswers()) {
-      if (!url.startsWith(PODCASTS_URL)) continue;
-      changeResource(url, isPodcasts, (page) => {
-        const update = <T extends { uri: string }>(item: T) => item.uri === uri ? { ...item, is_saved } : item;
-        return { ...page, shows: page.shows.map(update), episodes: page.episodes.map(update) };
-      });
+      if (url.startsWith(PODCASTS_URL)) {
+        changeResource(url, isPodcasts, (page) => ({
+          ...page,
+          shows: page.shows.map(update),
+          episodes: page.episodes.map(update),
+        }));
+      } else if (url.startsWith('/api/search?')) {
+        changeResource(url, isSearchResults, (page) =>
+          page.podcasts
+            ? {
+                ...page,
+                podcasts: {
+                  ...page.podcasts,
+                  shows: page.podcasts.shows.map(update),
+                  episodes: page.podcasts.episodes.map(update),
+                },
+              }
+            : page,
+        );
+      }
     }
   }
   mark(kept);

@@ -3,7 +3,6 @@ use http::Method;
 use librespot_core::session::Session;
 use serde_json::Value;
 
-use super::metadata::{ItemMetadata, build_episode_from_proto, fetch_items_metadata};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{Episode, NamedUri, PodcastList, Podcasts, Show};
 
@@ -140,64 +139,52 @@ pub(crate) async fn fetch(
                 .extend(rows.iter().filter_map(|row| episode(row, false)));
         }
         PodcastList::Search(q) => {
-            let q: String = url::form_urlencoded::byte_serialize(q.as_bytes()).collect();
-            let data = get(
-                session,
-                &format!("search?q={q}&type=show,episode&limit=10&offset={offset}"),
-            )
-            .await?;
-            let shows = items(&data["shows"], &mut result, offset + 10)?;
-            let episodes = items(&data["episodes"], &mut result, offset + 10)?;
-            result
-                .shows
-                .extend(shows.iter().filter_map(|row| show(row, false)));
-            result
-                .episodes
-                .extend(episodes.iter().filter_map(|row| episode(row, false)));
-            if offset >= 990 {
-                result.next_offset = None;
-            }
-            // Search returns simplified episodes without their show. Resolve all of them together.
-            let missing: Vec<_> = result
-                .episodes
-                .iter()
-                .filter(|e| e.show.is_none())
-                .map(|e| e.uri.clone())
-                .collect();
-            if !missing.is_empty()
-                && let Ok(metadata) = fetch_items_metadata(session, &missing).await
-            {
-                for ep in &mut result.episodes {
-                    if let Some(ItemMetadata::Episode(proto)) = metadata.get(&ep.uri) {
-                        ep.show = build_episode_from_proto(&ep.uri, proto).album;
-                    }
-                }
-            }
+            return super::catalog::search_podcasts(session, &q, offset, 10).await;
         }
     }
 
-    // One membership check for the entire page (at most 40 URIs).
-    let uris: Vec<_> = result
+    // Best-effort membership check for the show page (in chunks of at most 40 URIs).
+    // Never fail the whole page if Spotify's Web API rate-limits or withholds library state.
+    let uris: Vec<String> = result
         .shows
         .iter()
-        .map(|s| s.uri.as_str())
-        .chain(result.episodes.iter().map(|e| e.uri.as_str()))
+        .map(|s| s.uri.clone())
+        .chain(result.episodes.iter().map(|e| e.uri.clone()))
         .collect();
     if !uris.is_empty() {
-        let flags = get(
-            session,
-            &format!("me/library/contains?uris={}", uris.join(",")),
-        )
-        .await?;
-        let saved = result
-            .shows
-            .iter_mut()
-            .map(|s| &mut s.is_saved)
-            .chain(result.episodes.iter_mut().map(|e| &mut e.is_saved));
-        for (index, flag) in saved.enumerate() {
-            *flag = flags[index]
-                .as_bool()
-                .ok_or_else(|| ServiceError::Unreadable("Missing membership".into()))?;
+        let mut flags = Vec::with_capacity(uris.len());
+        let mut ok = true;
+        for chunk in uris.chunks(40) {
+            match get(
+                session,
+                &format!("me/library/contains?uris={}", chunk.join(",")),
+            )
+            .await
+            {
+                Ok(Value::Array(items)) if items.len() == chunk.len() => {
+                    flags.extend(items.into_iter().map(|v| v.as_bool().unwrap_or(false)));
+                }
+                Ok(_) => {
+                    log::warn!("Spotify returned unexpected podcast membership shape");
+                    ok = false;
+                    break;
+                }
+                Err(err) => {
+                    log::warn!("Could not check saved podcast state: {err}");
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            let saved = result
+                .shows
+                .iter_mut()
+                .map(|s| &mut s.is_saved)
+                .chain(result.episodes.iter_mut().map(|e| &mut e.is_saved));
+            for (flag, is_saved) in saved.zip(flags) {
+                *flag = is_saved;
+            }
         }
     }
     Ok(result)

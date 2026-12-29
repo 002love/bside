@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShowPage } from '@/components/library/Podcasts';
+import { SearchPage } from '@/components/library/SearchPage';
 import { AlbumPage } from '@/components/library/AlbumPage';
 import { ArtistPage } from '@/components/library/ArtistPage';
 import { clearGlimpses, noteGlimpse } from '@/components/library/glimpse';
@@ -162,6 +163,58 @@ describe('ShowPage', () => {
     expect(changes).toEqual([{ uri: episode.uri, kept: true }]);
     expect(button('Save to Your episodes', box.querySelector('article')!)).toBeTruthy();
     hideNotice();
+  });
+});
+
+describe('SearchPage', () => {
+  it('renders podcasts from unified All search without firing a separate podcast request until the Podcasts tab is opened', async () => {
+    const requested: string[] = [];
+    const showItem = {
+      uri: 'spotify:show:abc',
+      name: 'Song Exploder',
+      publisher: 'Hrishikesh',
+      description: '',
+      image_url: null,
+      is_saved: false,
+    };
+    const episodeItem = {
+      uri: 'spotify:episode:xyz',
+      name: 'Episode One',
+      show: { uri: 'spotify:show:abc', name: 'Song Exploder' },
+      description: '',
+      image_url: null,
+      release_date: '2024-03-15',
+      duration_ms: 120000,
+      resume_ms: 0,
+      played: false,
+      playable: true,
+      is_saved: false,
+    };
+    vi.stubGlobal('fetch', async (path: string) => {
+      requested.push(path);
+      if (path.startsWith('/api/library/podcasts')) {
+        return Response.json({ shows: [showItem], episodes: [episodeItem], next_offset: null });
+      }
+      return Response.json({
+        top: null,
+        songs: { items: [], offset: 0, total: 0 },
+        artists: { items: [], offset: 0, total: 0 },
+        albums: { items: [], offset: 0, total: 0 },
+        playlists: { items: [], offset: 0, total: 0 },
+        podcasts: { shows: [showItem], episodes: [episodeItem], next_offset: null },
+      });
+    });
+
+    await show(<SearchPage text="exploder" />);
+    expect(box.textContent).toContain('Song Exploder');
+    expect(box.textContent).toContain('Episode One');
+    expect(requested.every((url) => url.startsWith('/api/search?'))).toBe(true);
+
+    const podcastsTab = [...box.querySelectorAll<HTMLButtonElement>('button')].find(
+      (el) => el.textContent === 'Podcasts',
+    )!;
+    await fire(podcastsTab, 'click');
+    expect(requested.some((url) => url.startsWith('/api/library/podcasts?list=search'))).toBe(true);
   });
 });
 

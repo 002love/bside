@@ -314,6 +314,8 @@ pub struct SearchResults {
     pub artists: Page<ArtistCard>,
     pub albums: Page<AlbumCard>,
     pub playlists: Page<PlaylistCard>,
+    #[serde(default)]
+    pub podcasts: Podcasts,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -327,6 +329,7 @@ pub enum SearchKind {
     Playlists,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PodcastList {
     Shows,
     Episodes,
@@ -334,7 +337,7 @@ pub enum PodcastList {
     Search(String),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Show {
     pub uri: String,
     pub name: String,
@@ -344,7 +347,7 @@ pub struct Show {
     pub is_saved: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Episode {
     pub uri: String,
     pub name: String,
@@ -359,7 +362,7 @@ pub struct Episode {
     pub is_saved: bool,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Podcasts {
     pub shows: Vec<Show>,
     pub episodes: Vec<Episode>,

@@ -55,6 +55,7 @@ const actions = {
 };
 const song = { name: 'First', uri: 'spotify:track:1', artists: [], playable: true, cover_url: null };
 const searches: string[] = [];
+const podcastRequests: string[] = [];
 let root: Root;
 const input = () => document.querySelector<HTMLInputElement>('[role="combobox"]')!;
 const selected = () => document.querySelector('[aria-selected="true"]');
@@ -71,6 +72,7 @@ const type = (value: string) =>
 beforeEach(async () => {
   vi.useFakeTimers();
   searches.length = 0;
+  podcastRequests.length = 0;
   vi.stubGlobal('fetch', async (path: string) => {
     if (path === '/api/library')
       return Response.json({
@@ -85,12 +87,22 @@ beforeEach(async () => {
         pins: [],
       });
     if (path.startsWith('/api/library/podcasts')) {
-      const match = new URL(path, location.href).searchParams.get('q') === 'airwaves';
-      const show = { uri: 'spotify:show:abc', name: 'Airwaves' };
-      const episode = { uri: 'spotify:episode:xyz', name: 'On air', playable: true, resume_ms: 5000, show };
-      return Response.json({ shows: match ? [show] : [], episodes: match ? [episode] : [], next_offset: null });
+      podcastRequests.push(path);
+      return Response.json({ shows: [], episodes: [], next_offset: null });
     }
     searches.push(new URL(path, location.href).searchParams.get('q')!);
+    if (searches.at(-1) === 'airwaves') {
+      const show = { uri: 'spotify:show:abc', name: 'Airwaves' };
+      const episode = { uri: 'spotify:episode:xyz', name: 'On air', playable: true, resume_ms: 5000, show };
+      return Response.json({
+        top: null,
+        songs: { items: [] },
+        artists: { items: [] },
+        albums: { items: [] },
+        playlists: { items: [] },
+        podcasts: { shows: [show], episodes: [episode], next_offset: null },
+      });
+    }
     if (searches.at(-1) === 'music') {
       const artist = { uri: 'spotify:artist:a', name: 'Artist', image_url: null };
       return Response.json({
@@ -189,6 +201,7 @@ describe('Command palette', () => {
     await press('ArrowUp');
     await press('Enter');
     expect(nav.open).toHaveBeenCalledWith('spotify:show:abc');
+    expect(podcastRequests).toEqual([]);
   });
 
   it('opens the best match first, then albums and playlists by their own URIs', async () => {

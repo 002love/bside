@@ -16,11 +16,13 @@ use serde_json::{Value, json};
 
 use super::blend::is_blend;
 use super::extensions::fetch_playlist_mix;
+use super::metadata::{ItemMetadata, build_episode_from_proto, fetch_items_metadata};
 use super::models::{NamedUri, SPOTIFY_DJ_PLAYLIST_ID};
 use super::service::{Payload, ServiceError, send};
 use crate::library::model::{
-    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Collaborator, MixMode, Page,
-    PlaylistCard, PlaylistDetails, ReleaseGroup, Saved, SearchHit, SearchKind, SearchResults, Song,
+    AlbumCard, AlbumDetails, AlbumKind, ArtistCard, ArtistDetails, Collaborator, Episode, MixMode,
+    Page, PlaylistCard, PlaylistDetails, Podcasts, ReleaseGroup, Saved, SearchHit, SearchKind,
+    SearchResults, Show, Song,
 };
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
@@ -103,21 +105,17 @@ pub struct PlaylistLooks {
     pub pinned_uris: Vec<String>,
 }
 
-pub async fn search(
+/// How long to wait when enriching search episodes that lack their parent show via spclient.
+const EPISODE_META_TIMEOUT: Duration = Duration::from_secs(3);
+
+async fn ask_search(
     session: &Session,
+    question: Question,
     text: &str,
-    kind: SearchKind,
     offset: usize,
     limit: usize,
-) -> Result<SearchResults, ServiceError> {
-    let question = match kind {
-        SearchKind::All => SEARCH_ALL,
-        SearchKind::Songs => SEARCH_SONGS,
-        SearchKind::Artists => SEARCH_ARTISTS,
-        SearchKind::Albums => SEARCH_ALBUMS,
-        SearchKind::Playlists => SEARCH_PLAYLISTS,
-    };
-    let data = ask(
+) -> Result<Value, ServiceError> {
+    ask(
         session,
         question,
         json!({
@@ -133,8 +131,86 @@ pub async fn search(
             "includeEpisodeContentRatingsV2": false,
         }),
     )
-    .await?;
-    parse_search(&data, &session.username(), offset)
+    .await
+}
+
+pub async fn search(
+    session: &Session,
+    text: &str,
+    kind: SearchKind,
+    offset: usize,
+    limit: usize,
+) -> Result<SearchResults, ServiceError> {
+    let question = match kind {
+        SearchKind::All => SEARCH_ALL,
+        SearchKind::Songs => SEARCH_SONGS,
+        SearchKind::Artists => SEARCH_ARTISTS,
+        SearchKind::Albums => SEARCH_ALBUMS,
+        SearchKind::Playlists => SEARCH_PLAYLISTS,
+    };
+    let data = ask_search(session, question, text, offset, limit).await?;
+    let mut results = parse_search(&data, &session.username(), offset, limit)?;
+    if kind == SearchKind::All {
+        enrich_episode_shows(session, &mut results.podcasts.episodes).await;
+    }
+    Ok(results)
+}
+
+/// Podcast shows and episodes via Pathfinder's `searchDesktop`, avoiding the heavily rate-limited
+/// public Web API `/v1/search` bucket shared across librespot sessions.
+pub(super) async fn search_podcasts(
+    session: &Session,
+    text: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<Podcasts, ServiceError> {
+    let data = ask_search(session, SEARCH_ALL, text, offset, limit).await?;
+    let mut podcasts = parse_search_podcasts(&data, offset, limit)?;
+    enrich_episode_shows(session, &mut podcasts.episodes).await;
+    Ok(podcasts)
+}
+
+/// Fills in parent show links (and any missing cover/date/duration) for episodes returned without
+/// them, using one batched `EPISODE_V4` spclient call. Best-effort: never fails or stalls search.
+async fn enrich_episode_shows(session: &Session, episodes: &mut [Episode]) {
+    let missing: Vec<String> = episodes
+        .iter()
+        .filter(|ep| ep.show.as_ref().is_none_or(|s| s.uri.is_empty() || s.name.is_empty()))
+        .map(|ep| ep.uri.clone())
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let Ok(Ok(metadata)) =
+        tokio::time::timeout(EPISODE_META_TIMEOUT, fetch_items_metadata(session, &missing)).await
+    else {
+        return;
+    };
+    for ep in episodes {
+        if let Some(ItemMetadata::Episode(proto)) = metadata.get(&ep.uri) {
+            let built = build_episode_from_proto(&ep.uri, proto);
+            if ep
+                .show
+                .as_ref()
+                .is_none_or(|s| s.uri.is_empty() || s.name.is_empty())
+            {
+                ep.show = built.album;
+            }
+            if ep.image_url.is_none() {
+                ep.image_url = built.cover_url;
+            }
+            if ep.release_date.is_empty()
+                && let Some(date) = built.release_date
+            {
+                ep.release_date = date;
+            }
+            if ep.duration_ms == 0
+                && let Some(duration) = built.duration_ms
+            {
+                ep.duration_ms = duration.max(0);
+            }
+        }
+    }
 }
 
 pub async fn artist(session: &Session, uri: &str) -> Result<ArtistDetails, ServiceError> {
@@ -542,6 +618,7 @@ fn parse_search(
     data: &Value,
     username: &str,
     offset: usize,
+    limit: usize,
 ) -> Result<SearchResults, ServiceError> {
     let results = found(data, "/searchV2")?;
     let top = items(results, "/topResultsV2/itemsV2")
@@ -561,6 +638,159 @@ fn parse_search(
         playlists: page(at(results, "/playlists"), offset, |item| {
             playlist_card(at(item, "/data"), username)
         }),
+        podcasts: parse_search_podcasts_in(results, offset, limit),
+    })
+}
+
+fn parse_search_podcasts(
+    data: &Value,
+    offset: usize,
+    limit: usize,
+) -> Result<Podcasts, ServiceError> {
+    let results = found(data, "/searchV2")?;
+    Ok(parse_search_podcasts_in(results, offset, limit))
+}
+
+fn parse_search_podcasts_in(results: &Value, offset: usize, limit: usize) -> Podcasts {
+    let shows_node = at(results, "/podcasts");
+    let episodes_node = match at(results, "/episodes") {
+        Value::Null => at(results, "/episodesV2"),
+        node => node,
+    };
+    fn unwrap_entry(entry: &Value) -> &Value {
+        match at(entry, "/data") {
+            Value::Null => at(entry, "/item/data"),
+            data => data,
+        }
+    }
+    let shows: Vec<Show> = items(shows_node, "/items")
+        .iter()
+        .filter_map(|entry| podcast_show(unwrap_entry(entry)))
+        .collect();
+    let episodes: Vec<Episode> = items(episodes_node, "/items")
+        .iter()
+        .filter_map(|entry| podcast_episode(unwrap_entry(entry)))
+        .collect();
+    let shows_total = total(shows_node, offset.saturating_add(shows.len()));
+    let episodes_total = total(episodes_node, offset.saturating_add(episodes.len()));
+    let next = offset.saturating_add(limit);
+    let next_offset = (limit > 0
+        && next < 1000
+        && (!shows.is_empty() || !episodes.is_empty())
+        && (next < shows_total || next < episodes_total))
+        .then_some(next);
+    Podcasts {
+        shows,
+        episodes,
+        next_offset,
+    }
+}
+
+fn valid_uri(value: &Value, prefix: &str) -> Option<String> {
+    let uri = text(value, "/uri")?;
+    let id = uri.strip_prefix(prefix)?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(uri.to_string())
+}
+
+fn podcast_show(item: &Value) -> Option<Show> {
+    let uri = valid_uri(item, "spotify:show:")?;
+    let name = text(item, "/name")?.trim().to_string();
+    let publisher = text(item, "/publisher/name")
+        .or_else(|| text(item, "/publisher"))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let description = text(item, "/description")
+        .or_else(|| text(item, "/htmlDescription"))
+        .map(plain_text)
+        .unwrap_or_default();
+    let is_saved = at(item, "/saved")
+        .as_bool()
+        .or_else(|| at(item, "/inCollection").as_bool())
+        .unwrap_or(false);
+    Some(Show {
+        uri,
+        name,
+        publisher,
+        description,
+        image_url: largest_picture(at(item, "/coverArt/sources")),
+        is_saved,
+    })
+}
+
+fn podcast_episode(item: &Value) -> Option<Episode> {
+    let uri = valid_uri(item, "spotify:episode:")?;
+    let name = text(item, "/name")?.trim().to_string();
+    let show_node = [
+        "/podcastV2/data",
+        "/podcastV2",
+        "/podcast/data",
+        "/podcast",
+    ]
+    .into_iter()
+    .map(|path| at(item, path))
+    .find(|node| !node.is_null())
+    .unwrap_or(&Value::Null);
+    let show = valid_uri(show_node, "spotify:show:").map(|show_uri| NamedUri {
+        uri: show_uri,
+        name: text(show_node, "/name")
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+    });
+    let description = text(item, "/description")
+        .or_else(|| text(item, "/htmlDescription"))
+        .map(plain_text)
+        .unwrap_or_default();
+    let image_url = largest_picture(at(item, "/coverArt/sources"))
+        .or_else(|| largest_picture(at(show_node, "/coverArt/sources")));
+    let release_date = text(item, "/releaseDate/isoString")
+        .map(|date| {
+            let known = match text(item, "/releaseDate/precision") {
+                Some("YEAR") => 4,
+                Some("MONTH") => 7,
+                _ => 10,
+            };
+            date.get(..known).unwrap_or(date).to_string()
+        })
+        .unwrap_or_default();
+    let duration_ms = at(item, "/duration/totalMilliseconds")
+        .as_i64()
+        .unwrap_or(0)
+        .max(0);
+    let played = text(item, "/playedState/state") == Some("COMPLETED")
+        || at(item, "/playedState/fullyPlayed") == true;
+    let position = at(item, "/playedState/playPositionMilliseconds")
+        .as_i64()
+        .unwrap_or(0);
+    let resume_ms = if !played && (0..duration_ms).contains(&position) {
+        position
+    } else {
+        0
+    };
+    let playable = at(item, "/playability/playable")
+        .as_bool()
+        .or_else(|| text(item, "/playability/reason").map(|reason| reason == "PLAYABLE"))
+        .unwrap_or(true);
+    let is_saved = at(item, "/saved")
+        .as_bool()
+        .or_else(|| at(item, "/inCollection").as_bool())
+        .unwrap_or(false);
+    Some(Episode {
+        uri,
+        name,
+        show,
+        description,
+        image_url,
+        release_date,
+        duration_ms,
+        resume_ms,
+        played,
+        playable,
+        is_saved,
     })
 }
 
@@ -1077,8 +1307,8 @@ mod tests {
 
     #[test]
     fn search_reads_every_kind_and_the_best_match() {
-        let results =
-            parse_search(&sample(include_str!("samples/search.json")), "sam", 0).expect("results");
+        let results = parse_search(&sample(include_str!("samples/search.json")), "sam", 0, 10)
+            .expect("results");
 
         let Some(SearchHit::Artist(top)) = &results.top else {
             panic!("the artist is the best match, got {:?}", results.top);
@@ -1274,5 +1504,126 @@ mod tests {
         assert_eq!(looks.liked_total, Some(42));
         assert_eq!(looks.pinned_uris, ["spotify:playlist:one"]);
         assert_eq!(looks.playlists.len(), 4);
+    }
+
+    #[test]
+    fn search_reads_podcasts_and_episodes_from_pathfinder_with_pagination() {
+        let data = json!({
+            "searchV2": {
+                "podcasts": {
+                    "totalCount": 25,
+                    "items": [
+                        {
+                            "__typename": "PodcastResponseWrapper",
+                            "data": {
+                                "__typename": "Podcast",
+                                "uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk",
+                                "name": "Song Exploder",
+                                "publisher": { "name": "Hrishikesh Hirway" },
+                                "htmlDescription": "Musicians &amp; <b>producers</b> break down songs.",
+                                "coverArt": {
+                                    "sources": [
+                                        { "url": "https://i.scdn.co/image/small", "width": 64 },
+                                        { "url": "https://i.scdn.co/image/large", "width": 640 }
+                                    ]
+                                },
+                                "saved": true
+                            }
+                        },
+                        {
+                            "data": {
+                                "uri": "spotify:show:bad/id",
+                                "name": "Ignored"
+                            }
+                        }
+                    ]
+                },
+                "episodes": {
+                    "totalCount": 40,
+                    "items": [
+                        {
+                            "__typename": "EpisodeResponseWrapper",
+                            "data": {
+                                "__typename": "Episode",
+                                "uri": "spotify:episode:512ojhOuo1ktJprKbVcKyQ",
+                                "name": "Daft Punk - Instant Crush",
+                                "description": "How it was made.",
+                                "coverArt": {
+                                    "sources": [{ "url": "https://i.scdn.co/image/ep", "width": 300 }]
+                                },
+                                "releaseDate": {
+                                    "isoString": "2024-03-15T10:00:00Z",
+                                    "precision": "DAY"
+                                },
+                                "duration": { "totalMilliseconds": 1_200_000 },
+                                "playedState": {
+                                    "state": "IN_PROGRESS",
+                                    "playPositionMilliseconds": 300_000
+                                },
+                                "playability": { "playable": true },
+                                "podcastV2": {
+                                    "__typename": "PodcastResponseWrapper",
+                                    "data": {
+                                        "uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk",
+                                        "name": "Song Exploder"
+                                    }
+                                }
+                            }
+                        },
+                        {
+                            "item": {
+                                "data": {
+                                    "uri": "spotify:episode:612ojhOuo1ktJprKbVcKyR",
+                                    "name": "Finished Episode",
+                                    "duration": { "totalMilliseconds": 600_000 },
+                                    "playedState": {
+                                        "state": "COMPLETED",
+                                        "playPositionMilliseconds": 600_000
+                                    },
+                                    "playability": { "reason": "NOT_IN_CATALOG" },
+                                    "podcastV2": {
+                                        "data": {
+                                            "uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk",
+                                            "name": "Song Exploder",
+                                            "coverArt": {
+                                                "sources": [{ "url": "https://i.scdn.co/image/showfallback", "width": 300 }]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+
+        let found = parse_search(&data, "sam", 0, 10).expect("search");
+        assert_eq!(found.podcasts.shows.len(), 1);
+        let show = &found.podcasts.shows[0];
+        assert_eq!(show.uri, "spotify:show:4rOoJ6Egrf8K2IrywzwOMk");
+        assert_eq!(show.name, "Song Exploder");
+        assert_eq!(show.publisher, "Hrishikesh Hirway");
+        assert_eq!(show.description, "Musicians & producers break down songs.");
+        assert_eq!(show.image_url.as_deref(), Some("https://i.scdn.co/image/large"));
+        assert!(show.is_saved);
+
+        assert_eq!(found.podcasts.episodes.len(), 2);
+        let ep1 = &found.podcasts.episodes[0];
+        assert_eq!(ep1.uri, "spotify:episode:512ojhOuo1ktJprKbVcKyQ");
+        assert_eq!(ep1.release_date, "2024-03-15");
+        assert_eq!(ep1.duration_ms, 1_200_000);
+        assert_eq!(ep1.resume_ms, 300_000);
+        assert!(!ep1.played && ep1.playable);
+        assert_eq!(ep1.show.as_ref().unwrap().name, "Song Exploder");
+
+        let ep2 = &found.podcasts.episodes[1];
+        assert!(ep2.played && ep2.resume_ms == 0 && !ep2.playable);
+        assert_eq!(ep2.image_url.as_deref(), Some("https://i.scdn.co/image/showfallback"));
+        assert_eq!(found.podcasts.next_offset, Some(10));
+
+        // At the end of results, next_offset stops.
+        let last_page = parse_search_podcasts(&data, 40, 10).expect("last page");
+        assert_eq!(last_page.next_offset, None);
     }
 }

@@ -24,8 +24,6 @@ import {
 } from 'lucide-react';
 import { Face } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
-import { useAnswer } from '@/components/library/useAnswer';
-import { isPodcasts, podcastUrl } from '@/lib/libraryApi';
 import { useSearch } from '@/components/library/SearchAnswers';
 import { matchFriends } from '@/components/library/SearchFriends';
 import { ThingArt } from '@/components/library/ThingArt';
@@ -139,7 +137,6 @@ export function usePaletteCommands(
   const sleepTimer = useSleepTimer(true, { fetchOnMount: sublist === 'sleep' });
   const play = usePlay();
   const search = useSearch(sublist ? '' : query, 'all');
-  const podcasts = useAnswer(search.text && search.text === query ? podcastUrl('search', query) : null, isPodcasts);
   const text = plainText(query);
   const libraryRows = useMemo(() => matches(kept, text).slice(0, 8), [kept, text]);
 
@@ -381,16 +378,16 @@ export function usePaletteCommands(
   } else if (query) {
     status = current && search.error ? problemText(search.error, 'music') : 'Searching Spotify…';
   }
-  if (podcasts.data) {
+  if (results?.podcasts) {
     groups.push({
       name: 'Podcasts',
-      rows: podcasts.data.shows.slice(0, 4).map((show) => ({
+      rows: results.podcasts.shows.slice(0, 4).map((show) => ({
         id: show.uri, name: show.name, icon: art('album', show.image_url),
         detail: show.publisher, run: () => open(show.uri),
       })),
     }, {
       name: 'Episodes',
-      rows: podcasts.data.episodes.filter((ep) => ep.playable && (play.canControl || play.isSong(ep.uri))).slice(0, 4).map((ep) => ({
+      rows: results.podcasts.episodes.filter((ep) => ep.playable && (play.canControl || play.isSong(ep.uri))).slice(0, 4).map((ep) => ({
         id: ep.uri, name: ep.name, icon: art('album', ep.image_url),
         detail: ep.show?.name, run: () => play.playSong(ep.uri, ep.show?.uri ?? null, ep.resume_ms),
       })),

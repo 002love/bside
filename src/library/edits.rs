@@ -102,7 +102,10 @@ impl LibraryHub {
         if check_uri(uri, "show").is_ok() || check_uri(uri, "episode").is_ok() {
             self.connected().await?;
             let _changing = self.changing.lock().await;
-            self.ask(self.source.keep(uri.to_string(), kept)).await?;
+            self.ask_podcasts(self.source.keep(uri.to_string(), kept))
+                .await?;
+            self.podcasts.clear();
+            self.podcast_searches.clear();
             return Ok(None);
         }
         let is_album = check_uri(uri, "album").is_ok();
