@@ -273,6 +273,8 @@ async fn show_bside_of(
         config.autostart.clone(),
         Some(Arc::clone(&soloist)),
         Arc::clone(&pictures),
+        config.db_path.clone(),
+        shutdown_rx.clone(),
     );
     let task = serve(listener, app, shutdown_rx, Some(notices));
     Ok(EmbeddedServerHandle {

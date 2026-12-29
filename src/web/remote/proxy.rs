@@ -132,7 +132,7 @@ impl Proxy {
         })
     }
 
-    pub(super) fn choice(&self) -> &ServerChoice {
+    pub(in crate::web) fn choice(&self) -> &ServerChoice {
         &self.choice
     }
 
@@ -149,10 +149,18 @@ impl Proxy {
     }
 
     /// Asks for something on behalf of the app itself.
-    pub(super) async fn get(&self, path: &str) -> reqwest::Result<reqwest::Response> {
+    pub(in crate::web) async fn get(&self, path: &str) -> reqwest::Result<reqwest::Response> {
+        self.get_with_query(path, None).await
+    }
+
+    pub(in crate::web) async fn get_with_query(
+        &self,
+        path: &str,
+        query: Option<&str>,
+    ) -> reqwest::Result<reqwest::Response> {
         let mut request = self
             .http
-            .get(self.url(path, None))
+            .get(self.url(path, query))
             .header(header::ACCEPT_ENCODING, "identity");
         if let Some(session) = self.choice.session() {
             request = request.header(header::COOKIE, session);
@@ -533,9 +541,12 @@ pub fn build_proxy_router(
     autostart: Option<Arc<Autostart>>,
     soloist: Option<Arc<crate::soloist::SoloistManager>>,
     pictures: Arc<PictureStore>,
+    db_path: std::path::PathBuf,
+    shutdown: watch::Receiver<bool>,
 ) -> Router {
+    let discord = crate::web::discord::remote_routes(db_path, proxy.clone(), shutdown);
     Router::new()
-        .nest("/api", app_routes().fallback(forward))
+        .nest("/api", app_routes().merge(discord).fallback(forward))
         .fallback(forward)
         .layer(axum::middleware::from_fn_with_state(
             RequestGuard::default(),

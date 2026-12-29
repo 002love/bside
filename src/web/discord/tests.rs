@@ -255,3 +255,31 @@ fn daily_statistics_are_one_aggregate_without_artist_names() {
     assert_eq!(DailyStat::Plays.label(&today).unwrap(), "2 plays today");
     assert_eq!(DailyStat::Minutes.label(&today).unwrap(), "2 minutes today");
 }
+
+#[test]
+fn parses_remote_stream_events_for_discord_presence() {
+    let mut state = RemoteState::default();
+    let mut buf = Vec::new();
+    let snap = serde_json::to_string(&playing()).unwrap();
+    buf.extend_from_slice(
+        format!(
+            "event: player\ndata: {snap}\n\nevent: jam\ndata: {{\"role\":\"host\",\"sync\":\"in_sync\"}}\n\nevent: live\ndata: {{\"account_profile\":{{\"user_uri\":\"spotify:user:alice\"}}}}\n\n"
+        )
+        .as_bytes(),
+    );
+    let mut applied = 0;
+    while let Some(frame) = split_sse_frame(&mut buf) {
+        if apply_remote_sse(&frame, &mut state) {
+            applied += 1;
+        }
+    }
+    assert_eq!(applied, 3);
+    assert!(state.player.is_playing);
+    assert!(state.jam);
+    assert_eq!(state.owner.as_deref(), Some("spotify:user:alice"));
+    assert!(apply_remote_sse(
+        b"event: jam\ndata: {\"role\":\"member\",\"sync\":\"stepped_out\"}",
+        &mut state
+    ));
+    assert!(!state.jam);
+}

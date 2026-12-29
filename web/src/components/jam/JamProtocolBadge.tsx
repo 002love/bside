@@ -1,8 +1,49 @@
+import { BrandMark } from '@/components/BrandMark';
+import { SpotifyMark } from '@/components/SpotifyMark';
 import { jamProtocolLabel } from '@/lib/jamApi';
 import { cn } from '@/lib/utils';
 import type { JamProtocol } from '@/types/jam';
 
-/** Subtle badge distinguishing a native Spotify Jam from a bside Jam. */
+/** The logo of whoever carries the Jam: Spotify, or bside's relay. */
+export function JamProtocolMark({
+  protocol,
+  size = 16,
+  className,
+}: {
+  protocol: JamProtocol;
+  size?: number;
+  className?: string;
+}) {
+  if (protocol === 'spotify') {
+    // Spotify's circle fills its box, bside's diamond does not: a little smaller looks the same.
+    const side = Math.round(size * 0.88);
+    return (
+      <SpotifyMark
+        className={cn('text-[#1ed760]', className)}
+        style={{ width: side, height: side }}
+      />
+    );
+  }
+  return <BrandMark size={size} className={className} />;
+}
+
+/** The logo and the name, for a segmented control or a line of text. */
+export function JamProtocolLabel({
+  protocol,
+  className,
+}: {
+  protocol: JamProtocol;
+  className?: string;
+}) {
+  return (
+    <span className={cn('inline-flex items-center gap-1.5', className)}>
+      <JamProtocolMark protocol={protocol} size={15} />
+      {jamProtocolLabel(protocol)}
+    </span>
+  );
+}
+
+/** Quiet chip that tells a Spotify Jam from a bside Jam by its logo. */
 export function JamProtocolBadge({
   protocol,
   size = 'md',
@@ -12,27 +53,17 @@ export function JamProtocolBadge({
   size?: 'sm' | 'md';
   className?: string;
 }) {
-  const isSpotify = protocol === 'spotify';
+  const isSmall = size === 'sm';
   return (
     <span
       data-jam-protocol={protocol}
       className={cn(
-        'inline-flex shrink-0 items-center gap-1.5 rounded-full font-medium whitespace-nowrap ring-1 ring-inset',
-        size === 'sm' ? 'px-2 py-0.5 text-[11px] leading-4' : 'px-2.5 py-0.5 text-[12px] leading-5',
-        isSpotify
-          ? 'bg-[#1db954]/[0.14] text-[#7ee8a3] ring-[#1db954]/30'
-          : 'bg-white/[0.07] text-[var(--ink-secondary)] ring-white/[0.1]',
+        'inline-flex shrink-0 items-center rounded-full bg-white/[0.06] font-medium whitespace-nowrap text-[var(--ink-body)]',
+        isSmall ? 'h-6 gap-1.5 pr-2.5 pl-1.5 text-[12px]' : 'h-7 gap-2 pr-3 pl-2 text-[13px]',
         className,
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cn(
-          'rounded-full',
-          size === 'sm' ? 'h-1.5 w-1.5' : 'h-1.5 w-1.5',
-          isSpotify ? 'bg-[#1ed760]' : 'bg-white/55',
-        )}
-      />
+      <JamProtocolMark protocol={protocol} size={isSmall ? 14 : 16} />
       {jamProtocolLabel(protocol)}
     </span>
   );

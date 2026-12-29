@@ -7,7 +7,7 @@
   </picture>
 </a>
 
-Show your own listening on your GitHub profile or on stream. Open **Settings → Cards**, pick a card and a style, choose who serves it and copy the snippet.
+Show your own listening on your GitHub profile or on stream. Open **Settings → Share**, pick a card and a style, choose who serves it and copy the snippet.
 
 | Path | What it shows | Options |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Embeds are off by default. GitHub loads images over the public internet, so ther
 
 ## Cards without a public server
 
-A relay is a small public server that draws the cards for you. Under **Settings → Cards**, choose **bside relay** next to **Served by**. The snippet then has addresses on the relay, with the same options. That is the shared relay at `https://bside.dentry.rocks`, run by the author of bside, unless you enter the address of [another one](relay.md) under **Settings → Links**.
+A relay is a small public server that draws the cards for you. Under **Settings → Share**, choose **bside relay** next to **Served by**. The snippet then has addresses on the relay, with the same options. That is the shared relay at `https://bside.dentry.rocks`, run by the author of bside, unless you enter the address of [another one](relay.md) under **Settings → Links**.
 
 - bside sends an update when the track changes, at most every 15 seconds, and your listening totals every 15 minutes. Only the dashboard (`bside ui`) and the desktop app do this; the background service does not.
 - When your computer is off, the relay keeps showing the last state. A track that would be over by now is shown as last played, so a closed laptop does not look like it is still playing. A stats card that has not been updated today names the day its numbers go up to.

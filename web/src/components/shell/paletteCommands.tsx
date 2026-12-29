@@ -11,6 +11,7 @@ import {
   Maximize,
   Mic2,
   MonitorSpeaker,
+  Moon,
   PanelsTopLeft,
   Pause,
   Play,
@@ -19,6 +20,7 @@ import {
   SkipBack,
   SkipForward,
   Users,
+  X,
 } from 'lucide-react';
 import { Face } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
@@ -30,9 +32,11 @@ import { usePlay, type Play as LibraryPlay } from '@/components/library/usePlay'
 import { problemText } from '@/components/library/words';
 import { useListenAlongState, usePlayerState } from '@/headless';
 import type { NavKey } from '@/hooks/useAppRouter';
+import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { setAppLook, type AppLook } from '@/lib/appLook';
 import { plainText } from '@/lib/plainText';
 import { currentSettingsShortcutLabel } from '@/lib/settingsUi';
+import { SLEEP_TIMER_MAX_MINUTES, formatSleepTimerRemaining } from '@/lib/sleepTimerApi';
 import {
   DJ_URI,
   LIKED_SONGS_URI,
@@ -41,6 +45,8 @@ import {
   type SearchHit,
   type SearchResults,
 } from '@/types/library';
+
+export type PaletteSublist = 'devices' | 'sleep' | null;
 
 export interface PaletteActions {
   onNavigate: (tab: NavKey) => void;
@@ -115,8 +121,8 @@ function matches(rows: Command[], text: string) {
 export function usePaletteCommands(
   actions: PaletteActions,
   query: string,
-  devices: boolean,
-  showDevices: () => void,
+  sublist: PaletteSublist,
+  showSublist: (next: PaletteSublist) => void,
 ) {
   const { open } = useLibraryNav();
   const { friends, liveFriends, avatarMap } = useLibraryPeople();
@@ -128,8 +134,9 @@ export function usePaletteCommands(
   );
   const player = usePlayerState();
   const along = useListenAlongState();
+  const sleepTimer = useSleepTimer(true, { fetchOnMount: sublist === 'sleep' });
   const play = usePlay();
-  const search = useSearch(devices ? '' : query, 'all');
+  const search = useSearch(sublist ? '' : query, 'all');
   const text = plainText(query);
   const libraryRows = useMemo(() => matches(kept, text).slice(0, 8), [kept, text]);
 
@@ -146,7 +153,69 @@ export function usePaletteCommands(
     [text, friends, avatarMap, liveFriends],
   );
 
-  if (devices) {
+  if (sublist === 'sleep') {
+    const activeMinutes =
+      sleepTimer.active && sleepTimer.mode === 'duration' && sleepTimer.state?.duration_ms != null
+        ? Math.round(sleepTimer.state.duration_ms / 60_000)
+        : null;
+    const presetRows: Command[] = [];
+    if (sleepTimer.active) {
+      presetRows.push({
+        id: 'sleep:cancel',
+        name: 'Cancel sleep timer',
+        keywords: 'off stop clear',
+        icon: <X />,
+        detail:
+          sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+            ? formatSleepTimerRemaining(sleepTimer.remainingMs)
+            : 'End of track',
+        run: () => void sleepTimer.cancel(),
+      });
+    }
+    const parsedMinutes = /^\d+$/.test(text) ? Number.parseInt(text, 10) : null;
+    if (parsedMinutes != null && parsedMinutes >= 1 && parsedMinutes <= SLEEP_TIMER_MAX_MINUTES) {
+      presetRows.push({
+        id: `sleep:custom:${parsedMinutes}`,
+        name: parsedMinutes === 1 ? '1 minute' : `${parsedMinutes} minutes`,
+        icon: <Moon />,
+        detail: 'Custom',
+        run: () => void sleepTimer.setDuration(parsedMinutes),
+      });
+    }
+    for (const minutes of [15, 30, 45, 60] as const) {
+      if (parsedMinutes === minutes) continue;
+      const selected = activeMinutes === minutes;
+      presetRows.push({
+        id: `sleep:${minutes}`,
+        name: minutes === 60 ? '1 hour' : `${minutes} minutes`,
+        keywords: minutes === 60 ? '60 minutes' : undefined,
+        icon: selected ? <Check /> : <Moon />,
+        detail: selected ? 'Active' : undefined,
+        run: () => void sleepTimer.setDuration(minutes),
+      });
+    }
+    if (player.track) {
+      const selected = sleepTimer.active && sleepTimer.mode === 'end_of_track';
+      presetRows.push({
+        id: 'sleep:end_of_track',
+        name: 'End of track',
+        keywords: 'song finish pause',
+        icon: selected ? <Check /> : <Moon />,
+        detail: selected ? 'Active' : player.track.name,
+        run: () => void sleepTimer.setEndOfTrack(),
+      });
+    }
+    const rows =
+      parsedMinutes != null && parsedMinutes >= 1 && parsedMinutes <= SLEEP_TIMER_MAX_MINUTES
+        ? presetRows.filter((row) => row.id === `sleep:custom:${parsedMinutes}` || row.id === 'sleep:cancel')
+        : matches(presetRows, text);
+    return {
+      groups: [{ name: 'Sleep timer', rows }],
+      status: rows.length ? '' : `Enter a number between 1 and ${SLEEP_TIMER_MAX_MINUTES}.`,
+    };
+  }
+
+  if (sublist === 'devices') {
     const available = player.devices.filter((device) => !device.is_offline && !device.is_restricted);
     const rows = matches(
       available.map(({ id, name, is_active }) => {
@@ -234,8 +303,21 @@ export function usePaletteCommands(
       keepOpen: true,
       run: () => {
         void player.refresh();
-        showDevices();
+        showSublist('devices');
       },
+    },
+    {
+      id: 'sleep-timer',
+      name: 'Sleep timer',
+      keywords: 'stop pause timer moon bed',
+      icon: <Moon />,
+      detail: sleepTimer.active
+        ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+          ? formatSleepTimerRemaining(sleepTimer.remainingMs)
+          : 'End of track'
+        : undefined,
+      keepOpen: true,
+      run: () => showSublist('sleep'),
     },
   );
   if (look)

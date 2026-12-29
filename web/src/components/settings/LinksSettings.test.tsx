@@ -30,7 +30,7 @@ describe('Jam in Links', () => {
       });
       const [party, jam, cards] = container.querySelectorAll('section');
       expect(party.querySelector('button')?.textContent).toBe('Choose in Party queue');
-      expect(cards.querySelector('button')?.textContent).toBe('Choose in Cards');
+      expect(cards.querySelector('button')?.textContent).toBe('Choose in Share');
       expect(jam.querySelector('h3')?.textContent).toBe('Jam');
       expect(jam.querySelector('button')).toBeNull();
       expect(jam.textContent).toContain(address ? 'Always uses a relay' : 'Relay required');
