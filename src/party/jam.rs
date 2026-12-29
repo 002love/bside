@@ -1528,11 +1528,10 @@ impl PartyManager {
                         Some(track.duration_ms),
                     )
             })
+            && let Some((pending, _)) = jam.pending_play.take()
         {
-            if let Some((pending, _)) = jam.pending_play.take() {
-                jam.now_playing = Some(pending);
-                inner.sync_jam_requests();
-            }
+            jam.now_playing = Some(pending);
+            inner.sync_jam_requests();
         }
         inner.updated_at_ms = after_ms;
         self.publish_locked(&inner);

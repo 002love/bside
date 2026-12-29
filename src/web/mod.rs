@@ -1,5 +1,6 @@
 mod api;
 mod autostart;
+mod discord;
 pub mod embed;
 mod error;
 mod guard;

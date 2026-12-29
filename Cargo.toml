@@ -5,7 +5,7 @@ resolver = "3"
 
 [package]
 name = "bside"
-version = "0.54.0"
+version = "0.55.0"
 edition = "2024"
 description = "Self-hosted Spotify listening & friend-circle analytics CLI with hidden playlist rebuilding, built on librespot and SQLite"
 license = "MIT"
@@ -67,6 +67,9 @@ zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 pipewire = { version = "0.10.1", features = ["v0_3_49"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
 
 [target.'cfg(not(windows))'.dependencies]
 tar = { version = "0.4", default-features = false }

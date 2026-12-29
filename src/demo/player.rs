@@ -26,6 +26,7 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
+use crate::sleep_timer::{SleepTimerFuture, SleepTimerPlayer};
 use crate::spotify::player::{MAX_QUEUED_AT_ONCE, percent_to_spotify_volume};
 use crate::spotify::{
     DjNow, ENERGY_STEP_MS, LyricLine, LyricSyllable, LyricsSource, LyricsSyncType, MoodKind, NamedUri,
@@ -1506,6 +1507,36 @@ impl ListenAlongPlayerAdapter for DemoListenAlongAdapter {
 pub struct DemoPartyAdapter {
     player: Arc<DemoPlayer>,
     wake: Arc<tokio::sync::Notify>,
+}
+
+/// Sleep Timer pauses the simulated demo player directly.
+pub struct DemoSleepTimerAdapter {
+    player: Arc<DemoPlayer>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+impl DemoSleepTimerAdapter {
+    pub fn new(player: Arc<DemoPlayer>, wake: Arc<tokio::sync::Notify>) -> Self {
+        Self { player, wake }
+    }
+}
+
+impl SleepTimerPlayer for DemoSleepTimerAdapter {
+    fn snapshot(&self) -> SleepTimerFuture<'_, PlayerSnapshot> {
+        Box::pin(async move { self.player.hub().snapshot().await })
+    }
+
+    fn subscribe(&self) -> tokio::sync::broadcast::Receiver<PlayerSnapshot> {
+        self.player.hub().subscribe()
+    }
+
+    fn pause(&self) -> SleepTimerFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move {
+            let _ = self.player.pause(None).await?;
+            self.wake.notify_one();
+            Ok(())
+        })
+    }
 }
 
 impl DemoPartyAdapter {

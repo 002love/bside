@@ -390,6 +390,7 @@ async fn start_own_bside(
                 .with_own_name(&gethostname::gethostname().to_string_lossy()),
             party: Some(party),
             jam: None,
+            sleep_timer: None,
             password,
             api_token: Some(api_token),
             embeds: Some(embeds),

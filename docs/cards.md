@@ -1,9 +1,11 @@
 # README cards and OBS overlay
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/embeds/stats-dark.svg">
-  <img alt="Card with 2,917 plays in the last 90 days: a calendar coloured by the most played artist of each day" src="assets/embeds/stats-light.svg">
-</picture>
+<a href="https://bside.dentry.rocks">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/embeds/stats-dark.svg">
+    <img alt="Card with 2,917 plays in the last 90 days: a calendar coloured by the most played artist of each day" src="assets/embeds/stats-light.svg">
+  </picture>
+</a>
 
 Show your own listening on your GitHub profile or on stream. Open **Settings → Cards**, pick a card and a style, choose who serves it and copy the snippet.
 
@@ -16,10 +18,12 @@ Show your own listening on your GitHub profile or on stream. Open **Settings →
 
 The default style, `native`, looks like a part of GitHub. With `style=scarf` the track is a scarf that is knitted while it plays, cover and title included, and the stats are a striped scarf in which every stitch stands for something you heard. A scarf has one size and shape, so `compact` and `layout` do not change it.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/embeds/scarf-dark.svg">
-  <img alt="Now playing as a knitted scarf: the cover, the title and the artist are made of stitches, and a needle marks the position in the track" src="assets/embeds/scarf-light.svg">
-</picture>
+<a href="https://bside.dentry.rocks">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/embeds/scarf-dark.svg">
+    <img alt="Now playing as a knitted scarf: the cover, the title and the artist are made of stitches, and a needle marks the position in the track" src="assets/embeds/scarf-light.svg">
+  </picture>
+</a>
 
 The cards in the snippet are links. A click on the now-playing card opens the track it shows, on Spotify; the address in your README stays the same while the tracks change. If there is nothing to open, for example for a local file, it leads to bside's page on GitHub, and so does the stats card. A snippet you copied from an older bside has no link, so copy it again.
 

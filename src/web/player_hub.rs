@@ -16,6 +16,7 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
+use crate::sleep_timer::{SleepTimerFuture, SleepTimerPlayer};
 use crate::soloist::protocol::{NoAnswer, SoloistPlaybackSnapshot};
 use crate::soloist::{SoloistManager, SoloistPhase, SoloistStateSnapshot};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
@@ -2184,6 +2185,20 @@ impl ListenAlongPlayerAdapter for HubPlayerAdapter {
             let snap = self.player.snapshot().await;
             player_snapshot_to_observation(&snap, now_ms)
         })
+    }
+}
+
+impl SleepTimerPlayer for HubPlayerAdapter {
+    fn snapshot(&self) -> SleepTimerFuture<'_, PlayerSnapshot> {
+        Box::pin(async move { self.player.snapshot().await })
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<PlayerSnapshot> {
+        self.player.subscribe()
+    }
+
+    fn pause(&self) -> SleepTimerFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move { self.player.pause(None).await.map(|_| ()) })
     }
 }
 

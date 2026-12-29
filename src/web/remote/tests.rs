@@ -742,3 +742,34 @@ async fn remote_soloist_pair_code_proxy_handles_password_unlock_and_errors() {
         Err(RemotePairError::Transient(_))
     ));
 }
+
+#[tokio::test]
+async fn discord_presence_requires_opt_in_and_persists_only_on_the_desktop() {
+    let path = "/api/discord/settings";
+    let mut app = Bside::app("discord").await;
+    assert_eq!(app.get(path).await.1["enabled"], false);
+    let invalid = json!({"enabled": true, "application_id": "not a public ID"});
+    assert_eq!(
+        app.json(Method::PUT, path, invalid).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut settings = json!({"enabled": true, "application_id": "1234567890123456789"});
+    for enabled in [true, false] {
+        settings["enabled"] = json!(enabled);
+        assert_eq!(
+            app.json(Method::PUT, path, settings.clone()).await.0,
+            StatusCode::OK
+        );
+        app.stop().await;
+        app.start_app().await;
+        assert_eq!(app.get(path).await.1, settings);
+    }
+    app.stop().await;
+    let mut server = Bside::server("discord-server").await;
+    assert_eq!(server.get(path).await, (StatusCode::OK, Value::Null));
+    assert_eq!(
+        server.json(Method::PUT, path, settings).await.0,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    server.stop().await;
+}

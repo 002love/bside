@@ -38,6 +38,30 @@ describe('embedsApi snippet helpers', () => {
     );
   });
 
+  it('wraps scarf snippets in attribution links too', () => {
+    const scarfStats = buildReadmeSnippet('https://bside.dentry.rocks/cards/k3j9x2m4p7qa', {
+      kind: 'stats',
+      style: 'scarf',
+      theme: 'dark',
+      compact: false,
+      days: 30,
+    });
+    expect(scarfStats).toContain('<a href="https://github.com/002love/bside">');
+    expect(scarfStats).toContain('style=scarf');
+
+    const scarfNow = buildReadmeSnippet('https://bside.dentry.rocks/cards/k3j9x2m4p7qa', {
+      kind: 'now-playing',
+      style: 'scarf',
+      theme: 'dark',
+      compact: false,
+      days: 30,
+    });
+    expect(scarfNow).toContain(
+      '<a href="https://bside.dentry.rocks/cards/k3j9x2m4p7qa/now-playing">',
+    );
+    expect(scarfNow).toContain('style=scarf');
+  });
+
   it('gives OBS the bare address of the overlay', () => {
     const opts = { kind: 'overlay', theme: 'dark', compact: false, days: 30 } as const;
     expect(buildReadmeSnippet('http://127.0.0.1:8787/embed', opts)).toBe(

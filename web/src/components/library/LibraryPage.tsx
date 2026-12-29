@@ -133,9 +133,8 @@ function Kept({ view }: { view: LibraryKey }) {
   );
 
   const folders = useMemo(
-    // Folders open in place in the list.
-    () => (isList ? [] : foldersAt(library.data?.entries ?? [], path)),
-    [isList, library.data, path],
+    () => foldersAt(library.data?.entries ?? [], path),
+    [library.data, path],
   );
   const folder = folders.at(-1) ?? null;
   const items = useMemo(
@@ -156,13 +155,13 @@ function Kept({ view }: { view: LibraryKey }) {
       isList
         ? listRows({
             items,
-            pins: library.data?.pins ?? [],
+            pins: folder ? [] : library.data?.pins ?? [],
             openFolders,
             hasLiked,
             sort: (level) => inOrder(level, order, playedAt ?? NEVER),
           })
         : [],
-    [isList, items, library.data, openFolders, hasLiked, order, playedAt],
+    [isList, items, folder, library.data, openFolders, hasLiked, order, playedAt],
   );
 
   const needed = [

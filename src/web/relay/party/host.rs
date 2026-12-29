@@ -388,7 +388,7 @@ impl Host {
                     let (states, is_complete) = news(party, code, &mut sent).await;
                     for mut state in states {
                         state.clock_offset_ms = clock.as_ref().and_then(RelayClock::offset_ms);
-                        if !send(socket, &ToRelay::State(state)).await {
+                        if !send(socket, &ToRelay::State(Box::new(state))).await {
                             return Some(Problem::lost());
                         }
                     }
@@ -478,7 +478,7 @@ fn busy(id: u64) -> ToRelay {
     let error = PartyError::rate_limited("The party is busy right now. Try again in a moment.", 3);
     ToRelay::Answer {
         id,
-        answer: refused(error),
+        answer: Box::new(refused(error)),
     }
 }
 
@@ -492,7 +492,10 @@ fn refused(error: PartyError) -> Answer {
 
 async fn answer(party: Arc<PartyManager>, code: String, ask: Ask) -> ToRelay {
     let answer = act(&party, &code, &ask).await.unwrap_or_else(refused);
-    ToRelay::Answer { id: ask.id, answer }
+    ToRelay::Answer {
+        id: ask.id,
+        answer: Box::new(answer),
+    }
 }
 
 /// Does what a guest asked for, if guests may.

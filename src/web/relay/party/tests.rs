@@ -1098,7 +1098,9 @@ fn what_guests_see_is_cut_to_size() {
             room,
             guests,
         };
-        serde_json::to_string(&ToRelay::State(state)).unwrap().len()
+        serde_json::to_string(&ToRelay::State(Box::new(state)))
+            .unwrap()
+            .len()
     };
     let size = state(Some(room), Vec::new());
     assert!(size < MAX_HOST_MESSAGE_BYTES, "{size}");
@@ -1249,9 +1251,6 @@ fn both_ends_skip_messages_they_do_not_know() {
     let answer = serde_json::from_str(refused);
     assert!(matches!(
         answer,
-        Ok(ToRelay::Answer {
-            answer: Answer::Refused(_),
-            ..
-        })
+        Ok(ToRelay::Answer { answer, .. }) if matches!(*answer, Answer::Refused(_))
     ));
 }

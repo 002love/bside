@@ -37,6 +37,16 @@ Start a room, send the link, and everyone hears the same song at the same time i
 
 [More about Jams](jam.md)
 
+## Discord Rich Presence
+
+In the desktop app, open **Settings → bside → Discord Rich Presence** to show what you play on your Discord profile. Sharing starts off. Run the Discord desktop app on the same computer and allow activity sharing in Discord.
+
+If bside asks for an Application ID, create an application named **bside** in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the public **Application ID** from **General Information**, paste it into Settings and turn on the switch. No bot or secret is needed. Builds can supply the public ID at compile time with `BSIDE_DISCORD_APPLICATION_ID`.
+
+Discord shows the song, artists, Spotify cover and playback progress when available. It can also say **In a Jam** or **Listening along with a friend**. This follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
+
+This works when the desktop app runs bside on this computer. It stays off in the CLI, Docker, the demo and the desktop app connected to a separate server. The local desktop API reads and saves `enabled` and `application_id` (a string) with `GET` and `PUT` at `/api/discord/settings`.
+
 ## Lyrics
 
 Press the microphone in the player bar, or **L**, to read along in the window. The fullscreen player (**Shift+F**) shows them next to the cover, or alone on the screen (**T**).
@@ -52,6 +62,10 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - The effects use Spotify's analysis of each track, so bside does not listen to anything. They follow the same timing adjustment as the lyrics and work in fullscreen even with lyrics hidden. The analysis knows which note is played, but not by which instrument, and it is not always right. Drums are found by what comes back in the bars around, so a quiet or unusual one stays dark rather than flashing at random. A loud chorus can register as a drop, and some songs have no analysis at all.
 - **Settings → Lyrics** has all of this, and the size (also **+** and **−**), the alignment, whether the other lines show, and whether the text comes earlier or later. Bluetooth speakers often need it a little later. The **Aa** button next to the lyrics has what you change most. Every device keeps its own settings.
 - The screen stays on while they are open and music plays, if the browser allows it.
+
+## Command palette
+
+Press **Cmd+K** on macOS or **Ctrl+K** on Windows and Linux to open the [command palette](assets/screenshots/command-palette.png). Type a page, folder, playlist, friend or player action, or search Spotify for music. Use **↑** and **↓** to choose, **Enter** to open or play, **Shift+Enter** to queue a song and **Esc** to close.
 
 ## Library
 
@@ -139,7 +153,9 @@ Two more pages open from what they act on: **Jam** and **Party queue** (both fro
 
 **Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, sleep timer, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+
+**Sleep timer.** Click the moon icon in the player bar (or in the fullscreen player on phones) to pause playback automatically after 15, 30, 45 or 60 minutes, a custom number of minutes, or at the end of the current track. The timer runs on the bside server, so the desktop app, browser and phone stay in sync and show the remaining time while it is active.
 
 **Pictures and songs on your computer.** Covers and profile pictures are kept next to your archive, so pages with many of them fill faster. The [player inside bside](#music-from-bside-itself) keeps the songs it has played. **Settings → bside** shows how much room both take, limits them (256 MB for pictures and 512 MB for songs unless you choose otherwise) and clears them. Clearing never touches your history, your account or your settings.
 

@@ -252,6 +252,18 @@ export function CloseIcon(props: PlayerIconProps) {
   );
 }
 
+/** Crescent moon for the sleep timer. */
+export function SleepTimerIcon(props: ModeIconProps) {
+  return (
+    <Glyph {...props}>
+      <Solid
+        d="M15.4 3.4a8.8 8.8 0 1 0 5.2 14.3 7 7 0 0 1-5.2-14.3z"
+        soften={1.4}
+      />
+    </Glyph>
+  );
+}
+
 const DEVICE_SHAPES = {
   computer: (
     <>

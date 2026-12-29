@@ -522,10 +522,10 @@ impl Wish {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToRelay {
-    State(State),
+    State(Box<State>),
     Answer {
         id: u64,
-        answer: Answer,
+        answer: Box<Answer>,
     },
     /// The party is over.
     End,
