@@ -1,7 +1,8 @@
 //! `bside://` links, which open the app from a browser.
 //!
-//! There is one kind: `bside://jam?link=https://…/p/ABCD2345` invites to a Jam. Any website can
-//! open it, so it only leads to the page that asks whether to join.
+//! `bside://open` brings the existing window forward without changing its page.
+//! Only `bside://jam?link=https://…/p/ABCD2345` navigates. Any website can open the
+//! link, so it only leads to the page that asks whether to join.
 
 use tauri::AppHandle;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -84,7 +85,7 @@ mod tests {
 
     #[test]
     fn other_links_open_no_page() {
-        for link in ["bside://", "bside://jam", "bside://settings?link=x", "https://jam?link=x"] {
+        for link in ["bside://open", "bside://", "bside://jam", "bside://settings?link=x", "https://jam?link=x"] {
             assert_eq!(page(link), None, "{link}");
         }
     }

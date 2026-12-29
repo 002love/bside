@@ -195,14 +195,10 @@ async fn wait_own_player_update(
 async fn wait_social_connect_event(
     rx: &mut broadcast::Receiver<SocialConnectEvent>,
 ) -> Option<SocialConnectEvent> {
-    loop {
-        match rx.recv().await {
-            Ok(event) => return Some(event),
-            Err(broadcast::error::RecvError::Lagged(_)) => {
-                return Some(SocialConnectEvent::Reconnected);
-            }
-            Err(broadcast::error::RecvError::Closed) => return None,
-        }
+    match rx.recv().await {
+        Ok(event) => Some(event),
+        Err(broadcast::error::RecvError::Lagged(_)) => Some(SocialConnectEvent::Reconnected),
+        Err(broadcast::error::RecvError::Closed) => None,
     }
 }
 

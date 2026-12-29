@@ -698,9 +698,10 @@ mod tests {
         } else {
             let hub = Arc::new(EmbedHub::load_from_db(db_path));
             if let Some(url) = relay_url {
-                let mut settings = EmbedSettings::default();
-                settings.relay_url = Some(url.to_string());
-                hub.set_settings(settings);
+                hub.set_settings(EmbedSettings {
+                    relay_url: Some(url.to_string()),
+                    ..Default::default()
+                });
             }
             hub
         };

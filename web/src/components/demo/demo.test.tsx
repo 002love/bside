@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -81,6 +81,26 @@ describe('DemoWelcome', () => {
     await act(async () => button('Try the demo')?.click());
     await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the desktop app only once and keeps download, demo and retry available', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const onClose = vi.fn();
+    const onGet = vi.fn();
+    window.history.replaceState(null, '', '/#open-bside');
+    await act(async () => root.render(
+      <StrictMode><DemoWelcome open openFromLink onClose={onClose} onGet={onGet} /></StrictMode>,
+    ));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(assign).toHaveBeenCalledExactlyOnceWith('bside://open');
+    expect(window.location.hash).toBe('');
+    await act(async () => button('Open bside')?.click());
+    expect(assign).toHaveBeenCalledTimes(2);
+    await act(async () => button('Get bside')?.click());
+    await act(async () => button('Try the demo')?.click());
+    expect(onGet).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('offers bside itself', async () => {
