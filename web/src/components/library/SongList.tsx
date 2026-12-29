@@ -266,7 +266,7 @@ export function SongList({
   onMove,
 }: SongListProps) {
   const { open, selfUri } = useLibraryNav();
-  const { isPlaying, isSong, playSong } = usePlay();
+  const { isPlaying, canControl, isSong, playSong } = usePlay();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const [blendedSong, setBlendedSong] = useState<Song | null>(null);
   const onWait = useWaitingRows(onNeed);
@@ -316,12 +316,12 @@ export function SongList({
         // Nobody has to be led to the page they are on.
         artists: song.artists.filter((artist) => artist.uri !== contextUri),
         album: song.album?.uri === contextUri ? null : song.album,
-        onPlay: () => playSong(song.uri, contextUri),
+        onPlay: canControl || isSong(song.uri) ? () => playSong(song.uri, contextUri) : null,
         isSaved: song.is_saved,
         onRemoveFromPlaylist: onRemove && remove,
       });
     },
-    [openTrackMenu, playSong, contextUri, onRemove, focusNext, count],
+    [openTrackMenu, playSong, canControl, isSong, contextUri, onRemove, focusNext, count],
   );
 
   return (

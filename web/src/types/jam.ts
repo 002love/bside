@@ -1,3 +1,6 @@
+import type { NamedUri } from '@/types/library';
+import type { RepeatMode } from '@/types/player';
+
 export type JamRole = 'none' | 'host' | 'member';
 
 /**
@@ -38,18 +41,40 @@ export interface JamPerson {
   guest_id?: string;
 }
 
+export interface JamContext {
+  uri: string;
+  name: string | null;
+  context_type: string;
+  image_url: string | null;
+}
+
 export interface JamTrack {
   uri: string;
   name: string;
   artist_name: string;
+  /** Artist pages this track leads to, omitted if unknown. */
+  artists?: NamedUri[];
+  album_name?: string | null;
+  album_uri?: string | null;
   cover_url: string | null;
   duration_ms: number | null;
 }
 
 export interface JamSong extends JamTrack {
-  id: number;
-  added_by: string;
+  /** Attribution ID for manually queued items; `null` for upcoming context tracks or unattributed host additions. */
+  id: number | null;
+  /** `true` for manually queued items; `false` for upcoming tracks from the host's playlist/album/context. */
+  is_queued: boolean;
+  /** Who added it (manually queued); `null` for upcoming context tracks or unattributed host additions. */
+  added_by: string | null;
+  /** `true` if the current user added this manually queued track. */
   is_mine: boolean;
+  /** Spotify Connect queue_id (manually queued items). */
+  queue_id?: string | null;
+  /** Context row uid (context tracks, for skip-to disambiguation). */
+  context_uid?: string | null;
+  /** Smart Shuffle recommendation pick. */
+  is_pick?: boolean;
 }
 
 export interface JamState {
@@ -67,6 +92,11 @@ export interface JamState {
   can_control: boolean;
   people: JamPerson[];
   track: JamTrack | null;
+  context: JamContext | null;
+  shuffle: boolean;
+  smart_shuffle: boolean;
+  can_smart_shuffle?: boolean;
+  repeat_mode: RepeatMode;
   added_by: string | null;
   is_playing: boolean;
   position_ms: number;

@@ -35,7 +35,9 @@ import { ThingArt } from '@/components/library/ThingArt';
 import { MenuSheet, type SheetSubject } from '@/components/ui/MenuSheet';
 import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
+import { useOptionalJamState } from '@/hooks/jamContext';
 import { useIsPhone } from '@/hooks/useIsPhone';
+import { jamButtons } from '@/lib/jamApi';
 import { saveSong } from '@/lib/libraryEdits';
 import { canSave, useSavedSong } from '@/lib/savedSongs';
 import { cn, isInspectableContext, spotifyUriToUrl } from '@/lib/utils';
@@ -310,6 +312,9 @@ export function TrackContextMenu({
   const openPage = useOptionalLibraryNav()?.open;
   const player = usePlayerState();
   const listenAlong = useListenAlongState();
+  const jamState = useOptionalJamState();
+  const sharedJam = jamState && jamButtons(jamState).areForEveryone ? jamState : null;
+  const canControlPlayback = sharedJam ? sharedJam.can_control : true;
   const isSaved = useSavedSong(target?.trackUri, target?.isSaved);
   const { trackName, coverUrl } = target ?? {};
   const artistNames =
@@ -324,10 +329,12 @@ export function TrackContextMenu({
     const secondaryItems: ContextMenuEntry[] = [];
 
     const trackUri = target.trackUri?.trim() || null;
-    const isThisTrack = Boolean(trackUri && player.track?.uri === trackUri);
+    const isThisTrack = Boolean(
+      trackUri && (sharedJam ? sharedJam.track?.uri === trackUri : player.track?.uri === trackUri),
+    );
     const isThisPlaying = isThisTrack && player.isPlaying && !player.isPaused;
 
-    if (trackUri && target.onPlay !== null) {
+    if (trackUri && target.onPlay !== null && (canControlPlayback || isThisTrack)) {
       songItems.push({
         type: 'item',
         id: 'play-pause',
@@ -347,7 +354,9 @@ export function TrackContextMenu({
           }
         },
       });
+    }
 
+    if (trackUri) {
       songItems.push({
         type: 'item',
         id: 'add-to-queue',
@@ -523,7 +532,20 @@ export function TrackContextMenu({
     return groups.flatMap((group, index): ContextMenuEntry[] =>
       index === 0 ? group : [{ type: 'divider', id: `divider-${index}` }, ...group],
     );
-  }, [target, player, listenAlong, openPage, isSaved, x, y, trackName, artistNames, coverUrl]);
+  }, [
+    target,
+    player,
+    listenAlong,
+    sharedJam,
+    canControlPlayback,
+    openPage,
+    isSaved,
+    x,
+    y,
+    trackName,
+    artistNames,
+    coverUrl,
+  ]);
 
   return (
     <ContextMenu

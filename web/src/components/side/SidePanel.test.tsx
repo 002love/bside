@@ -367,41 +367,98 @@ describe('the queue', () => {
     expect(onOpenParty).toHaveBeenCalledOnce();
   });
 
-  it('is the one of the Jam while everyone hears it, and then only shows the songs', async () => {
+  it('shows the full Jam queue, lets controlling users jump/clear, and keeps Add to queue for restricted guests', async () => {
     const state = {
       role: 'member',
       sync: 'in_sync',
+      can_control: false,
+      context: {
+        uri: 'spotify:playlist:jamlist',
+        name: 'Late Night',
+        context_type: 'playlist',
+        image_url: null,
+      },
       people: [],
       queue: [
-        { ...song('For everyone'), id: 1, added_by: 'Maya', is_mine: false },
-        { ...song('Mine'), id: 2, added_by: 'Robin', is_mine: true },
+        {
+          ...song('For everyone'),
+          id: 1,
+          is_queued: true,
+          queue_id: 'q1',
+          added_by: 'Maya',
+          is_mine: false,
+          artists: [{ uri: 'spotify:artist:f', name: 'Frank Ocean' }],
+          album_uri: 'spotify:album:b',
+          album_name: 'Blonde',
+        },
+        { ...song('Mine'), id: 2, is_queued: true, queue_id: 'q2', added_by: 'Robin', is_mine: true },
+        {
+          ...song('Next track'),
+          id: null,
+          is_queued: false,
+          context_uid: 'c3',
+          added_by: null,
+          is_mine: false,
+        },
       ],
     } as unknown as JamState;
+    const playQueueItem = vi.fn(() => Promise.resolve(true));
     const removeSong = vi.fn(() => Promise.resolve(true));
+    const clearJamQueue = vi.fn(() => Promise.resolve(true));
     const jam = (more: Partial<JamState>) =>
-      ({ state: { ...state, ...more }, isOn: true, removeSong }) as unknown as UseJamResult;
+      ({
+        state: { ...state, ...more },
+        isOn: true,
+        playQueueItem,
+        removeSong,
+        clearQueue: clearJamQueue,
+        moveSong: vi.fn(() => Promise.resolve(true)),
+      }) as unknown as UseJamResult;
     await render('queue', { jam: jam({}) });
+    expect(text()).toContain('Next from Late Night');
     expect(text()).toContain('For everyone');
     expect(text()).toContain('Added by Maya');
+    expect(text()).toContain('Next track');
     expect(text()).not.toContain('Nights');
     expect(button('Clear queue')).toBeUndefined();
     expect(button('For everyone')).toBeUndefined();
     await rightClick(shown().querySelector('[title^="For everyone"]')!);
     expect(menu()).toEqual([
+      'Add to queue',
       'Add to playlist',
       'Save to Liked Songs',
+      'Go to Frank Ocean',
+      'Go to Blonde',
       'Open in Spotify',
       'Copy Spotify link',
     ]);
     expect(named('Remove For everyone from the queue')).toBeNull();
+    expect(named('Remove Next track from the queue')).toBeNull();
     await click(named('Remove Mine from the queue'));
-    expect(removeSong).toHaveBeenCalledExactlyOnceWith(2);
+    expect(removeSong).toHaveBeenCalledExactlyOnceWith({
+      id: 2,
+      queue_id: 'q2',
+      track_uri: 'spotify:track:Mine',
+    });
     expect(removeFromQueue).not.toHaveBeenCalled();
     await lookUp();
     expect(named('Save For everyone to Liked Songs')).not.toBeNull();
     expect(button('Let guests')).toBeUndefined();
     await click(button('Open the Jam'));
     expect(onOpenJam).toHaveBeenCalledOnce();
+
+    // Controlling members can click any queue song to jump and can clear manual entries via Jam endpoints.
+    await render('queue', { jam: jam({ can_control: true }) });
+    await click(button('Next track'));
+    expect(playQueueItem).toHaveBeenCalledExactlyOnceWith({
+      index: 2,
+      uri: 'spotify:track:Next track',
+      uid: 'c3',
+    });
+    expect(play).not.toHaveBeenCalled();
+    await click(button('Clear queue'));
+    expect(clearJamQueue).toHaveBeenCalledOnce();
+    expect(clearQueue).not.toHaveBeenCalled();
 
     // Whoever left has a player of their own again.
     await render('queue', { jam: jam({ sync: 'stepped_out' }) });
@@ -674,16 +731,18 @@ describe('the queue', () => {
       can_control: true,
       people: [],
       queue: [
-        { ...song('Alpha'), id: 10, added_by: 'Maya', is_mine: true },
-        { ...song('Beta'), id: 20, added_by: 'Robin', is_mine: false },
+        { ...song('Alpha'), id: 10, is_queued: true, queue_id: 'q10', added_by: 'Maya', is_mine: true },
+        { ...song('Beta'), id: 20, is_queued: true, queue_id: 'q20', added_by: 'Robin', is_mine: false },
       ],
     } as unknown as JamState;
     const jam = (canControl: boolean) =>
       ({
         state: { ...state, can_control: canControl },
         isOn: true,
+        playQueueItem: vi.fn(() => Promise.resolve(true)),
         moveSong,
         removeSong: vi.fn(() => Promise.resolve(true)),
+        clearQueue: vi.fn(() => Promise.resolve(true)),
       }) as unknown as UseJamResult;
 
     await render('queue', { jam: jam(false) });
@@ -716,7 +775,15 @@ describe('the queue', () => {
       window.dispatchEvent(pointer('pointermove', 5));
       window.dispatchEvent(pointer('pointerup', 5, 0));
     });
-    expect(moveSong).toHaveBeenCalledExactlyOnceWith(20, 10);
+    expect(moveSong).toHaveBeenCalledExactlyOnceWith({
+      track_uri: 'spotify:track:Beta',
+      queue_id: 'q20',
+      from_index: 1,
+      before_queue_id: 'q10',
+      before_track_uri: 'spotify:track:Alpha',
+      to_index: 0,
+    });
+    expect(moveInQueue).not.toHaveBeenCalled();
   });
 });
 
