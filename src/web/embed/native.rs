@@ -107,6 +107,13 @@ impl Canvas {
         );
     }
 
+    fn mark(&mut self, x: f64, y: f64, fill: &str) {
+        let _ = write!(
+            self.body,
+            r#"<text x="{x:.1}" y="{y:.1}" font-size="11" fill="{fill}" opacity="0.65" text-anchor="end">bside</text>"#
+        );
+    }
+
     fn heading(&mut self, fill: &str, text: &str) {
         let text = escape_xml(text);
         let _ = write!(
@@ -233,6 +240,7 @@ pub fn now_playing(card: &NowPlayingCard, opts: &NowPlayingRenderOptions) -> Str
     let mut svg = Canvas::default();
     if !opts.compact {
         svg.heading(c.text, &heading);
+        svg.mark(width, 15.0, c.muted);
     }
 
     // The bar holds the cover's colours by area and fills up with the track. A track that is over
@@ -392,6 +400,9 @@ pub fn stats(card: &StatsCard, theme: EmbedTheme) -> String {
         StatsView::Squares => (WIDTH, paint.calendar(&mut svg, false)),
         StatsView::Columns => (WIDTH, paint.columns(&mut svg)),
     };
+    if text_width(&headline, 14.0, true) + text_width("bside", 11.0, false) + 12.0 <= width {
+        svg.mark(width, 15.0, c.muted);
+    }
 
     let mut label = headline;
     if let Some(top) = card.artists.first() {
@@ -754,6 +765,15 @@ mod tests {
             let empty = StatsCard::new(&activity(30, &[]), view, StatsMetric::Time);
             let svg = stats(&empty, EmbedTheme::Light);
             assert!(svg.starts_with("<svg") && !svg.contains("NaN"), "{view:?}");
+            assert!(svg.contains(">bside</text>"), "{view:?}");
         }
+    }
+
+    #[test]
+    fn standard_now_playing_includes_quiet_bside_mark() {
+        let svg = render(&playing(30_000), false);
+        assert!(svg.contains(">bside</text>"));
+        let compact = render(&playing(30_000), true);
+        assert!(!compact.contains(">bside</text>"));
     }
 }

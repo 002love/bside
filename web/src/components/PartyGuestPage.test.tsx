@@ -123,6 +123,28 @@ const arriveNew = async () => {
 };
 
 describe('Party guest queue', () => {
+  it('shows a quiet bside attribution footer on welcome, active, and closed views', async () => {
+    const checkFooter = () => {
+      const footer = document.querySelector('footer');
+      expect(footer?.textContent?.trim()).toBe('Runs on bside');
+      const link = footer?.querySelector('a');
+      expect(link?.getAttribute('href')).toBe('https://bside.dentry.rocks');
+      expect(link?.getAttribute('target')).toBe('_blank');
+      expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+    };
+
+    await arriveNew();
+    await update();
+    checkFooter();
+
+    await type('Sam');
+    await click('Join the party');
+    checkFooter();
+
+    await act(async () => events.onClosed());
+    checkFooter();
+  });
+
   it('asks a newcomer for a name first and greets them by it', async () => {
     await arriveNew();
     await update();

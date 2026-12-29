@@ -8,6 +8,7 @@ import { ListenToo } from '@/components/jam/ListenToo';
 import { GuestLyrics } from '@/components/party/GuestLyrics';
 import { GuestActions } from '@/components/party/GuestActions';
 import { GuestAvatar } from '@/components/party/GuestAvatar';
+import { GuestFooter } from '@/components/party/GuestFooter';
 import { GuestProgress, GuestTransport } from '@/components/party/GuestPlayer';
 import { GuestGreeting, GuestWelcome } from '@/components/party/GuestWelcome';
 import { GuestRowPlaceholders, GuestTrackRow } from '@/components/party/GuestTrackRow';
@@ -197,7 +198,7 @@ export function PartyGuestPage({ api, onListen, wasJam = false }: PartyGuestPage
 
   return (
     <div className="edge-x edge-b min-h-dvh bg-[var(--bg-canvas)] text-white">
-      <div className="mx-auto max-w-xl animate-[bsideFadeIn_240ms_ease-out] px-5 pt-[max(env(safe-area-inset-top),18px)] pb-10">
+      <div className="mx-auto flex min-h-dvh max-w-xl animate-[bsideFadeIn_240ms_ease-out] flex-col px-5 pt-[max(env(safe-area-inset-top),18px)] pb-10">
         <header className="flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-2">
             <BrandMark size={24} />
@@ -212,7 +213,7 @@ export function PartyGuestPage({ api, onListen, wasJam = false }: PartyGuestPage
           </span>
         </header>
 
-        <main>
+        <main className="flex-1">
           <section aria-label="Player" className="py-6 short:py-4">
             <div className="flex flex-col items-center gap-5 short:flex-row">
               {track ? (
@@ -395,6 +396,7 @@ export function PartyGuestPage({ api, onListen, wasJam = false }: PartyGuestPage
             )}
           </section>
         </main>
+        <GuestFooter className="mt-10 pt-2" />
       </div>
       {greeting !== null && <GuestGreeting name={greeting} onDone={() => setGreeting(null)} />}
     </div>
@@ -461,14 +463,17 @@ function FullScreenNote({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg-canvas)] px-8 text-center text-white">
-      <BrandMark size={32} animated={animated} />
-      <h1 className="mt-5 font-display text-[26px] font-bold tracking-[-0.035em] text-white">
-        {title}
-      </h1>
-      <div className="mt-2 max-w-[20rem] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
-        {children}
+    <div className="edge-x edge-b flex min-h-[100dvh] w-full flex-col items-center bg-[var(--bg-canvas)] px-8 py-6 text-center text-white">
+      <div className="my-auto flex flex-col items-center">
+        <BrandMark size={32} animated={animated} />
+        <h1 className="mt-5 font-display text-[26px] font-bold tracking-[-0.035em] text-white">
+          {title}
+        </h1>
+        <div className="mt-2 max-w-[20rem] text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+          {children}
+        </div>
       </div>
+      <GuestFooter className="pt-6" />
     </div>
   );
 }
