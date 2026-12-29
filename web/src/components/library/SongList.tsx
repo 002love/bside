@@ -41,11 +41,12 @@ export interface SongListProps {
    * What the rows say.
    * `playlist`: cover, title and artists, album, friends, added, length, under a header line.
    * `blend`: the same, but instead of friends and dates the people whose song it is.
+   * `radio`: cover, title and artists, album, friends, length, under a header line.
    * `album`: number, title and artists, friends, plays, length, under a header line.
    * `short`: cover, title, friends, plays, length. For the popular songs of an artist and for
    * search, where `hasArtists` adds the artists and leaves out the numbers and plays.
    */
-  layout: 'playlist' | 'blend' | 'album' | 'short';
+  layout: 'playlist' | 'blend' | 'radio' | 'album' | 'short';
   hasArtists?: boolean;
   /** Spotify knows the tempo or key of songs in the whole list, also of ones not shown now. */
   hasTuning?: boolean;
@@ -63,7 +64,7 @@ export interface SongListProps {
 }
 
 /** What search shows is no order, so its rows have no numbers. */
-type RowKind = 'playlist' | 'blend' | 'album' | 'ranked' | 'found';
+type RowKind = 'playlist' | 'blend' | 'radio' | 'album' | 'ranked' | 'found';
 
 /** Tempo and key: not there, there if the list is wide, or what the order is about. */
 type Tuning = 'none' | 'aside' | 'main';
@@ -81,6 +82,11 @@ const COLUMNS = {
     '@min-[480px]/songs:grid-cols-[24px_minmax(0,1fr)_84px_20px_44px] @min-[480px]/songs:gap-4 @min-[480px]/songs:px-3 @min-[480px]/songs:mx-0',
     '@min-[640px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_84px_20px_44px]',
     '@min-[820px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_120px_20px_44px]',
+  ),
+  radio: cn(
+    'grid-cols-[minmax(0,1fr)_20px_40px] gap-3 px-2 -mx-2',
+    '@min-[480px]/songs:grid-cols-[24px_minmax(0,1fr)_64px_20px_44px] @min-[480px]/songs:gap-4 @min-[480px]/songs:px-3 @min-[480px]/songs:mx-0',
+    '@min-[640px]/songs:grid-cols-[24px_minmax(0,1.5fr)_minmax(0,1fr)_64px_20px_44px]',
   ),
   /** By tempo or key. The narrowest ones leave out everything else. */
   tuned: cn(
@@ -144,6 +150,7 @@ const PLAYS = 'hidden @min-[500px]/songs:block';
 const FRIENDS = {
   playlist: 'hidden @min-[480px]/songs:flex',
   blend: 'hidden',
+  radio: 'hidden @min-[480px]/songs:flex',
   album: 'hidden @min-[420px]/songs:flex',
   ranked: 'hidden @min-[420px]/songs:flex',
   found: 'hidden @min-[420px]/songs:flex',
@@ -151,6 +158,7 @@ const FRIENDS = {
 const NUMBER = {
   playlist: 'hidden @min-[480px]/songs:flex',
   blend: 'hidden @min-[480px]/songs:flex',
+  radio: 'hidden @min-[480px]/songs:flex',
   album: 'flex',
   ranked: 'flex',
   found: 'hidden',
@@ -159,12 +167,13 @@ const NUMBER = {
 const COVER_SIGN = {
   playlist: 'flex @min-[480px]/songs:hidden',
   blend: 'flex @min-[480px]/songs:hidden',
+  radio: 'flex @min-[480px]/songs:hidden',
   album: 'hidden',
   ranked: 'hidden',
   found: 'flex',
 } satisfies Record<RowKind, string>;
 
-const ROW_HEIGHT = { playlist: 56, blend: 56, album: 56, short: 58 } satisfies Record<
+const ROW_HEIGHT = { playlist: 56, blend: 56, radio: 56, album: 56, short: 58 } satisfies Record<
   SongListProps['layout'],
   number
 >;
@@ -198,7 +207,7 @@ function useWaitingRows(onNeed: SongListProps['onNeed']): (index: number) => () 
   }, []);
 }
 
-const hasAlbum = (kind: RowKind) => kind === 'playlist' || kind === 'blend';
+const hasAlbum = (kind: RowKind) => kind === 'playlist' || kind === 'blend' || kind === 'radio';
 
 const canPlaySong = (song: Song) => song.playable && song.uri !== '';
 const nameOf = (song: Song) => song.name || 'This song is gone';

@@ -382,10 +382,17 @@ impl LibraryHub {
         if self.check_pause().is_err() {
             return Ok(Vec::new());
         }
-        match tokio::time::timeout(Duration::from_secs(4), request).await {
+        match tokio::time::timeout(Duration::from_secs(6), request).await {
             Ok(Ok(items)) => Ok(items),
             Ok(Err(LibraryError::NotConnected)) => Err(LibraryError::NotConnected),
-            Ok(Err(_)) | Err(_) => Ok(Vec::new()),
+            Ok(Err(err)) => {
+                log::warn!("Discovery shelf request failed: {err}");
+                Ok(Vec::new())
+            }
+            Err(_) => {
+                log::warn!("Discovery shelf request timed out");
+                Ok(Vec::new())
+            }
         }
     }
 

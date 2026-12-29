@@ -1,7 +1,16 @@
 import type { Playable } from '@/components/library/peopleNow';
 import { NO_ANSWER } from '@/lib/noAnswer';
 import { formatDuration } from '@/lib/utils';
-import type { LibraryErrorCode } from '@/types/library';
+import type { AlbumKind, LibraryErrorCode } from '@/types/library';
+
+const ALBUM_KINDS: Record<AlbumKind, string> = {
+  album: 'Album',
+  single: 'Single',
+  ep: 'EP',
+  compilation: 'Compilation',
+};
+
+export const albumKind = (kind: AlbumKind): string => ALBUM_KINDS[kind];
 
 export const songCount = (count: number): string =>
   count === 0 ? 'No songs' : `${count.toLocaleString('en-US')} ${count === 1 ? 'song' : 'songs'}`;

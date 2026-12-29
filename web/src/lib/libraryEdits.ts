@@ -175,6 +175,18 @@ export async function createPlaylist(
   return answer.playlist;
 }
 
+/** Saves a radio station as a new playlist in the library with its songs. */
+export async function saveRadioAsPlaylist(
+  name: string,
+  songs: readonly string[],
+): Promise<PlaylistCard> {
+  const playlist = await createPlaylist(name);
+  for (let offset = 0; offset < songs.length; offset += MOST_SONGS_ADDED) {
+    await addSongs(playlist.uri, songs.slice(offset, offset + MOST_SONGS_ADDED));
+  }
+  return playlist;
+}
+
 export async function renamePlaylist(uri: string, name: string): Promise<void> {
   try {
     await change('/api/playlist/rename', { uri, name }, (library) =>

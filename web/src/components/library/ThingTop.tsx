@@ -51,6 +51,8 @@ export interface ThingTopProps {
   line: ReactNode;
   /** Something of its own that leads further, between the line and the buttons. */
   lead?: ReactNode;
+  /** Extra buttons right next to Play, for pages without the standard library menu. */
+  actions?: ReactNode;
   canPlay?: boolean;
   /** Only what a link here said is known so far. */
   isGlimpse?: boolean;
@@ -151,6 +153,7 @@ function About({
   front,
   line,
   lead,
+  actions,
   canPlay = true,
   isGlimpse = false,
   end,
@@ -199,7 +202,9 @@ function About({
             {isOn ? 'Pause' : 'Play'}
           </button>
         )}
-        {!uri.startsWith('spotify:station:') && (
+        {uri.startsWith('spotify:station:') ? (
+          actions && <div className="flex h-11 items-center">{actions}</div>
+        ) : (
           <div className="flex h-11 items-center">
             {hasMenu && (
               <>
