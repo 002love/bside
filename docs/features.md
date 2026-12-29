@@ -41,11 +41,11 @@ In a **bside Jam**, everyone listens in their own Spotify through bside. Friends
 
 ## Discord Rich Presence
 
-In the desktop app, open **Settings → bside → Discord Rich Presence** to show what you play on your Discord profile. Sharing starts off. Run the Discord desktop app on the same computer and allow activity sharing in Discord.
+In the desktop app (whether running locally or connected to a remote bside server), open **Settings → Share → Discord** to show what you play on your Discord profile. Sharing starts off. Run the Discord desktop app on the same computer and allow activity sharing in Discord.
 
-Turn on **Discord Rich Presence** to use bside’s shared Discord application. You don’t need a developer account, bot or token. The status follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
+Turn on **Show on Discord** to use bside’s shared Discord application. You don’t need a developer account, bot or token. The status follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
 
-Open [**Customize presence**](assets/screenshots/discord-presence.png) to choose what friends see. You can set these options before turning on sharing. While sharing, the preview shows what bside prepares for Discord, even if Discord is closed. Discord controls the final layout.
+Choose what friends see right below the switch, with a live [**Discord preview**](assets/screenshots/discord-presence.png) on the right. You can configure these options before turning on sharing. While sharing, the preview shows what bside prepares for Discord, even if Discord is closed. Discord controls the final layout.
 
 - The title and artists appear with optional album artwork, playback progress and **In a Jam** or **Listening along with a friend**.
 - **Today’s listening** adds one total for the current local day. Choose plays, minutes or distinct artists. This starts off and uses the signed-in listener’s local history.
@@ -164,7 +164,7 @@ Two more pages open from what they act on: **Jam** and **Party queue** (both fro
 
 Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, sleep timer, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
-[**Sleep timer**](assets/screenshots/sleep-timer.jpg). Click the moon icon in the player bar (or in the fullscreen player on phones) to pause playback automatically after 15, 30, 45 or 60 minutes, a custom number of minutes, or at the end of the current track. The timer runs on the bside server, so the desktop app, browser and phone stay in sync and show the remaining time while it is active.
+[**Sleep timer**](assets/screenshots/sleep-timer.jpg). Open **Sleep timer** from the bottom of the Queue panel, the command palette, or the fullscreen player to pause playback automatically after 15, 30, 45 or 60 minutes, a custom number of minutes, or at the end of the current track. The timer runs on the bside server, so the desktop app, browser and phone stay in sync and show a live countdown in the player bar while it is active.
 
 **Pictures and songs on your computer.** Covers and profile pictures are kept next to your archive, so pages with many of them fill faster. The [player inside bside](#music-from-bside-itself) keeps the songs it has played. **Settings → bside** shows how much room both take, limits them (256 MB for pictures and 512 MB for songs unless you choose otherwise) and clears them. Clearing never touches your history, your account or your settings.
 

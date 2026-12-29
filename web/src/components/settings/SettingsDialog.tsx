@@ -219,7 +219,7 @@ function SettingsDialogContent({
     look: 'Look',
     lyrics: 'Lyrics',
     notifications: 'Notifications',
-    embeds: 'Cards',
+    embeds: 'Share',
     links: 'Links',
     about: (
       <>

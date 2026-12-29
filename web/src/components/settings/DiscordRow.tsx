@@ -1,16 +1,16 @@
 import { ExternalLink, Music2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CoverArt } from '@/components/CoverArt';
-import { SettingsHint, SettingsRow, SettingsSwitchRow } from '@/components/settings/primitives';
-import { settingsButtonClass, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
-import { SegmentedControl } from '@/components/ui/segmented';
+import { Pick } from '@/components/settings/fields';
+import { SettingsGroup, SettingsHint, SettingsSwitchRow } from '@/components/settings/primitives';
+import { settingsButtonClass, useSettingsSave } from '@/components/settings/shared';
 import { usePlayerState } from '@/headless';
 import { requestPlaybackJson } from '@/lib/playerApi';
 import { formatDuration } from '@/lib/utils';
 
-const URL = '/api/discord/settings';
+const SETTINGS_URL = '/api/discord/settings';
 
-interface DiscordSettings {
+export interface DiscordSettings {
   enabled: boolean;
   show_cover: boolean;
   show_progress: boolean;
@@ -28,6 +28,53 @@ interface Activity {
   buttons?: { label: string; url: string }[];
 }
 
+export interface UseDiscordSettingsResult {
+  settings: DiscordSettings | null;
+  busy: boolean;
+  change: (patch: Partial<DiscordSettings>) => Promise<boolean>;
+}
+
+/** Desktop Discord Rich Presence settings, or null when the feature is unavailable. */
+export function useDiscordSettings(): UseDiscordSettingsResult {
+  const [settings, setSettings] = useState<DiscordSettings | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    requestPlaybackJson<DiscordSettings | null>(SETTINGS_URL).then(
+      (value) => {
+        if (current) setSettings(value);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  const change = useCallback(
+    async (patch: Partial<DiscordSettings>) => {
+      if (!settings) return false;
+      setBusy(true);
+      try {
+        const next = await requestPlaybackJson<DiscordSettings>(SETTINGS_URL, {
+          method: 'PUT',
+          body: JSON.stringify({ ...settings, ...patch }),
+        });
+        setSettings(next);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [settings],
+  );
+
+  return { settings, busy, change };
+}
+
 function TrackProgress({ start, end }: { start: number; end?: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -37,28 +84,39 @@ function TrackProgress({ start, end }: { start: number; end?: number }) {
   const duration = end && end > start ? (end - start) * 1000 : null;
   const elapsed = Math.min(duration ?? Infinity, Math.max(0, now - start * 1000));
   return (
-    <div className="mt-1 flex items-center gap-2 text-xs text-[var(--ink-secondary)] tabular-nums">
-      {formatDuration(elapsed)}
+    <div className="mt-2 flex items-center gap-2 text-xs text-[var(--ink-secondary)] tabular-nums">
+      <span>{formatDuration(elapsed)}</span>
       {duration && (
         <>
           <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/20">
-            <div className="h-full rounded-full bg-white" style={{ width: (100 * elapsed / duration) + '%' }} />
+            <div
+              className="h-full rounded-full bg-white"
+              style={{ width: `${(100 * elapsed) / duration}%` }}
+            />
           </div>
-          {formatDuration(duration)}
+          <span>{formatDuration(duration)}</span>
         </>
       )}
     </div>
   );
 }
 
-function ActivityPreview({ settings }: { settings: DiscordSettings }) {
+/** Live preview of what appears on your Discord profile, shown on the Share stage. */
+export function DiscordStage({ settings }: { settings: DiscordSettings }) {
   const { track, isPlaying, isPaused } = usePlayerState();
   const [activity, setActivity] = useState<Activity | null>(null);
+
   useEffect(() => {
+    if (!settings.enabled) {
+      setActivity(null);
+      return;
+    }
     let current = true;
     let timer: number;
     async function refresh() {
-      const next = await requestPlaybackJson<Activity | null>('/api/discord/preview').catch(() => null);
+      const next = await requestPlaybackJson<Activity | null>('/api/discord/preview').catch(
+        () => null,
+      );
       if (!current) return;
       setActivity(next);
       timer = window.setTimeout(refresh, 4000);
@@ -70,128 +128,189 @@ function ActivityPreview({ settings }: { settings: DiscordSettings }) {
     };
   }, [settings, track?.uri, track?.cover_url, isPlaying, isPaused]);
 
+  const live = settings.enabled && isPlaying && !isPaused ? activity : null;
 
-  if (!activity || !isPlaying || isPaused) return <SettingsHint>Play a song to see a preview.</SettingsHint>;
-  const { assets, details, state, timestamps, buttons } = activity;
   return (
-    <div aria-label="Discord preview" role="group" className="mb-3 space-y-3 rounded-xl bg-[var(--bg-inset)] p-3">
-      <div className="flex items-center gap-3">
-        {settings.show_cover && assets && (
-          <CoverArt key={assets.large_image} src={assets.large_image} alt="" size="lg" disableCrossfade />
-        )}
-        <div className="min-w-0 flex-1 text-sm">
-          <div className="text-xs text-[var(--ink-secondary)]">Listening to bside</div>
-          <div className="truncate font-medium text-white">{details}</div>
-          {state && <div className="line-clamp-2 break-words text-[var(--ink-secondary)]" title={state}>{state}</div>}
-          {timestamps && <TrackProgress {...timestamps} />}
+    <div className="w-full self-center px-5 py-7 sm:px-8 lg:px-10 lg:py-0">
+      <div className="mx-auto max-w-[420px]">
+        <div
+          aria-label="Discord preview"
+          role="group"
+          className="rounded-[14px] bg-[#111214] p-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2 text-[12px] font-semibold tracking-wide text-[#b5bac1]">
+            <span>Listening to bside</span>
+            <span
+              className={
+                settings.enabled
+                  ? 'h-2 w-2 rounded-full bg-[#23a55a]'
+                  : 'h-2 w-2 rounded-full bg-white/20'
+              }
+              aria-hidden="true"
+            />
+          </div>
+
+          {live ? (
+            <div className="space-y-3.5">
+              <div className="flex items-center gap-3.5">
+                {settings.show_cover && live.assets && (
+                  <CoverArt
+                    key={live.assets.large_image}
+                    src={live.assets.large_image}
+                    alt=""
+                    size="lg"
+                    disableCrossfade
+                    className="h-[68px] w-[68px] shrink-0 rounded-[8px]"
+                  />
+                )}
+                <div className="min-w-0 flex-1 text-[14px] leading-snug">
+                  <div className="truncate font-semibold text-white">{live.details}</div>
+                  {live.state && (
+                    <div
+                      className="mt-0.5 line-clamp-2 break-words text-[13px] text-[#b5bac1]"
+                      title={live.state}
+                    >
+                      {live.state}
+                    </div>
+                  )}
+                  {live.timestamps && <TrackProgress {...live.timestamps} />}
+                </div>
+              </div>
+              {live.buttons && live.buttons.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {live.buttons.map(({ label, url }) => (
+                    <a
+                      key={label}
+                      className={settingsButtonClass(
+                        'default',
+                        'h-9 flex-1 gap-2 rounded-[8px] bg-white/[0.08] px-3 text-[13px] hover:bg-white/[0.14]',
+                      )}
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {url.startsWith('https://open.spotify.com/') ? (
+                        <Music2 size={15} aria-hidden="true" />
+                      ) : (
+                        <ExternalLink size={15} aria-hidden="true" />
+                      )}
+                      {label}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3.5 py-2">
+              <div className="flex h-[68px] w-[68px] shrink-0 items-center justify-center rounded-[8px] bg-white/[0.05] text-white/25">
+                <Music2 className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[14px] font-medium text-white/85">
+                  {settings.enabled ? 'Nothing playing' : 'Rich Presence is off'}
+                </p>
+                <p className="mt-0.5 text-[13px] text-[#b5bac1]">
+                  {settings.enabled
+                    ? 'Play a song to see a live preview.'
+                    : 'Turn it on to show what you listen to on Discord.'}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
-      {buttons && (
-        <div className="flex flex-wrap gap-2">
-          {buttons.map(({ label, url }) => (
-            <a
-              key={label}
-              className={settingsButtonClass('default', 'flex-1 gap-2 rounded-lg bg-white/10 px-3 hover:bg-white/15')}
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {url.startsWith('https://open.spotify.com/')
-                ? <Music2 size={16} aria-hidden="true" />
-                : <ExternalLink size={16} aria-hidden="true" />}
-              {label}
-            </a>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
 
-function DiscordOptions({ settings, busy, save }: {
+/** Miniature thumbnail for the Share kind picker. */
+export function DiscordPicture() {
+  const { track } = usePlayerState();
+  return (
+    <span className="flex w-full items-center gap-1.5 rounded-[5px] bg-[#111214] p-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+      <CoverArt src={track?.cover_url ?? null} alt="" className="h-6 w-6 shrink-0 rounded-[3px]" />
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="h-[3px] w-3/4 rounded-full bg-white/85" />
+        <span className="h-[3px] w-1/2 rounded-full bg-white/40" />
+        <span className="h-[2px] w-full rounded-full bg-white/25">
+          <span className="block h-full w-3/5 rounded-full bg-white/85" />
+        </span>
+      </span>
+    </span>
+  );
+}
+
+/** Settings rows for Discord Rich Presence inside the Share tab. */
+export function DiscordControls({
+  settings,
+  busy,
+  change,
+}: {
   settings: DiscordSettings;
   busy: boolean;
-  save: (patch: Partial<DiscordSettings>) => void;
+  change: (patch: Partial<DiscordSettings>) => Promise<boolean>;
 }) {
+  const { track } = useSettingsSave();
+  const save = (patch: Partial<DiscordSettings>) => track(change(patch));
+
   return (
-    <div className="mt-2">
-      {settings.enabled && <ActivityPreview settings={settings} />}
-      <SettingsSwitchRow label="Album cover" checked={settings.show_cover} disabled={busy}
-        onCheckedChange={(show_cover) => save({ show_cover })} />
-      <SettingsSwitchRow label="Playback progress" checked={settings.show_progress} disabled={busy}
-        onCheckedChange={(show_progress) => save({ show_progress })} />
-      <SettingsSwitchRow label="Jam and Listen Along" description="Show when you listen together. Names stay private."
-        checked={settings.show_context} disabled={busy} onCheckedChange={(show_context) => save({ show_context })} />
-      <SettingsRow label="Today’s listening" stack control={
-        <SegmentedControl<DiscordSettings['daily_stat']>
-          aria-label="Today’s listening"
-          size="sm"
+    <>
+      <SettingsGroup>
+        <SettingsSwitchRow
+          label="Show on Discord"
+          description="Show the song you’re listening to on your Discord profile."
+          checked={settings.enabled}
           disabled={busy}
+          onCheckedChange={(enabled) => save({ enabled })}
+        />
+        <SettingsSwitchRow
+          label="Album cover"
+          checked={settings.show_cover}
+          disabled={busy}
+          onCheckedChange={(show_cover) => save({ show_cover })}
+        />
+        <SettingsSwitchRow
+          label="Playback progress"
+          checked={settings.show_progress}
+          disabled={busy}
+          onCheckedChange={(show_progress) => save({ show_progress })}
+        />
+        <SettingsSwitchRow
+          label="Jam and Listen Along"
+          description="Show when you listen together. Names stay private."
+          checked={settings.show_context}
+          disabled={busy}
+          onCheckedChange={(show_context) => save({ show_context })}
+        />
+        <Pick<DiscordSettings['daily_stat']>
+          label="Today’s listening"
           value={settings.daily_stat}
           onChange={(daily_stat) => save({ daily_stat })}
           options={[
-            { value: 'off', label: 'Off' },
-            { value: 'plays', label: 'Plays' },
-            { value: 'minutes', label: 'Minutes' },
-            { value: 'artists', label: 'Artists' },
+            { value: 'off', label: 'Off', disabled: busy },
+            { value: 'plays', label: 'Plays', disabled: busy },
+            { value: 'minutes', label: 'Minutes', disabled: busy },
+            { value: 'artists', label: 'Artists', disabled: busy },
           ]}
         />
-      } />
-      <SettingsSwitchRow label="Listen on Spotify" description="Let people open the current track on Spotify."
-        checked={settings.spotify_button} disabled={busy} onCheckedChange={(spotify_button) => save({ spotify_button })} />
-      <SettingsSwitchRow label="Open bside"
-        description="Let people launch their own bside or try the web demo."
-        checked={settings.bside_button} disabled={busy}
-        onCheckedChange={(bside_button) => save({ bside_button })} />
-    </div>
-  );
-}
-
-export function DiscordRow() {
-  const { track } = useSettingsSave();
-  const [settings, setSettings] = useState<DiscordSettings | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let current = true;
-    requestPlaybackJson<DiscordSettings | null>(URL).then(
-      (value) => { if (current) setSettings(value); },
-      () => undefined,
-    );
-    return () => { current = false; };
-  }, []);
-
-  if (!settings) return null;
-
-  async function change(patch: Partial<DiscordSettings>) {
-    setBusy(true);
-    try {
-      const next = await requestPlaybackJson<DiscordSettings>(URL, {
-        method: 'PUT',
-        body: JSON.stringify({ ...settings, ...patch }),
-      });
-      setSettings(next);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <SettingsSwitchRow
-      label="Discord Rich Presence"
-      description="Show the song you’re listening to on your Discord profile."
-      checked={settings.enabled}
-      disabled={busy}
-      onCheckedChange={(enabled) => track(change({ enabled }))}
-    >
-      <button type="button" className={TEXT_LINK_CLASS} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? 'Hide options' : 'Customize presence'}
-      </button>
-      {expanded && <DiscordOptions settings={settings} busy={busy} save={(patch) => track(change(patch))} />}
-    </SettingsSwitchRow>
+        <SettingsSwitchRow
+          label="Listen on Spotify"
+          description="Let people open the current track on Spotify."
+          checked={settings.spotify_button}
+          disabled={busy}
+          onCheckedChange={(spotify_button) => save({ spotify_button })}
+        />
+        <SettingsSwitchRow
+          label="Open bside"
+          description="Let people launch their own bside or try the web demo."
+          checked={settings.bside_button}
+          disabled={busy}
+          onCheckedChange={(bside_button) => save({ bside_button })}
+        />
+      </SettingsGroup>
+      <SettingsHint className="mt-4">
+        Updates your Discord status directly on this computer whenever Discord is open.
+      </SettingsHint>
+    </>
   );
 }

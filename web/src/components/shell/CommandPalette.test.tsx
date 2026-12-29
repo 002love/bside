@@ -79,7 +79,7 @@ beforeEach(async () => {
             type: 'folder',
             id: 'a',
             name: 'Night',
-            entries: [{ type: 'folder', id: 'b', name: 'Sleep', entries: [] }],
+            entries: [{ type: 'folder', id: 'b', name: 'Ambient', entries: [] }],
           },
         ],
         pins: [],
@@ -129,7 +129,7 @@ describe('Command palette', () => {
     expect(whatIsOnTop()?.contains(input())).toBe(true);
     expect(document.activeElement).toBe(input());
     await press('ArrowUp');
-    expect(selected()?.textContent).toContain('Sleep');
+    expect(selected()?.textContent).toContain('Ambient');
     await press('ArrowDown');
     expect(selected()?.textContent).toBe('Home');
     await press('ArrowDown');
@@ -149,7 +149,7 @@ describe('Command palette', () => {
     await type('Amy');
     await press('Enter');
     expect(nav.open).toHaveBeenCalledWith(tracked.user_uri);
-    await type('sleep');
+    await type('ambient');
     await press('Enter');
     expect(actions.onFolder).toHaveBeenCalledWith(['a', 'b']);
   });

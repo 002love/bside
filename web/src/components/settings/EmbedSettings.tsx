@@ -1,6 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { CoverArt } from '@/components/CoverArt';
 import { CopyButton } from '@/components/settings/CopyButton';
+import {
+  DiscordControls,
+  DiscordPicture,
+  DiscordStage,
+  useDiscordSettings,
+  type UseDiscordSettingsResult,
+} from '@/components/settings/DiscordRow';
 import { AddressLine, Pick } from '@/components/settings/fields';
 import {
   SettingsGroup,
@@ -46,13 +53,17 @@ import {
   type EmbedTheme,
 } from '@/types/embeds';
 
-const TITLE = 'Cards';
+const TITLE = 'Share';
 
-const KINDS = [
+type ShareKind = EmbedKind | 'discord';
+
+const EMBED_KINDS = [
   { kind: 'now-playing', label: 'Now playing' },
   { kind: 'stats', label: 'Stats' },
   { kind: 'overlay', label: 'OBS overlay' },
-] as const satisfies readonly { kind: EmbedKind; label: string }[];
+] as const satisfies readonly { kind: ShareKind; label: string }[];
+
+const DISCORD_KIND = { kind: 'discord', label: 'Discord' } as const;
 
 const THEME_OPTIONS = [
   { value: 'dark', label: 'Dark' },
@@ -68,6 +79,7 @@ export function EmbedSettings({
   onOpenLinks: () => void;
 }) {
   const { data, error, update } = useEmbedSettings(true);
+  const discord = useDiscordSettings();
 
   if (!data) {
     return (
@@ -89,6 +101,7 @@ export function EmbedSettings({
   return (
     <LoadedSettings
       data={data}
+      discord={discord}
       problem={error?.message ?? null}
       update={update}
       owner={profile?.display_name || profile?.username || 'you'}
@@ -99,12 +112,14 @@ export function EmbedSettings({
 
 function LoadedSettings({
   data,
+  discord,
   problem,
   update,
   owner,
   onOpenLinks,
 }: {
   data: EmbedSettingsResponse;
+  discord: UseDiscordSettingsResult;
   problem: string | null;
   update: (patch: EmbedSettingsPatch) => Promise<boolean>;
   owner: string;
@@ -114,7 +129,7 @@ function LoadedSettings({
   const player = usePlayerState();
   const { settings, relay, default_relay_url: defaultRelay } = data;
 
-  const [kind, setKind] = useState<EmbedKind>('now-playing');
+  const [kind, setKind] = useState<ShareKind>('now-playing');
   const [style, setStyle] = useState<EmbedStyle>('native');
   const [compact, setCompact] = useState(false);
   const [metric, setMetric] = useState<EmbedStatsMetric>('plays');
@@ -124,13 +139,41 @@ function LoadedSettings({
   // README cards follow each reader's theme, so this one is only for looking.
   const [readerTheme, setReaderTheme] = useState<EmbedTheme>('dark');
 
+  const hasDiscord = discord.settings !== null;
+  const activeKind: ShareKind = kind === 'discord' && !hasDiscord ? 'now-playing' : kind;
+
+  if (activeKind === 'discord' && discord.settings) {
+    return (
+      <SettingsScene
+        title={TITLE}
+        lead={
+          <KindPicker
+            kind={activeKind}
+            days={settings.default_stats_days}
+            trackUri={player.track?.uri}
+            hasDiscord={hasDiscord}
+            onPick={setKind}
+          />
+        }
+        stage={<DiscordStage settings={discord.settings} />}
+      >
+        <DiscordControls
+          settings={discord.settings}
+          busy={discord.busy}
+          change={discord.change}
+        />
+      </SettingsScene>
+    );
+  }
+
+  const embedKind: EmbedKind = activeKind === 'discord' ? 'now-playing' : activeKind;
   const save = (patch: EmbedSettingsPatch) => track(update(patch));
-  const server = cardServer(settings, kind);
-  const alongWith = sharedAlong(settings, kind);
-  const isOverlay = kind === 'overlay';
+  const server = cardServer(settings, embedKind);
+  const alongWith = sharedAlong(settings, embedKind);
+  const isOverlay = embedKind === 'overlay';
 
   const options: EmbedSnippetOptions = {
-    kind,
+    kind: embedKind,
     style,
     theme: isOverlay ? settings.default_theme : readerTheme,
     compact,
@@ -142,7 +185,7 @@ function LoadedSettings({
   };
   const ownAddress = settings.public_base_url;
   const ownReach = ownAddress ? reachOf(ownAddress) : null;
-  const publicRoot = cardRoot(settings, kind, relay.card_base_url, bsideOrigin());
+  const publicRoot = cardRoot(settings, embedKind, relay.card_base_url, bsideOrigin());
 
   const relayAddress = settings.relay_url ?? defaultRelay;
   const hasRelay = relayAddress !== null;
@@ -158,7 +201,13 @@ function LoadedSettings({
     <SettingsScene
       title={TITLE}
       lead={
-        <KindPicker kind={kind} days={options.days} trackUri={player.track?.uri} onPick={setKind} />
+        <KindPicker
+          kind={activeKind}
+          days={options.days}
+          trackUri={player.track?.uri}
+          hasDiscord={hasDiscord}
+          onPick={setKind}
+        />
       }
       stage={
         <CardStage
@@ -197,7 +246,7 @@ function LoadedSettings({
             onChange={(size) => setCompact(size === 'compact')}
           />
         )}
-        {kind === 'stats' && (
+        {embedKind === 'stats' && (
           <>
             <Pick
               label="Count"
@@ -248,12 +297,12 @@ function LoadedSettings({
               label="Let OBS load it"
               checked={server === 'computer'}
               onCheckedChange={(on) =>
-                save(serveCard(settings, kind, on ? 'computer' : 'nobody'))
+                save(serveCard(settings, embedKind, on ? 'computer' : 'nobody'))
               }
             >
               {server === 'computer' && (
                 <AddressLine
-                  address={servedAt(settings, kind, bsideOrigin())}
+                  address={servedAt(settings, embedKind, bsideOrigin())}
                   onChange={onOpenLinks}
                 />
               )}
@@ -264,7 +313,7 @@ function LoadedSettings({
             label="Served by"
             value={server}
             options={servers}
-            onChange={(next) => save(serveCard(settings, kind, next))}
+            onChange={(next) => save(serveCard(settings, embedKind, next))}
           >
             {server !== 'nobody' && (
               <AddressLine
@@ -312,13 +361,13 @@ function LoadedSettings({
 
       <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-4">
         <CopyButton
-          key={kind}
+          key={embedKind}
           label={isOverlay ? 'Copy address for OBS' : 'Copy for README'}
           text={publicRoot === null ? null : buildReadmeSnippet(publicRoot, options)}
         />
         {!isOverlay && (
           <CopyButton
-            key={`${kind}-image`}
+            key={`${embedKind}-image`}
             look="link"
             label="Copy image address"
             text={publicRoot === null ? null : buildEmbedUrl(publicRoot, options)}
@@ -338,23 +387,28 @@ function KindPicker({
   kind,
   days,
   trackUri,
+  hasDiscord,
   onPick,
 }: {
-  kind: EmbedKind;
+  kind: ShareKind;
   days: number;
   trackUri: string | undefined;
-  onPick: (kind: EmbedKind) => void;
+  hasDiscord: boolean;
+  onPick: (kind: ShareKind) => void;
 }) {
   const thumbnail = (of: EmbedKind) =>
     `${buildEmbedUrl(PREVIEW_ROOT, { kind: of, theme: 'dark', compact: false, days })}&_r=${trackUri}`;
+  const kinds = hasDiscord ? [...EMBED_KINDS, DISCORD_KIND] : EMBED_KINDS;
   return (
     <SegmentedPictures
       value={kind}
+      kinds={kinds}
       onChange={onPick}
       pictures={{
         'now-playing': <CardPicture src={thumbnail('now-playing')} />,
         stats: <CardPicture src={thumbnail('stats')} />,
         overlay: <OverlayPicture />,
+        discord: <DiscordPicture />,
       }}
     />
   );
@@ -382,16 +436,25 @@ function OverlayPicture() {
 
 function SegmentedPictures({
   value,
+  kinds,
   pictures,
   onChange,
 }: {
-  value: EmbedKind;
-  pictures: Record<EmbedKind, ReactNode>;
-  onChange: (kind: EmbedKind) => void;
+  value: ShareKind;
+  kinds: readonly { kind: ShareKind; label: string }[];
+  pictures: Record<ShareKind, ReactNode>;
+  onChange: (kind: ShareKind) => void;
 }) {
   return (
-    <div role="group" aria-label="Which card" className="mb-4 grid grid-cols-3 gap-2.5">
-      {KINDS.map(({ kind, label }) => {
+    <div
+      role="group"
+      aria-label="What to share"
+      className={cn(
+        'mb-4 grid gap-2.5',
+        kinds.length > 3 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3',
+      )}
+    >
+      {kinds.map(({ kind, label }) => {
         const active = kind === value;
         return (
           <button

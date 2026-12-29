@@ -990,56 +990,59 @@ export const PlayerBar = memo(function PlayerBar({
         </button>
       </InfoTooltip>
 
-      <InfoTooltip
-        content={
-          sleepTimer.active
-            ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-              ? `Sleep timer · ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
-              : 'Sleep timer · End of track'
-            : 'Sleep timer'
-        }
-        side={sideTooltipSide}
-        className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
-      >
-        <button
-          ref={sleepTimerBtnRef}
-          type="button"
-          onClick={() => {
-            const next = !sleepTimerOpen;
-            closePopovers();
-            setSleepTimerOpen(next);
-          }}
-          aria-label={
+      {/* Keep the bottom bar quiet while no timer is running; fullscreen always shows it. */}
+      {(actionsInTopSlot || sleepTimer.active || sleepTimerOpen) && (
+        <InfoTooltip
+          content={
             sleepTimer.active
               ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                ? `Sleep timer, ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
-                : 'Sleep timer, end of track'
+                ? `Sleep timer · ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
+                : 'Sleep timer · End of track'
               : 'Sleep timer'
           }
-          aria-expanded={sleepTimerOpen}
-          style={
-            sleepTimer.active && !onColor
-              ? { color: switchedOnColor(palette.rgb) }
-              : undefined
-          }
-          className={cn(
-            barButton(
-              sleepTimerOpen || sleepTimer.active,
-              sleepTimer.active ? BAR_BUTTON_LABELED : BAR_BUTTON,
-            ),
-            'shrink-0 gap-1.5',
-          )}
+          side={sideTooltipSide}
+          className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
         >
-          <SleepTimerIcon bold={sleepTimer.active} className="h-5 w-5 shrink-0" />
-          {sleepTimer.active && (
-            <span className="text-[13px] font-medium tabular-nums">
-              {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-                : 'End'}
-            </span>
-          )}
-        </button>
-      </InfoTooltip>
+          <button
+            ref={sleepTimerBtnRef}
+            type="button"
+            onClick={() => {
+              const next = !sleepTimerOpen;
+              closePopovers();
+              setSleepTimerOpen(next);
+            }}
+            aria-label={
+              sleepTimer.active
+                ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+                  ? `Sleep timer, ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
+                  : 'Sleep timer, end of track'
+                : 'Sleep timer'
+            }
+            aria-expanded={sleepTimerOpen}
+            style={
+              sleepTimer.active && !onColor
+                ? { color: switchedOnColor(palette.rgb) }
+                : undefined
+            }
+            className={cn(
+              barButton(
+                sleepTimerOpen || sleepTimer.active,
+                sleepTimer.active ? BAR_BUTTON_LABELED : BAR_BUTTON,
+              ),
+              'shrink-0 gap-1.5',
+            )}
+          >
+            <SleepTimerIcon bold={sleepTimer.active} className="h-5 w-5 shrink-0" />
+            {sleepTimer.active && (
+              <span className="text-[13px] font-medium tabular-nums">
+                {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+                  ? formatSleepTimerRemaining(sleepTimer.remainingMs)
+                  : 'End'}
+              </span>
+            )}
+          </button>
+        </InfoTooltip>
+      )}
 
       {onToggleQueue && (
         <InfoTooltip

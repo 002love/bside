@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Loader2 } from 'lucide-react';
 import { JAM_DIALOG_TITLE, JamDialog } from '@/components/jam/JamDialog';
 import { JamLinkField } from '@/components/jam/JamLinkField';
+import { JamProtocolLabel } from '@/components/jam/JamProtocolBadge';
 import { ROOM_ACCENT_BUTTON, ROOM_QUIET_BUTTON } from '@/components/room/buttons';
 import { SegmentedControl } from '@/components/ui/segmented';
 import type { UseJamResult } from '@/hooks/useJam';
@@ -55,7 +56,7 @@ export function JamStart({
           : 'You and your friends hear the same song at the same time, each in your own Spotify, and share one queue.'}
       </p>
 
-      <div className="mt-6 max-w-[20rem]">
+      <div className="mt-6 max-w-[22rem]">
         <SegmentedControl<JamProtocol>
           aria-label="Jam mode"
           value={preferred}
@@ -63,13 +64,15 @@ export function JamStart({
           options={[
             {
               value: 'bside',
-              label: 'bside Jam',
+              label: <JamProtocolLabel protocol="bside" />,
+              ariaLabel: 'bside Jam',
               disabled: !canStartBside,
               title: canStartBside ? undefined : 'Needs a relay configured in Settings',
             },
             {
               value: 'spotify',
-              label: 'Spotify Jam',
+              label: <JamProtocolLabel protocol="spotify" />,
+              ariaLabel: 'Spotify Jam',
               disabled: !canStartSpotify,
               title: canStartSpotify ? undefined : 'Needs an active Spotify session',
             },

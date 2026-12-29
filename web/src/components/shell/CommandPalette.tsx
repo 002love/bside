@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ListPlus, Search, X } from 'lucide-react';
-import { usePaletteCommands, type PaletteActions } from './paletteCommands';
+import { usePaletteCommands, type PaletteActions, type PaletteSublist } from './paletteCommands';
 import { cn } from '@/lib/utils';
 
 const BUTTON =
@@ -14,20 +14,20 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
   const list = useRef<HTMLDivElement>(null);
   const restore = useRef<HTMLElement | null>(null);
   const [typed, setTyped] = useState('');
-  const [devices, setDevices] = useState(false);
+  const [sublist, setSublist] = useState<PaletteSublist>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const change = (value: string) => {
     setTyped(value);
     setSelected(null);
     if (list.current) list.current.scrollTop = 0;
   };
-  const switchList = (next: boolean) => {
-    setDevices(next);
+  const switchList = (next: PaletteSublist) => {
+    setSublist(next);
     change('');
     input.current?.focus();
   };
   const query = typed.trim().replace(/\s+/g, ' ');
-  const { groups, status } = usePaletteCommands(actions, query, devices, () => switchList(true));
+  const { groups, status } = usePaletteCommands(actions, query, sublist, switchList);
   const rows = groups.flatMap((group) => group.rows);
   const index = Math.max(
     0,
@@ -58,9 +58,9 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
       event.preventDefault();
       const step = event.key === 'ArrowUp' ? -1 : 1;
       if (rows.length) setSelected(rows[(index + step + rows.length) % rows.length].id);
-    } else if (devices && !typed && event.key === 'Backspace') {
+    } else if (sublist && !typed && event.key === 'Backspace') {
       event.preventDefault();
-      switchList(false);
+      switchList(null);
     }
   };
 
@@ -91,12 +91,12 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <div className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--hairline)] px-2">
-            {devices ? (
+            {sublist ? (
               <button
                 type="button"
                 className={BUTTON}
                 aria-label="Back to commands"
-                onClick={() => switchList(false)}
+                onClick={() => switchList(null)}
               >
                 <ArrowLeft size={18} />
               </button>
@@ -111,8 +111,20 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
               aria-autocomplete="list"
               aria-activedescendant={active ? listId + active.id : undefined}
               aria-description={active?.queue ? 'Press Shift+Enter to add to queue' : undefined}
-              aria-label={devices ? 'Find a device' : 'Find a command, friend or music'}
-              placeholder={devices ? 'Find a device' : 'Search commands, friends and music'}
+              aria-label={
+                sublist === 'devices'
+                  ? 'Find a device'
+                  : sublist === 'sleep'
+                    ? 'Set sleep timer'
+                    : 'Find a command, friend or music'
+              }
+              placeholder={
+                sublist === 'devices'
+                  ? 'Find a device'
+                  : sublist === 'sleep'
+                    ? 'Pick a preset or type minutes'
+                    : 'Search commands, friends and music'
+              }
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="off"
