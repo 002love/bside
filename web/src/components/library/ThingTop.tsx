@@ -3,7 +3,7 @@ import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { KeepButton } from '@/components/library/KeepButton';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import type { Fan } from '@/components/library/peopleNow';
-import { Sleeve, SLEEVE_WIDTH } from '@/components/library/Sleeve';
+import { RECORD, RECORD_LEFT, Sleeve, SLEEVE_WIDTH } from '@/components/library/Sleeve';
 import { useStage } from '@/components/library/stage';
 import { ThingMenu } from '@/components/library/ThingMenu';
 import { usePlay } from '@/components/library/usePlay';
@@ -236,7 +236,14 @@ export function ThingTopSkeleton({ songs, className }: { songs: number; classNam
       className="relative h-[var(--sleeve)] shrink-0"
       style={{ width: `calc(var(--sleeve) * ${SLEEVE_WIDTH})` }}
     >
-      <div className="absolute top-[-3.25%] left-[calc(var(--sleeve)*0.495)] aspect-square h-[106.5%] rounded-full bg-white/[0.03]" />
+      <div
+        className="absolute aspect-square rounded-full bg-white/[0.03]"
+        style={{
+          left: `calc(var(--sleeve) * ${RECORD_LEFT})`,
+          top: `calc(var(--sleeve) * ${(1 - RECORD) / 2})`,
+          width: `calc(var(--sleeve) * ${RECORD})`,
+        }}
+      />
       <div className="absolute top-0 left-0 aspect-square h-full rounded-[4px] bg-[#151519]" />
     </div>
   );
