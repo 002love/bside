@@ -155,10 +155,10 @@ async fn serve_host(parties: Arc<Parties>, room: Arc<Room>, mut socket: WebSocke
                         // Messages from a newer bside that make no sense here are skipped.
                         match serde_json::from_str(&text) {
                             Ok(ToRelay::State(update)) => {
-                                room.update(line, update, heard_at, parties.now_ms());
+                                room.update(line, *update, heard_at, parties.now_ms());
                             }
                             Ok(ToRelay::Answer { id, answer }) => {
-                                was_asked_for = room.answer(line, id, answer);
+                                was_asked_for = room.answer(line, id, *answer);
                             }
                             Ok(ToRelay::End) => {
                                 parties.close(&room);
