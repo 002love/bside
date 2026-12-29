@@ -1,5 +1,6 @@
 //! Optional Rich Presence for the desktop app running its own bside.
 mod ipc;
+mod stats;
 #[cfg(test)]
 mod tests;
 
@@ -15,30 +16,54 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, watch};
 
+use super::embed::link::has_spotify_page;
 use super::error::{ApiError, internal_error};
 use super::router::AppState;
 use crate::db::Database;
+use crate::format::spotify_uri_to_url;
 use crate::listen_along::{ListenAlongState, ListenAlongStatus};
 use crate::pictures::picture_url;
 use crate::spotify::PlayerSnapshot;
+use stats::{DailyStat, Today};
 
+const APPLICATION_ID: &str = "1587288760847175763";
 const KEY: &str = "discord_presence";
 const PATH: &str = "/discord/settings";
 
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+// Old rows contain a user-supplied application_id. Ignore it, retaining the original
+// sharing choice without opting existing users into new links or statistics.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 struct Settings {
     enabled: bool,
-    application_id: String,
+    #[serde(default = "yes")]
+    show_cover: bool,
+    #[serde(default = "yes")]
+    show_progress: bool,
+    #[serde(default = "yes")]
+    show_context: bool,
+    #[serde(default)]
+    daily_stat: DailyStat,
+    #[serde(default)]
+    spotify_button: bool,
+    #[serde(default)]
+    bside_button: bool,
 }
 
-impl Settings {
-    fn valid(&self) -> bool {
-        let id = &self.application_id;
-        (!self.enabled && id.is_empty())
-            || ((17..=20).contains(&id.len())
-                && !id.starts_with('0')
-                && id.parse::<u64>().is_ok()
-                && id.bytes().all(|b| b.is_ascii_digit()))
+fn yes() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            show_cover: true,
+            show_progress: true,
+            show_context: true,
+            daily_stat: DailyStat::Off,
+            spotify_button: true,
+            bside_button: true,
+        }
     }
 }
 
@@ -46,53 +71,56 @@ struct Store {
     path: Arc<PathBuf>,
     settings: watch::Sender<Settings>,
     writing: Arc<Mutex<()>>,
+    preview: watch::Receiver<Option<Activity>>,
 }
 
 pub(super) fn routes(app: &AppState, shutdown: Option<watch::Receiver<bool>>) -> Router<AppState> {
-    let Some(shutdown) = shutdown.filter(|_| app.server_choice.is_some()) else {
+    let Some(mut shutdown) = shutdown.filter(|_| app.server_choice.is_some()) else {
         return Router::new().route(PATH, get(|| async { Json(Option::<Settings>::None) }));
     };
     let initial = Database::open(&app.db_path)
         .and_then(|db| db.get_setting_json::<Settings>(KEY))
         .ok()
         .flatten()
-        .filter(Settings::valid)
-        .unwrap_or_else(|| Settings {
-            enabled: false,
-            application_id: option_env!("BSIDE_DISCORD_APPLICATION_ID")
-                .unwrap_or_default()
-                .into(),
-        });
+        .unwrap_or_default();
+    let (tx, preview) = watch::channel(None);
     let (settings, rx) = watch::channel(initial);
     let store = Arc::new(Store {
         path: app.db_path.clone(),
         settings,
         writing: Arc::default(),
+        preview: preview.clone(),
     });
-    tokio::spawn(run(app.clone(), rx, shutdown));
+    let app = app.clone();
+    tokio::spawn(async move {
+        // Dropping tx asks IPC to clear before shutdown completes.
+        let observe = async {
+            tokio::select! {
+                _ = shutdown.wait_for(|done| *done) => {}
+                _ = follow(&app, rx, tx) => {}
+            }
+        };
+        tokio::join!(observe, ipc::run(preview, ipc::connect));
+        drop(shutdown);
+    });
     Router::new()
         .route(PATH, get(current).put(save))
+        .route("/discord/preview", get(preview_activity))
         .with_state(store)
 }
 
+async fn preview_activity(State(store): State<Arc<Store>>) -> Json<Option<Activity>> {
+    Json(store.preview.borrow().clone())
+}
+
 async fn current(State(store): State<Arc<Store>>) -> Json<Settings> {
-    Json(store.settings.borrow().clone())
+    Json(*store.settings.borrow())
 }
 
 async fn save(
     State(store): State<Arc<Store>>,
     Json(next): Json<Settings>,
 ) -> Result<Json<Settings>, (StatusCode, Json<ApiError>)> {
-    if !next.valid() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(ApiError {
-                error: "Enter the numeric application ID from Discord.".into(),
-                code: Some("invalid_input".into()),
-                retry_after_secs: None,
-            }),
-        ));
-    }
     // Keep publication and disk writes in the same order, even if the request is cancelled.
     let guard = store.writing.clone().lock_owned().await;
     tokio::task::spawn_blocking(move || {
@@ -102,7 +130,7 @@ async fn save(
             if old == &next {
                 return false;
             }
-            *old = next.clone();
+            *old = next;
             true
         });
         Ok(Json(next))
@@ -112,53 +140,67 @@ async fn save(
     .map_err(internal_error)
 }
 
-async fn run(
-    app: AppState,
+async fn follow(
+    app: &AppState,
     mut settings: watch::Receiver<Settings>,
-    mut shutdown: watch::Receiver<bool>,
+    tx: watch::Sender<Option<Activity>>,
 ) {
-    loop {
-        let config = settings.borrow_and_update().clone();
-        if *shutdown.borrow() {
+    while settings.wait_for(|s| s.enabled).await.is_ok() {
+        if settings.has_changed().is_err() {
             return;
         }
-        if !config.enabled {
-            tokio::select! {
-                _ = shutdown.changed() => return,
-                changed = settings.changed() => if changed.is_err() { return; }
-            }
-            continue;
-        }
-        // Dropping the sender on exit, disable or ID change asks IPC to clear before returning.
-        let (tx, rx) = watch::channel(None);
-        let observe = async {
-            tokio::select! {
-                _ = shutdown.changed() => true,
-                changed = settings.changed() => changed.is_err(),
-                _ = follow(&app, tx) => true,
-            }
-        };
-        let (stop, ()) = tokio::join!(observe, ipc::run(&config.application_id, rx, ipc::connect));
-        if stop {
-            return;
-        }
+        listen(app, &mut settings, &tx).await;
+        tx.send_replace(None);
     }
 }
 
-async fn follow(app: &AppState, tx: watch::Sender<Option<Activity>>) {
+async fn listen(
+    app: &AppState,
+    settings: &mut watch::Receiver<Settings>,
+    tx: &watch::Sender<Option<Activity>>,
+) {
     let mut player = app.player.subscribe();
     let mut along = app.listen_along.subscribe();
     let mut jam = app.jam.subscribe();
     let mut host = app.party.subscribe_guest_updates();
+    let mut today = Today::default();
     loop {
+        let config = *settings.borrow_and_update();
+        if !config.enabled {
+            return;
+        }
         let snapshot = app.player.snapshot().await;
         let listening = app.listen_along.state().await;
+        let counting = config.daily_stat != DailyStat::Off && playing(&snapshot);
+        let stat = if counting {
+            today.label(app, config.daily_stat).await
+        } else {
+            None
+        };
+        // A database read may have overlapped a pause, track change or settings edit.
+        match settings.has_changed() {
+            Err(_) => return,
+            Ok(true) => continue,
+            Ok(false) => {}
+        }
+        if !player.is_empty() {
+            player = player.resubscribe();
+            continue;
+        }
         let now = Utc::now().timestamp_millis();
-        let next = activity(&snapshot, app.jam.listening_together(), &listening, now);
+        let next = activity(
+            &snapshot,
+            app.jam.listening_together(),
+            &listening,
+            now,
+            config,
+            stat.as_deref(),
+        );
         let expires = next
             .as_ref()
-            .and_then(|a| a.timestamps.end)
+            .and_then(|a| a.expires)
             .map(|end| Duration::from_millis((end * 1000 - now).max(1) as u64));
+        let refresh = counting && next.is_some();
         tx.send_if_modified(|old| match (&*old, &next) {
             (None, None) => false,
             (Some(a), Some(b)) if a.same_play(b) => false,
@@ -170,6 +212,8 @@ async fn follow(app: &AppState, tx: watch::Sender<Option<Activity>>) {
         // Refresh from the hubs even after a receiver lagged. A missing stop event should
         // never leave the last song on the profile indefinitely.
         tokio::select! {
+            changed = settings.changed() => { if changed.is_err() { return; } }
+            _ = tokio::time::sleep(today.until_refresh()), if refresh => {}
             _ = player.recv() => {}
             _ = along.recv() => {}
             _ = jam.changed() => {}
@@ -183,14 +227,26 @@ async fn follow(app: &AppState, tx: watch::Sender<Option<Activity>>) {
 struct Activity {
     #[serde(rename = "type")]
     kind: u8,
+    name: &'static str,
     details: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     assets: Option<Assets>,
-    timestamps: Timestamps,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamps: Option<Timestamps>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    buttons: Vec<Button>,
+    #[serde(skip)]
+    expires: Option<i64>,
     #[serde(skip)]
     uri: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Button {
+    label: &'static str,
+    url: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -211,13 +267,28 @@ impl Activity {
             && self.details == other.details
             && self.state == other.state
             && self.assets == other.assets
-            && self.timestamps.start.abs_diff(other.timestamps.start) <= 1
-            && match (self.timestamps.end, other.timestamps.end) {
-                (Some(a), Some(b)) => a.abs_diff(b) <= 1,
+            && self.buttons == other.buttons
+            && match (&self.timestamps, &other.timestamps) {
+                (Some(a), Some(b)) => {
+                    a.start.abs_diff(b.start) <= 1
+                        && match (a.end, b.end) {
+                            (Some(a), Some(b)) => a.abs_diff(b) <= 1,
+                            (None, None) => true,
+                            _ => false,
+                        }
+                }
                 (None, None) => true,
                 _ => false,
             }
     }
+}
+
+fn playing(player: &PlayerSnapshot) -> bool {
+    player.connected
+        && player.is_playing
+        && !player.is_paused
+        && !player.is_buffering
+        && player.track.is_some()
 }
 
 fn activity(
@@ -225,14 +296,11 @@ fn activity(
     jam: bool,
     along: &ListenAlongState,
     now: i64,
+    config: Settings,
+    stat: Option<&str>,
 ) -> Option<Activity> {
     let track = player.track.as_ref()?;
-    if !player.connected
-        || !player.is_playing
-        || player.is_paused
-        || player.is_buffering
-        || track.name.trim().is_empty()
-    {
+    if !config.enabled || !playing(player) || track.name.trim().is_empty() {
         return None;
     }
     let position = player.estimated_position_ms(now);
@@ -254,7 +322,9 @@ fn activity(
         let remaining = ((duration - position) as f64 / speed) as i64;
         now.saturating_add(remaining).saturating_add(999) / 1000
     });
-    let context = if jam {
+    let context = if !config.show_context {
+        ""
+    } else if jam {
         "In a Jam"
     } else if along.active
         && matches!(
@@ -267,30 +337,51 @@ fn activity(
         ""
     };
     let artists = track.all_artists.trim();
-    let suffix = if artists.is_empty() || context.is_empty() {
-        context.into()
-    } else {
-        format!(" · {context}")
-    };
+    let stat = stat.filter(|_| config.daily_stat != DailyStat::Off);
+    let mut suffix = String::new();
+    for extra in [context, stat.unwrap_or_default()] {
+        if !extra.is_empty() {
+            if !artists.is_empty() || !suffix.is_empty() {
+                suffix.push_str(" · ");
+            }
+            suffix.push_str(extra);
+        }
+    }
     let mut state: String = artists.chars().take(128 - suffix.chars().count()).collect();
     state.push_str(&suffix);
+    let mut buttons = Vec::new();
+    if config.spotify_button && has_spotify_page(&track.uri) {
+        buttons.push(Button {
+            label: "Listen on Spotify",
+            url: spotify_uri_to_url(&track.uri),
+        });
+    }
+    if config.bside_button {
+        buttons.push(Button {
+            label: "Open bside",
+            url: "https://bside.dentry.rocks/#open-bside".into(),
+        });
+    }
     let assets = track
         .cover_url
         .as_deref()
         .and_then(picture_url)
-        .filter(|url| url.query().is_none())
+        .filter(|url| config.show_cover && url.query().is_none())
         .map(|url| Assets {
             large_image: url.into(),
         });
     Some(Activity {
         kind: 2, // Listening
+        name: "bside",
+        buttons,
+        expires: end,
         details: track.name.trim().chars().take(128).collect(),
         state,
         assets,
-        timestamps: Timestamps {
+        timestamps: config.show_progress.then_some(Timestamps {
             start: (now - elapsed) / 1000,
             end,
-        },
+        }),
         uri: track.uri.clone(),
     })
 }

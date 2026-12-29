@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { BrandMark } from '@/components/BrandMark';
 import { JamLabel } from '@/components/jam/JamLabel';
 import { GuestAvatar } from '@/components/party/GuestAvatar';
+import { GuestFooter } from '@/components/party/GuestFooter';
 import { fitAboveKeyboard } from '@/components/party/fitAboveKeyboard';
 import { FIELD, GUEST_COLORS, INPUT, PRIMARY } from '@/components/party/guestStyles';
 import { StageRecord } from '@/components/settings/StageRecord';
@@ -49,9 +50,9 @@ export function GuestWelcome({
     // While a keyboard is up, all of it fits above it, so that the face is seen as it changes.
     <div
       ref={fitAboveKeyboard}
-      className="group edge-x edge-b min-h-dvh bg-[var(--bg-canvas)] text-white data-keyboard:fixed data-keyboard:inset-x-0 data-keyboard:top-[var(--guest-top)] data-keyboard:h-[var(--guest-height)] data-keyboard:min-h-0 data-keyboard:overflow-y-auto"
+      className="group edge-x edge-b flex min-h-dvh flex-col bg-[var(--bg-canvas)] text-white data-keyboard:fixed data-keyboard:inset-x-0 data-keyboard:top-[var(--guest-top)] data-keyboard:h-[var(--guest-height)] data-keyboard:min-h-0 data-keyboard:overflow-y-auto"
     >
-      <main className="mx-auto flex max-w-xl animate-[bsideFadeIn_240ms_ease-out] flex-col items-center px-5 pt-[max(env(safe-area-inset-top),18px)] pb-10 group-data-keyboard:py-3 short:flex-row short:gap-8 short:pt-6">
+      <main className="mx-auto flex w-full max-w-xl flex-1 animate-[bsideFadeIn_240ms_ease-out] flex-col items-center px-5 pt-[max(env(safe-area-inset-top),18px)] pb-10 group-data-keyboard:py-3 short:flex-row short:gap-8 short:pt-6">
         <div className="flex w-full flex-col items-center short:w-[40%]">
           <div className="flex max-w-full items-center gap-2 self-start group-data-keyboard:hidden short:self-center">
             <BrandMark size={24} />
@@ -114,6 +115,7 @@ export function GuestWelcome({
           )}
         </form>
       </main>
+      <GuestFooter className="pb-6 group-data-keyboard:hidden" />
     </div>
   );
 }

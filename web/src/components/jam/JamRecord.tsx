@@ -15,7 +15,7 @@ import { EASE_SMOOTH_OUT, SPRING_SMOOTH } from '@/components/ui/motion';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { syncLabel } from '@/lib/jamApi';
 import { cn } from '@/lib/utils';
-import type { JamPerson, JamTrack } from '@/types/jam';
+import type { JamPerson, JamProtocol, JamTrack } from '@/types/jam';
 
 export interface PlayingSong {
   track: JamTrack | null;
@@ -74,6 +74,7 @@ export function JamRecord({
   people,
   ownImageUrl,
   accent,
+  protocol = 'bside',
   freeSeat = null,
   onOpenPeople,
 }: {
@@ -82,6 +83,7 @@ export function JamRecord({
   people: JamPerson[];
   ownImageUrl: string | null;
   accent: string;
+  protocol?: JamProtocol;
   freeSeat?: FreeSeat | null;
   onOpenPeople?: () => void;
 }) {
@@ -112,7 +114,7 @@ export function JamRecord({
       <ul aria-label="In this Jam">
         <AnimatePresence initial={false}>
           {shown.map((person, index) => {
-            const label = syncLabel(person.sync);
+            const label = syncLabel(person.sync, protocol);
             return (
               <RimPlace key={personKey(person, index)} seat={seats[index]} size={plan.face}>
                 <PlaceButton onClick={onOpenPeople}>

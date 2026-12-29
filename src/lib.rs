@@ -13,6 +13,7 @@ pub mod notify;
 pub mod party;
 pub mod pictures;
 pub mod service;
+pub mod sleep_timer;
 pub mod soloist;
 pub mod spotify;
 pub mod tracker;

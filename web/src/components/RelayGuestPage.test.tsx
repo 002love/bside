@@ -93,6 +93,11 @@ describe('the page behind the link of a relay', () => {
     await visit(MAC);
     expect(container.textContent).toContain('robin’s Jam');
     expect(container.textContent).toContain('Midnight by Luna is playing.');
+    const footerLink = container.querySelector('footer a');
+    expect(container.querySelector('footer')?.textContent?.trim()).toBe('Runs on bside');
+    expect(footerLink?.getAttribute('href')).toBe('https://bside.dentry.rocks');
+    expect(footerLink?.getAttribute('target')).toBe('_blank');
+    expect(footerLink?.getAttribute('rel')).toBe('noopener noreferrer');
     expect(asked).toEqual(['/p/ABCD2345/look']);
 
     await click('Install bside');

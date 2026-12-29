@@ -29,9 +29,11 @@ There is no telemetry and no analytics. bside talks to Spotify (OAuth, the acces
 
 ### Discord Rich Presence
 
-[Discord Rich Presence](features.md#discord-rich-presence) is off by default. The switch and public Discord application ID are saved in `history.db` on this computer. When enabled, bside sends the application ID, its process ID and your current listening activity to the local Discord desktop app over IPC (a Unix socket or Windows named pipe). The activity includes the song title, artists, Spotify cover URL and playback start and end times when known. A short label can say you are in a Jam or listening along. It contains no friend names, room links, Spotify credentials, playlist names or listening history.
+[Discord Rich Presence](features.md#discord-rich-presence) is off by default. Preferences are saved in `history.db` on this computer. When enabled, bside sends its shared public application ID, process ID, song title and artists to the local Discord desktop app over IPC (a Unix socket or Windows named pipe). You can independently hide the Spotify cover URL, playback timestamps and Jam or Listen Along label. No friend names, room links, Spotify credentials or playlist names are sent.
 
-Discord can fetch the cover and share the activity according to your Discord privacy settings. bside makes no direct requests to Discord's servers. Pausing, stopping, signing out, quitting bside or switching this off clears the activity. The setting stays on across sign-ins until you turn it off.
+**Today’s listening** is optional. It sends one daily total from your local history, such as “12 plays today”. The individual history entries stay on your computer. The Spotify button includes a public track or episode URL. The Open bside button uses the same public website link for everyone. It includes no account, personal stats card, invitation or local address. Clicking it opens the bside website, which can ask the browser to launch the visitor’s own desktop app. Enabling Discord never turns on card publishing.
+
+Discord can fetch the cover and share the activity according to your Discord privacy settings. bside makes no direct requests to Discord’s servers for this feature. Pausing, stopping, signing out, quitting bside or switching this off clears the activity. The setting stays on across sign-ins until you turn it off.
 
 ### Your Spotify history
 
@@ -85,7 +87,9 @@ It goes through the same relay by default, so guests can join from any network. 
 
 ### Jam
 
-A [Jam](jam.md) goes through the same relay as the party queue. bside contacts it when you start or join a Jam, and stops when you leave. When you open somebody's link and the Jam goes through the relay your bside uses itself, it also asks that relay who is in there, so you can see it before you join. It never calls another server before you press **Join**. For the host everything under [Party queue](#party-queue) is true here too, except that a Jam cannot do without a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
+In a native [Spotify Jam](jam.md#spotify-jam), bside uses your connected Spotify account to look up invitations, start or join a session and follow the shared queue. Spotify handles the session. No bside relay is involved.
+
+A [bside Jam](jam.md#bside-jam) goes through the same relay as the party queue. bside contacts it when you start or join a Jam, and stops when you leave. When you open somebody's link and the Jam goes through the relay your bside uses itself, it also asks that relay who is in there, so you can see it before you join. It never calls another server before you press **Join**. For the host everything under [Party queue](#party-queue) is true here too, except that a bside Jam requires a relay. If you would rather not use ours, enter [your own](relay.md) under **Settings → Links**. On top of that:
 
 - **What the relay passes on**: the names of the people who listen, which are their Spotify display names, and the addresses of their Spotify profile pictures; whether each of them hears the same, is paused or has a problem such as a closed Spotify; and what they do in the room, such as a skip or a new song. Everyone with the link can see who is in the Jam and what plays, also without joining. Their browser loads the pictures from Spotify's CDN.
 - **What never leaves your bside**: your Spotify login and tokens. Each bside controls only its own Spotify, and nobody else's can be reached through the relay. No music goes through it either.

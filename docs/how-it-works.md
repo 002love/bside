@@ -49,10 +49,11 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /contexts`, `GET /rebuild?context=…` | Discovered contexts (`private_only`), rebuilt tracklists |
 | `GET /overlap` | Compatibility pairs, taste bridges, shared items, trendsetters |
 | `GET /profiles`, `/changes`, `/social`, `/social/network` | Profiles, changelog, followers and following, circle graph |
-| `GET /stream` (SSE) | Everything a page needs to hear about, over one connection: friends, player, Listen Along, party and Jam. A browser only opens six connections to a server for all of its tabs, so the dashboard uses this and none of the streams below |
+| `GET /stream` (SSE) | Everything a page needs to hear about, over one connection: friends, player, sleep timer, Listen Along, party and Jam. A browser only opens six connections to a server for all of its tabs, so the dashboard uses this and none of the streams below |
 | `GET /live`, `GET /live/stream` (SSE), `POST /live/refresh` | Live friend snapshot |
 | `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
+| `GET /player/sleep-timer`, `POST /player/sleep-timer`, `DELETE /player/sleep-timer` | Server-side sleep timer (duration or end of current track) synced over `/api/stream` |
 | `GET /listen-along`, `GET /listen-along/stream` (SSE), `POST /listen-along/{start,stop,resync}`, `PATCH /listen-along/settings` | Listen Along |
 | `GET /jam`, `GET /jam/stream` (SSE), `POST /jam/{start,look,join,leave,rejoin,settings,people/remove}` | A [Jam](jam.md) of yours, or the one you joined. `look` shows who is in one before you join |
 | `GET /jam/search`, `POST /jam/{queue,queue/move,queue/remove}` | The queue everyone in it shares |

@@ -29,7 +29,9 @@ Follow a friend from the live feed, or enter a username, `spotify:user:` URI or 
 
 ## Jam
 
-Start a room, send the link, and everyone hears the same song at the same time in their own Spotify. Friends join with their own bside, which the link opens for them, and do not have to follow you. Before they join, they see who is there and what plays, with the pictures from Spotify.
+Choose [**Spotify Jam** or **bside Jam**](assets/screenshots/spotify-jam.png) in **Settings → Links → Jam mode**. Friends can join a native Spotify Jam from Spotify or bside. Paste either kind of invitation into bside to join a friend.
+
+In a **bside Jam**, everyone listens in their own Spotify through bside. Friends can see who is there and what plays before they join. You do not have to follow each other.
 
 - One queue for everyone. All who listen can pause, skip and sort it, or only you, if you prefer.
 - Whoever picks another song in Spotify is let go, and comes back with **Listen again**.
@@ -41,11 +43,18 @@ Start a room, send the link, and everyone hears the same song at the same time i
 
 In the desktop app, open **Settings → bside → Discord Rich Presence** to show what you play on your Discord profile. Sharing starts off. Run the Discord desktop app on the same computer and allow activity sharing in Discord.
 
-If bside asks for an Application ID, create an application named **bside** in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the public **Application ID** from **General Information**, paste it into Settings and turn on the switch. No bot or secret is needed. Builds can supply the public ID at compile time with `BSIDE_DISCORD_APPLICATION_ID`.
+Turn on **Discord Rich Presence** to use bside’s shared Discord application. You don’t need a developer account, bot or token. The status follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
 
-Discord shows the song, artists, Spotify cover and playback progress when available. It can also say **In a Jam** or **Listening along with a friend**. This follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
+Open [**Customize presence**](assets/screenshots/discord-presence.png) to choose what friends see. You can set these options before turning on sharing. While sharing, the preview shows what bside prepares for Discord, even if Discord is closed. Discord controls the final layout.
 
-This works when the desktop app runs bside on this computer. It stays off in the CLI, Docker, the demo and the desktop app connected to a separate server. The local desktop API reads and saves `enabled` and `application_id` (a string) with `GET` and `PUT` at `/api/discord/settings`.
+- The title and artists appear with optional album artwork, playback progress and **In a Jam** or **Listening along with a friend**.
+- **Today’s listening** adds one total for the current local day. Choose plays, minutes or distinct artists. This starts off and uses the signed-in listener’s local history.
+- **Listen on Spotify** opens the current track or episode.
+- **Open bside** takes friends to the public bside site. On a computer, the browser can ask to open their own desktop app. They can also try the demo or download bside. This opens no invitation and never starts playback.
+
+Both buttons start on for new setups. Upgrading keeps the existing sharing choice and leaves both buttons off.
+
+This works when the desktop app runs bside on this computer. It stays off in the CLI, Docker, the demo and the desktop app connected to a separate server. The local desktop API reads and replaces the preferences with `GET` and `PUT` at `/api/discord/settings`. The fields are `enabled`, `show_cover`, `show_progress`, `show_context`, `daily_stat` (`off`, `plays`, `minutes` or `artists`), `spotify_button` and `bside_button`. `GET /api/discord/preview` returns the current activity or `null` when nothing is shared.
 
 ## Lyrics
 
@@ -153,13 +162,15 @@ Two more pages open from what they act on: **Jam** and **Party queue** (both fro
 
 **Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, sleep timer, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+
+[**Sleep timer**](assets/screenshots/sleep-timer.jpg). Click the moon icon in the player bar (or in the fullscreen player on phones) to pause playback automatically after 15, 30, 45 or 60 minutes, a custom number of minutes, or at the end of the current track. The timer runs on the bside server, so the desktop app, browser and phone stay in sync and show the remaining time while it is active.
 
 **Pictures and songs on your computer.** Covers and profile pictures are kept next to your archive, so pages with many of them fill faster. The [player inside bside](#music-from-bside-itself) keeps the songs it has played. **Settings → bside** shows how much room both take, limits them (256 MB for pictures and 512 MB for songs unless you choose otherwise) and clears them. Clearing never touches your history, your account or your settings.
 
 ## Desktop app
 
-A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. Once you have signed in to Spotify, the app starts together with your computer: as an icon in the tray, without a window, so it does not miss what your friends play. Turn that off in the menu of the icon or under **Settings → bside**; bside does not turn it on again. It leaves this alone if you use `bside service` or connected the app to your server. The app is single-instance, opens external links in your browser, and answers to `bside://` links, which invite to a [Jam](jam.md). It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
+A native window around the same dashboard. The server runs in-process on a random localhost port. Closing the window hides it to the system tray, which keeps logging and offers **Open**, **Launch at Login** and **Quit**. Once you have signed in to Spotify, the app starts together with your computer: as an icon in the tray, without a window, so it does not miss what your friends play. Turn that off in the menu of the icon or under **Settings → bside**; bside does not turn it on again. It leaves this alone if you use `bside service` or connected the app to your server. The app is single-instance, opens external links in your browser, and answers to `bside://` links that open the window or invite to a [Jam](jam.md). It uses the same data directory as the CLI. On Linux it disables WebKitGTK's DMA-BUF renderer by default to avoid blank-window crashes, and runs without a tray icon if no appindicator is available.
 
 If bside already runs on a server, the app can show that one instead of running its own: see [One history for the server and the app](docker.md#one-history-for-the-server-and-the-app).
 

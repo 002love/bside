@@ -18,6 +18,7 @@ vi.mock('./framed', () => ({ isFramed: vi.fn(() => false) }));
 
 const LINK = 'https://relay.example/p/ABCD2345';
 const OTHER = 'https://relay.example/p/WXYZ6789';
+const SPOTIFY_LINK = 'https://open.spotify.com/socialsession/2A3b4C5d';
 
 const LOOK: JamLook = {
   status: 'open',
@@ -101,12 +102,15 @@ beforeEach(() => {
     isOn: false,
     pending: null,
     error: null,
+    errorAction: null,
+    errorStatus: null,
     clearError: vi.fn(),
     start: done(),
     join: done(),
     leave: done(),
     rejoin: done(),
     setEveryoneControls: done(),
+    setPreferredProtocol: done(),
     removePerson: done(),
     addSong: done(),
     playQueueItem: done(),
@@ -190,16 +194,42 @@ describe('an invitation', () => {
     expect(jam.clearError).toHaveBeenCalledOnce();
   });
 
-  it('ends an own Jam only when told to, and before it joins the other one', async () => {
-    await open(OTHER, { role: 'host', link: LINK });
+  it('confirms replacing an active host Jam and passes replace_active: true', async () => {
+    await open(OTHER, { role: 'host', protocol: 'bside', link: LINK });
+    expect(dialog()!.textContent).toContain('bside Jam');
     expect(dialog()!.textContent).toContain('It ends for everyone in it');
+    await click(button('End current Jam and join'));
     expect(jam.leave).not.toHaveBeenCalled();
-    vi.mocked(jam.leave).mockResolvedValue(false);
-    await click(button('End mine and join'));
-    expect(jam.join).not.toHaveBeenCalled();
-    vi.mocked(jam.leave).mockResolvedValue(true);
-    await click(button('End mine and join'));
-    expect(jam.join).toHaveBeenCalledExactlyOnceWith(OTHER);
+    expect(jam.join).toHaveBeenCalledExactlyOnceWith(OTHER, { replace_active: true });
+  });
+
+  it('confirms replacing an active member Jam and passes replace_active: true', async () => {
+    await open(SPOTIFY_LINK, { role: 'member', protocol: 'bside', link: LINK });
+    expect(dialog()!.textContent).toContain('Spotify Jam');
+    expect(dialog()!.textContent).toContain('Leave it and join this one?');
+    await click(button('Leave current Jam and join'));
+    expect(jam.join).toHaveBeenCalledExactlyOnceWith(SPOTIFY_LINK, { replace_active: true });
+  });
+
+  it('prompts to replace when join returns 409 conflict', async () => {
+    await open(SPOTIFY_LINK);
+    vi.mocked(jam.join).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    jam.error = 'Another Jam is already active';
+    jam.errorStatus = 409;
+    await click(button('Join'));
+    await show();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(dialog()!.textContent).toContain('Another Jam is already active.');
+    await click(button('Leave current Jam and join'));
+    expect(jam.join).toHaveBeenLastCalledWith(SPOTIFY_LINK, { replace_active: true });
+  });
+
+  it('identifies Spotify Jam invites even when look returns unknown', async () => {
+    vi.mocked(lookIntoJam).mockResolvedValue({ ...LOOK, status: 'unknown', name: '', people: [], protocol: 'spotify' });
+    await open(SPOTIFY_LINK);
+    expect(dialog()!.textContent).toContain('Spotify Jam');
+    expect(dialog()!.textContent).toContain('in a Spotify Jam and share one queue');
+    expect(dialog()!.textContent).not.toContain('goes through');
   });
 
   it('to the Jam somebody is in already just shows that one', async () => {
@@ -257,6 +287,8 @@ describe('a pasted link', () => {
     await paste(` ${LINK}\n`);
     expect(props.onInvite).toHaveBeenCalledExactlyOnceWith({ link: LINK });
     expect(jam.join).not.toHaveBeenCalled();
+    await paste(` ${SPOTIFY_LINK}\n`);
+    expect(props.onInvite).toHaveBeenLastCalledWith({ link: SPOTIFY_LINK });
   });
 
   it('can also go into the field of the window', async () => {

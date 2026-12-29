@@ -24,6 +24,7 @@ mod realtime;
 pub mod search;
 pub(crate) mod server_clock;
 mod service;
+pub mod social_connect;
 
 pub(super) const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:8898/login";
 pub(super) const LISTENING_ACTIVITY_ENDPOINT: &str = "/listening-activity/v1/feed";
@@ -89,6 +90,13 @@ pub use realtime::{
 };
 #[allow(unused_imports)]
 pub use service::ServiceError;
+#[allow(unused_imports)]
+pub use social_connect::{
+    SOCIAL_CONNECT_DEALER_URI, SPOTIFY_JAM_CONTEXT_PREFIX, SocialConnectEvent,
+    SocialConnectHostDeviceInfo, SocialConnectMember, SocialConnectReason, SocialConnectSession,
+    SocialConnectSessionType, SocialConnectUpdate, SpotifyJamLink, is_inactive_background_session,
+    is_spotify_jam_context, parse_spotify_jam_link, resolve_spotify_jam_token,
+};
 #[allow(unused_imports)]
 pub use search::{
     SearchTrackItem, lookup_track_by_uri, parse_spotify_track_uri, search_tracks,

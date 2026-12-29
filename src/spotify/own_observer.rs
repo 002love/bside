@@ -26,11 +26,16 @@ use super::player::{
     PlayerSnapshot, cluster_to_player_snapshot, cover_url_of, is_made_of_liked_songs,
 };
 use super::server_clock::ServerClock;
+use super::social_connect::{
+    SOCIAL_CONNECT_DEALER_URI, SocialConnectEvent, SocialConnectSession,
+    parse_dealer_message as parse_social_connect_message,
+};
 
 const PUSHER_CONNECTIONS_URI: &str = "hm://pusher/v1/connections/";
 const CONNECT_CLUSTER_URI: &str = "hm://connect-state/v1/cluster";
 const TIMESTAMP_STABILIZE_WINDOW_MS: i64 = 20_000;
 const PLAYER_BROADCAST_CAPACITY: usize = 32;
+pub(super) const SOCIAL_CONNECT_BROADCAST_CAPACITY: usize = 32;
 const DELETE_STATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What it takes to read the times in a [`Cluster`].
@@ -54,10 +59,12 @@ pub struct OwnPlaybackObserver {
     session: Session,
     latest: Arc<RwLock<Option<FriendActivity>>>,
     latest_player: Arc<RwLock<PlayerSnapshot>>,
+    latest_social_connect: Arc<RwLock<Option<SocialConnectSession>>>,
     profile: Arc<RwLock<OwnProfile>>,
     #[allow(dead_code)]
     updates_rx: watch::Receiver<u64>,
     player_tx: broadcast::Sender<PlayerSnapshot>,
+    social_connect_tx: broadcast::Sender<SocialConnectEvent>,
     shutdown_tx: watch::Sender<bool>,
     running: Arc<AtomicBool>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -65,6 +72,16 @@ pub struct OwnPlaybackObserver {
 
 impl OwnPlaybackObserver {
     pub fn spawn(session: Session, user_name: String, user_image_url: Option<String>) -> Self {
+        let (social_connect_tx, _) = broadcast::channel(SOCIAL_CONNECT_BROADCAST_CAPACITY);
+        Self::spawn_with_social_connect(session, user_name, user_image_url, social_connect_tx)
+    }
+
+    pub(super) fn spawn_with_social_connect(
+        session: Session,
+        user_name: String,
+        user_image_url: Option<String>,
+        social_connect_tx: broadcast::Sender<SocialConnectEvent>,
+    ) -> Self {
         let username = session.username();
         let display_name = if user_name.trim().is_empty() {
             username.clone()
@@ -78,6 +95,7 @@ impl OwnPlaybackObserver {
         }));
         let latest = Arc::new(RwLock::new(None));
         let latest_player = Arc::new(RwLock::new(PlayerSnapshot::default()));
+        let latest_social_connect = Arc::new(RwLock::new(None));
         let (updates_tx, updates_rx) = watch::channel(0u64);
         let (player_tx, _) = broadcast::channel(PLAYER_BROADCAST_CAPACITY);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -88,9 +106,11 @@ impl OwnPlaybackObserver {
             session.clone(),
             Arc::clone(&latest),
             Arc::clone(&latest_player),
+            Arc::clone(&latest_social_connect),
             Arc::clone(&profile),
             updates_tx,
             player_tx.clone(),
+            social_connect_tx.clone(),
             shutdown_rx,
         );
         let task = tokio::spawn(async move {
@@ -102,9 +122,11 @@ impl OwnPlaybackObserver {
             session,
             latest,
             latest_player,
+            latest_social_connect,
             profile,
             updates_rx,
             player_tx,
+            social_connect_tx,
             shutdown_tx,
             running,
             task: Mutex::new(Some(task)),
@@ -116,6 +138,7 @@ impl OwnPlaybackObserver {
     pub(super) fn detached(session: Session, running: bool) -> Self {
         let (_updates_tx, updates_rx) = watch::channel(0u64);
         let (player_tx, _) = broadcast::channel(PLAYER_BROADCAST_CAPACITY);
+        let (social_connect_tx, _) = broadcast::channel(SOCIAL_CONNECT_BROADCAST_CAPACITY);
         let (shutdown_tx, _) = watch::channel(false);
         Self {
             profile: Arc::new(RwLock::new(OwnProfile {
@@ -126,8 +149,10 @@ impl OwnPlaybackObserver {
             session,
             latest: Arc::new(RwLock::new(None)),
             latest_player: Arc::new(RwLock::new(PlayerSnapshot::default())),
+            latest_social_connect: Arc::new(RwLock::new(None)),
             updates_rx,
             player_tx,
+            social_connect_tx,
             shutdown_tx,
             running: Arc::new(AtomicBool::new(running)),
             task: Mutex::new(None),
@@ -164,6 +189,17 @@ impl OwnPlaybackObserver {
         self.player_tx.subscribe()
     }
 
+    pub fn subscribe_social_connect(&self) -> broadcast::Receiver<SocialConnectEvent> {
+        self.social_connect_tx.subscribe()
+    }
+
+    pub fn latest_social_connect(&self) -> Option<SocialConnectSession> {
+        self.latest_social_connect
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
     pub fn session(&self) -> &Session {
         &self.session
     }
@@ -195,6 +231,9 @@ impl OwnPlaybackObserver {
         let disconnected = PlayerSnapshot::default();
         if let Ok(mut guard) = self.latest_player.write() {
             *guard = disconnected.clone();
+        }
+        if let Ok(mut guard) = self.latest_social_connect.write() {
+            *guard = None;
         }
         let _ = self.player_tx.send(disconnected);
         // A stopped loop has no registered device left to remove, and a dead connection
@@ -327,13 +366,38 @@ fn apply_cluster_update(
     }
 }
 
+fn parse_social_connect_dealer_msg(msg: DealerMessage) -> Result<SocialConnectEvent, LibrespotError> {
+    parse_social_connect_message(&msg)
+        .map_err(|err| LibrespotError::failed_precondition(err.to_string()))
+}
+
+fn apply_social_connect_event(
+    event: SocialConnectEvent,
+    latest_social_connect: &Arc<RwLock<Option<SocialConnectSession>>>,
+    social_connect_tx: &broadcast::Sender<SocialConnectEvent>,
+) {
+    if let SocialConnectEvent::SessionUpdate(ref update) = event
+        && let Ok(mut guard) = latest_social_connect.write()
+    {
+        if update.reason.is_session_ended() {
+            *guard = None;
+        } else if let Some(session) = update.session.as_ref() {
+            *guard = Some(session.clone());
+        }
+    }
+    let _ = social_connect_tx.send(event);
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_observer_loop(
     session: Session,
     latest: Arc<RwLock<Option<FriendActivity>>>,
     latest_player: Arc<RwLock<PlayerSnapshot>>,
+    latest_social_connect: Arc<RwLock<Option<SocialConnectSession>>>,
     profile: Arc<RwLock<OwnProfile>>,
     updates_tx: watch::Sender<u64>,
     player_tx: broadcast::Sender<PlayerSnapshot>,
+    social_connect_tx: broadcast::Sender<SocialConnectEvent>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let mut conn_id_stream = match session
@@ -355,6 +419,20 @@ async fn run_observer_loop(
         Err(e) => {
             eprintln!("[warn] Own playback observer failed to subscribe to cluster updates: {e}");
             return;
+        }
+    };
+
+    // IMPORTANT: `social-connect/v2` MUST NOT carry an `hm://` prefix.
+    let mut social_connect_stream = match session
+        .dealer()
+        .listen_for(SOCIAL_CONNECT_DEALER_URI, parse_social_connect_dealer_msg)
+    {
+        Ok(stream) => Some(stream),
+        Err(e) => {
+            eprintln!(
+                "[warn] Own playback observer failed to subscribe to social-connect updates: {e}"
+            );
+            None
         }
     };
 
@@ -381,12 +459,17 @@ async fn run_observer_loop(
                 match maybe_conn {
                     Some(Ok(conn_id)) => {
                         session.set_connection_id(&conn_id);
-                        let reason = if has_connected {
+                        let is_reconnect = has_connected;
+                        let reason = if is_reconnect {
                             PutStateReason::NEW_CONNECTION
                         } else {
                             PutStateReason::NEW_DEVICE
                         };
                         has_connected = true;
+
+                        // Notify native Jam listeners when the Dealer connection is established or reset
+                        // so they can resync active Jam state with `get_current_session`.
+                        let _ = social_connect_tx.send(SocialConnectEvent::Reconnected);
 
                         let now_ms = Utc::now().timestamp_millis().max(0) as u64;
                         let req = build_put_state_request(session.device_id(), reason, now_ms);
@@ -443,6 +526,28 @@ async fn run_observer_loop(
                         eprintln!("[warn] Own playback observer cluster update error: {e}");
                     }
                     None => break,
+                }
+            }
+            maybe_social = async {
+                match social_connect_stream.as_mut() {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match maybe_social {
+                    Some(Ok(event)) => {
+                        apply_social_connect_event(
+                            event,
+                            &latest_social_connect,
+                            &social_connect_tx,
+                        );
+                    }
+                    Some(Err(e)) => {
+                        eprintln!("[warn] Own playback observer social-connect update error: {e}");
+                    }
+                    None => {
+                        social_connect_stream = None;
+                    }
                 }
             }
         }

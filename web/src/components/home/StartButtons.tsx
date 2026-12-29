@@ -1,5 +1,6 @@
 import { AudioLines, QrCode } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import type { JamProtocol } from '@/types/jam';
 
 const BUTTON = 'h-10 gap-2 px-3.5 text-[13px] sm:h-9';
 
@@ -7,6 +8,7 @@ const BUTTON = 'h-10 gap-2 px-3.5 text-[13px] sm:h-9';
 export function StartButtons({
   partyGuests,
   jamListeners,
+  jamProtocol = null,
   onOpenJam,
   onOpenParty,
 }: {
@@ -14,9 +16,12 @@ export function StartButtons({
   partyGuests: number | null;
   /** People who hear the running Jam, or null when there is none. */
   jamListeners: number | null;
+  /** Active Jam protocol, when a Jam is running. */
+  jamProtocol?: JamProtocol | null;
   onOpenJam: () => void;
   onOpenParty: () => void;
 }) {
+  const jamLabel = jamProtocol === 'spotify' ? 'Spotify Jam' : 'Jam';
   return (
     <div className="flex items-center gap-2">
       {partyGuests === null && (
@@ -30,7 +35,7 @@ export function StartButtons({
           {jamListeners === null ? (
             <Start short="Jam">Start a Jam</Start>
           ) : (
-            `Jam: ${jamListeners} ${jamListeners === 1 ? 'person' : 'people'}`
+            `${jamLabel}: ${jamListeners} ${jamListeners === 1 ? 'person' : 'people'}`
           )}
         </Button>
       )}

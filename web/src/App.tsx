@@ -86,8 +86,14 @@ import { compareVersions } from '@/lib/releaseNotes';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { DESKTOP, useAppLook } from '@/lib/appLook';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
-import { isDownloadLink } from '@/lib/download';
-import { countListeners, jamButtons } from '@/lib/jamApi';
+import { detectSystem, isDownloadLink } from '@/lib/download';
+import {
+  activeJamProtocol,
+  canStartProtocol,
+  countListeners,
+  jamButtons,
+  preferredJamProtocol,
+} from '@/lib/jamApi';
 import { isJamLink } from '@/lib/jamLink';
 import { libraryUri } from '@/lib/libraryApi';
 import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
@@ -321,7 +327,8 @@ function AppShell() {
   const autoPromptedAuthRef = useRef(false);
   const [startSettled, setStartSettled] = useState(hasConnectedBefore);
   const publicDemo = usePublicDemo();
-  const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(hasSeenDemoWelcome);
+  const [openFromLink] = useState(() => window.location.hash === '#open-bside' && detectSystem() !== 'phone');
+  const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(() => !openFromLink && hasSeenDemoWelcome());
   const demoWelcomeOpen = publicDemo === true && !demoWelcomeSeen;
   const [downloadOpen, setDownloadOpen] = useState(isDownloadLink);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -1160,6 +1167,7 @@ function AppShell() {
   );
 
   const jamListeners = jam.state && jam.isOn ? countListeners(jam.state.people) : null;
+  const jamProtocol = activeJamProtocol(jam.state);
 
   const visibleAccountProfile =
     signedOutLocally && live.snapshot?.status !== 'live' ? null : accountProfile;
@@ -1177,9 +1185,15 @@ function AppShell() {
     },
     [handleNavigateTab],
   );
-  // One press and the room is there. Everything that can be set about it waits inside.
+  // One press and the room is there. If the preferred mode cannot start, open JamStart so the user
+  // can switch modes or see what is needed.
   const openJam = useCallback(() => {
-    if (jam.state?.role === 'none' && jam.state.can_start) void jam.start();
+    if (jam.state?.role === 'none') {
+      const preferred = preferredJamProtocol(jam.state);
+      if (canStartProtocol(jam.state, preferred)) {
+        void jam.start({ protocol: preferred });
+      }
+    }
     openFromPlayer('jam');
   }, [jam, openFromPlayer]);
 
@@ -1408,6 +1422,7 @@ function AppShell() {
             <StartButtons
               partyGuests={party?.guests ?? null}
               jamListeners={jamListeners}
+              jamProtocol={jamProtocol}
               onOpenJam={openJam}
               onOpenParty={openParty}
             />
@@ -1775,6 +1790,7 @@ function AppShell() {
                   friends={friendOptions}
                   liveFriends={otherFriends}
                   party={partyHost.state}
+                  jam={jam}
                   onOpenParty={handleOpenPartyFromSettings}
                   onOpenNotes={openWhatsNew}
                   onConnectSpotify={handleOpenConnectSpotify}
@@ -1870,6 +1886,7 @@ function AppShell() {
             <Suspense fallback={demoWelcomeOpen ? START_FALLBACK : null}>
               <DemoWelcome
                 open={demoWelcomeOpen}
+                openFromLink={openFromLink}
                 onClose={handleDemoWelcomeClosed}
                 onGet={handleGetBside}
               />

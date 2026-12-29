@@ -21,7 +21,7 @@ use super::api::jam::{
     JamCommands, api_jam_clear_queue, api_jam_join, api_jam_leave, api_jam_look,
     api_jam_move_song, api_jam_play_queue_item, api_jam_queue, api_jam_rejoin,
     api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
-    api_jam_state, api_jam_stream, player_commands_for_the_room,
+    api_jam_state, api_jam_stream, load_jam_protocol, player_commands_for_the_room,
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
@@ -55,8 +55,9 @@ use super::api::player::{
     api_player_clock, api_player_devices, api_player_lyrics, api_player_mood, api_player_next, api_player_order, api_player_pause, api_player_play,
     api_player_previous, api_player_queue, api_player_queue_all, api_player_queue_clear,
     api_player_queue_move, api_player_queue_remove, api_player_repeat, api_player_resume,
-    api_player_seek, api_player_shuffle, api_player_state, api_player_stream, api_player_toggle,
-    api_player_transfer, api_player_volume,
+    api_player_seek, api_player_shuffle, api_player_sleep_timer_cancel,
+    api_player_sleep_timer_set, api_player_sleep_timer_state, api_player_state,
+    api_player_stream, api_player_toggle, api_player_transfer, api_player_volume,
 };
 use super::api::query::ReadPool;
 use super::api::server::{api_server_connect, api_server_disconnect, api_server_status};
@@ -97,6 +98,7 @@ use crate::library::{LibraryHub, LibrarySource, SpotifySource};
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::pictures::PictureStore;
+use crate::sleep_timer::SleepTimerManager;
 use crate::soloist::SoloistManager;
 use crate::update::UpdateHub;
 
@@ -107,6 +109,7 @@ pub(super) struct AppState {
     pub(super) cache_dir: Arc<PathBuf>,
     pub(super) live: Arc<LiveHub>,
     pub(super) player: Arc<PlayerHub>,
+    pub(super) sleep_timer: Arc<SleepTimerManager>,
     pub(super) listen_along: Arc<ListenAlongManager>,
     pub(super) party: Arc<PartyManager>,
     pub(super) jam: Arc<JamManager>,
@@ -227,6 +230,8 @@ pub struct RouterOptions {
     pub party: Option<Arc<PartyManager>>,
     /// Has to be about the same party.
     pub jam: Option<Arc<JamManager>>,
+    /// Optional custom sleep timer manager (e.g. wired to the demo player).
+    pub sleep_timer: Option<Arc<SleepTimerManager>>,
     /// Without one, bside does not look for updates.
     pub updates: Option<Arc<UpdateHub>>,
     /// Lets the desktop app show the bside of a server instead. `None` for every other bside.
@@ -318,6 +323,13 @@ pub fn build_router_with_options(
         let adapter = HubPlayerAdapter::new(Arc::clone(&player));
         Arc::new(JamManager::new(Arc::clone(&party), Arc::new(adapter)))
     });
+    jam.attach_player_hub(Arc::clone(&player));
+    jam.set_preferred_protocol(load_jam_protocol(&db_path));
+    let sleep_timer = options.sleep_timer.unwrap_or_else(|| {
+        Arc::new(SleepTimerManager::new(Arc::new(HubPlayerAdapter::new(
+            Arc::clone(&player),
+        ))))
+    });
     let request_guard = RequestGuard {
         allowed_hosts: options.allowed_hosts,
         api_token: api_token.clone(),
@@ -349,6 +361,7 @@ pub fn build_router_with_options(
         cache_dir: Arc::new(cache_dir),
         live,
         player,
+        sleep_timer,
         listen_along,
         party,
         jam,
@@ -477,6 +490,12 @@ pub fn build_router_with_options(
         .route("/player/queue/move", post(api_player_queue_move))
         .route("/player/queue/remove", post(api_player_queue_remove))
         .route("/player/transfer", post(api_player_transfer))
+        .route(
+            "/player/sleep-timer",
+            get(api_player_sleep_timer_state)
+                .post(api_player_sleep_timer_set)
+                .delete(api_player_sleep_timer_cancel),
+        )
         .route("/listen-along", get(api_listen_along_state))
         .route("/listen-along/stream", get(api_listen_along_stream))
         .route("/listen-along/start", post(api_listen_along_start))

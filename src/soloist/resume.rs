@@ -165,6 +165,7 @@ mod tests {
             device_type: "computer".to_string(),
             is_active,
             is_private_session: false,
+            is_social_connect: false,
             is_restricted,
             is_offline,
             supports_volume: true,

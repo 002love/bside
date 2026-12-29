@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use librespot_core::session::Session;
-use tokio::sync::{Notify, RwLock, broadcast};
+use tokio::sync::{Notify, RwLock, broadcast, watch};
 
 use super::live::LiveFriendItem;
 use super::play_order::{PlayOrder, Step};
@@ -16,9 +16,11 @@ use crate::listen_along::{
     ListenAlongPlayerAdapter, LiveTargetObservation, OwnPlayerObservation,
 };
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
+use crate::sleep_timer::{SleepTimerFuture, SleepTimerPlayer};
 use crate::soloist::protocol::{NoAnswer, SoloistPlaybackSnapshot};
-use crate::soloist::{SoloistManager, SoloistStateSnapshot};
+use crate::soloist::{SoloistManager, SoloistPhase, SoloistStateSnapshot};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
+use crate::spotify::social_connect::SocialConnectEvent;
 use crate::spotify::{
     Crossfade, HandOver, LyricsCache, LyricsQuery, PlayRequest, PlayerContext, PlayerError,
     PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueueMove,
@@ -34,6 +36,10 @@ pub struct PlayerHub {
     tx: broadcast::Sender<PlayerSnapshot>,
     /// Only what Spotify said, without what we assume after a command.
     confirmed: broadcast::Sender<PlayerSnapshot>,
+    /// Native Spotify Jam (`social-connect/v2`) events forwarded from `OwnSession`.
+    social_connect_tx: broadcast::Sender<SocialConnectEvent>,
+    /// Incremented whenever the active Spotify `Session` is attached or cleared.
+    session_changes: watch::Sender<u64>,
     session: RwLock<Option<Session>>,
     soloist: RwLock<Option<Arc<SoloistManager>>>,
     /// Whether bside itself can play music on this computer.
@@ -111,12 +117,16 @@ impl PlayerHub {
     pub fn new(offline: bool) -> Self {
         let (tx, _rx) = broadcast::channel(32);
         let (confirmed, _rx) = broadcast::channel(32);
+        let (social_connect_tx, _rx) = broadcast::channel(32);
+        let (session_changes, _rx) = watch::channel(0u64);
         Self {
             latest: RwLock::new(PlayerSnapshot::default()),
             lyrics_cache: LyricsCache::new(),
             lrclib_client: build_lrclib_client(),
             tx,
             confirmed,
+            social_connect_tx,
+            session_changes,
             session: RwLock::new(None),
             soloist: RwLock::new(None),
             has_own_player: AtomicBool::new(false),
@@ -167,6 +177,22 @@ impl PlayerHub {
     /// The same without what we only assume, for those who measure.
     pub fn subscribe_confirmed(&self) -> broadcast::Receiver<PlayerSnapshot> {
         self.confirmed.subscribe()
+    }
+
+    /// Subscribes to native Spotify Jam (`social-connect/v2`) Dealer events forwarded
+    /// from the account's [`crate::spotify::OwnSession`].
+    pub fn subscribe_social_connect(&self) -> broadcast::Receiver<SocialConnectEvent> {
+        self.social_connect_tx.subscribe()
+    }
+
+    /// Forwards a `social-connect/v2` Dealer event to subscribers (e.g., `JamManager`).
+    pub fn publish_social_connect(&self, event: SocialConnectEvent) {
+        let _ = self.social_connect_tx.send(event);
+    }
+
+    /// Notifies whenever the authenticated Spotify session becomes available or drops.
+    pub fn subscribe_session(&self) -> watch::Receiver<u64> {
+        self.session_changes.subscribe()
     }
 
     pub async fn attach_soloist(&self, soloist: Arc<SoloistManager>) {
@@ -388,6 +414,7 @@ impl PlayerHub {
             self.lock_queue_order().1 = None;
             self.publish(PlayerSnapshot::default()).await;
         }
+        self.session_changes.send_modify(|count| *count += 1);
     }
 
     /// Unlike a lost connection, this takes the built-in player out of the account.
@@ -407,6 +434,117 @@ impl PlayerHub {
             .as_ref()
             .filter(|session| !session.is_invalid())
             .cloned()
+    }
+
+    /// Returns `true` when an authenticated, valid Spotify `Session` is currently available.
+    pub async fn has_spotify_session(&self) -> bool {
+        self.active_session().await.is_some()
+    }
+
+    /// Best-known Connect device ID for this bside (active device, or Soloist device if ready).
+    pub async fn local_device_id(&self) -> Option<String> {
+        let snap = self.snapshot().await;
+        if let Some(active) = snap
+            .active_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(active.to_string());
+        }
+        if let Some(soloist) = self.soloist.read().await.clone() {
+            if let Some(dev_id) = soloist.client().device_id() {
+                return Some(dev_id);
+            }
+            let s_snap = soloist.snapshot().await;
+            if let Some(dev_id) = s_snap.device_id.filter(|s| !s.trim().is_empty()) {
+                return Some(dev_id);
+            }
+        }
+        None
+    }
+
+    /// Ensures there is an active Spotify Connect device ID for starting or joining a native
+    /// Spotify Jam.
+    ///
+    /// 1. Uses `PlayerSnapshot.active_device_id` when already active.
+    /// 2. Otherwise, if Soloist is ready and logged in, auto-activates Soloist and waits briefly
+    ///    for Spotify Connect to mark it active.
+    /// 3. Otherwise, if another online Connect device is visible, transfers to it (without forcing
+    ///    playback) and returns its ID.
+    /// 4. Otherwise returns a clear `NoActiveDevice` error.
+    pub async fn ensure_active_device_id(
+        &self,
+        fallback_soloist: Option<&Arc<SoloistManager>>,
+    ) -> Result<String, PlayerError> {
+        let _ = self.resolve_session_only().await?;
+        let snap = self.snapshot().await;
+        if let Some(active) = snap
+            .active_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(active.to_string());
+        }
+
+        let soloist = match self.soloist.read().await.clone() {
+            Some(s) => Some(s),
+            None => fallback_soloist.cloned(),
+        };
+        if let Some(soloist) = soloist {
+            let s_snap = soloist.snapshot().await;
+            if !s_snap.demo
+                && s_snap.phase == SoloistPhase::Ready
+                && s_snap.playback.logged_in
+            {
+                let device_id = soloist.client().device_id().or(s_snap.device_id.clone());
+                if s_snap.playback.is_active
+                    && let Some(dev_id) = device_id
+                {
+                    return Ok(dev_id);
+                }
+                match soloist.activate().await {
+                    Ok(activated) => {
+                        let dev_id = soloist.client().device_id().or(activated.device_id);
+                        if let Some(dev_id) = dev_id {
+                            if !activated.playback.is_active {
+                                let mut rx = soloist.subscribe();
+                                let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                                    let _ = rx
+                                        .wait_for(|s| s.playback.is_active || !s.playback.logged_in)
+                                        .await;
+                                })
+                                .await;
+                            }
+                            return Ok(dev_id);
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!("Could not auto-activate Soloist for Spotify Jam: {err:#}");
+                    }
+                }
+            }
+        }
+
+        if let Some(device) = snap
+            .devices
+            .iter()
+            .find(|d| !d.is_offline && !d.is_restricted)
+        {
+            let _ = self.transfer(&device.id, Some(false)).await;
+            return Ok(device.id.clone());
+        }
+
+        Err(PlayerError::no_active_device(self.jam_no_device_text()))
+    }
+
+    fn jam_no_device_text(&self) -> &'static str {
+        if self.has_own_player.load(Ordering::Relaxed) {
+            "No active Spotify device. Open Spotify on one of your devices, or turn on bside's built-in player in Settings."
+        } else {
+            "No active Spotify device. Open Spotify on one of your devices to start or join a Spotify Jam."
+        }
     }
 
     async fn resolve_session_only(&self) -> Result<Session, PlayerError> {
@@ -1851,6 +1989,7 @@ fn sync_soloist_device(snap: &mut PlayerSnapshot, soloist: &SoloistStateSnapshot
             device_type: "computer".to_string(),
             is_active: false,
             is_private_session: false,
+            is_social_connect: false,
             is_restricted: false,
             is_offline: false,
             supports_volume: true,
@@ -2046,6 +2185,20 @@ impl ListenAlongPlayerAdapter for HubPlayerAdapter {
             let snap = self.player.snapshot().await;
             player_snapshot_to_observation(&snap, now_ms)
         })
+    }
+}
+
+impl SleepTimerPlayer for HubPlayerAdapter {
+    fn snapshot(&self) -> SleepTimerFuture<'_, PlayerSnapshot> {
+        Box::pin(async move { self.player.snapshot().await })
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<PlayerSnapshot> {
+        self.player.subscribe()
+    }
+
+    fn pause(&self) -> SleepTimerFuture<'_, Result<(), PlayerError>> {
+        Box::pin(async move { self.player.pause(None).await.map(|_| ()) })
     }
 }
 
@@ -2359,6 +2512,7 @@ mod tests {
             device_type: "computer".to_string(),
             is_active: false,
             is_private_session: false,
+            is_social_connect: false,
             is_restricted: false,
             is_offline: false,
             supports_volume: true,

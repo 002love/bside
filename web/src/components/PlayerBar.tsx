@@ -24,6 +24,7 @@ import { JamStrip } from '@/components/jam/JamStrip';
 import { useOpenedPicker } from '@/components/library/edit/picker';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { ListenAlongPopover } from '@/components/ListenAlongPopover';
+import { SleepTimerPopover } from '@/components/SleepTimerPopover';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { PixelEq } from '@/components/PixelEq';
 import { SIDE_PANEL_ID } from '@/components/side/panelId';
@@ -44,6 +45,7 @@ import {
   RepeatIcon,
   RepeatOneIcon,
   ShuffleIcon,
+  SleepTimerIcon,
   SmartShuffleIcon,
   TextSizeIcon,
   SlidersIcon,
@@ -59,15 +61,17 @@ import type {
 } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
+import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
-import { jamButtons } from '@/lib/jamApi';
+import { activeJamProtocol, jamButtons } from '@/lib/jamApi';
 import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { needsPlaybackSetup } from '@/lib/playbackSetup';
 import { getNextRepeatMode, getNextShuffleMode } from '@/lib/playerApi';
+import { formatSleepTimerRemaining } from '@/lib/sleepTimerApi';
 import { canSave } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import { builtInPlayerActionLabel, builtInPlayerHint, canOfferBuiltInPlayer, isPlayerStarting } from '@/lib/soloistApi';
@@ -479,11 +483,15 @@ export const PlayerBar = memo(function PlayerBar({
   const isFollowingJam = Boolean(jamState && jamState.role === 'member' && areForEveryone);
   const player = usePlayerStateSafe();
   const listenAlong = useListenAlongStateSafe();
+  const sleepTimer = useSleepTimer();
   const positionMsRef = useRef(0);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const track = player.track;
-  const effectiveContext = isFollowingJam ? (jamState?.context ?? null) : player.context;
+  const isSpotifyJam = activeJamProtocol(jamState) === 'spotify';
+  const effectiveContext = isFollowingJam
+    ? (jamState?.context ?? (isSpotifyJam ? player.context : null))
+    : player.context;
   const activeDevice = player.activeDevice;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const soloist = useSoloist(devicesOpen);
@@ -557,12 +565,14 @@ export const PlayerBar = memo(function PlayerBar({
   const playerProblem = soloist.status?.phase === 'error' ? 'Player stopped'
     : soloist.status?.pairing_mode === 'manual' ? 'Sign-in needs your help' : null;
   const [laPopoverOpen, setLaPopoverOpen] = useState(false);
+  const [sleepTimerOpen, setSleepTimerOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
   const [djJumping, setDjJumping] = useState(false);
 
   const devicesBtnRef = useRef<HTMLButtonElement>(null);
   const laTriggerBtnRef = useRef<HTMLButtonElement>(null);
+  const sleepTimerBtnRef = useRef<HTMLButtonElement>(null);
   const volumeBtnRef = useRef<HTMLButtonElement>(null);
   const textBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -833,7 +843,12 @@ export const PlayerBar = memo(function PlayerBar({
   // The one of the plus is in here as well, so that the fullscreen view keeps its bar under it.
   const isPickerOpen = useOpenedPicker() !== null;
   const anyPopoverOpen =
-    devicesOpen || laPopoverOpen || volumeOpen || textOpen || (immersive && isPickerOpen);
+    devicesOpen ||
+    laPopoverOpen ||
+    sleepTimerOpen ||
+    volumeOpen ||
+    textOpen ||
+    (immersive && isPickerOpen);
   useEffect(() => {
     onPopoverOpenChange?.(anyPopoverOpen);
   }, [anyPopoverOpen, onPopoverOpenChange]);
@@ -861,6 +876,7 @@ export const PlayerBar = memo(function PlayerBar({
   const closePopovers = () => {
     setDevicesOpen(false);
     setLaPopoverOpen(false);
+    setSleepTimerOpen(false);
     setVolumeOpen(false);
     setTextOpen(false);
   };
@@ -969,6 +985,57 @@ export const PlayerBar = memo(function PlayerBar({
               )}
             >
               {liveHosts.length}
+            </span>
+          )}
+        </button>
+      </InfoTooltip>
+
+      <InfoTooltip
+        content={
+          sleepTimer.active
+            ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+              ? `Sleep timer · ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
+              : 'Sleep timer · End of track'
+            : 'Sleep timer'
+        }
+        side={sideTooltipSide}
+        className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
+      >
+        <button
+          ref={sleepTimerBtnRef}
+          type="button"
+          onClick={() => {
+            const next = !sleepTimerOpen;
+            closePopovers();
+            setSleepTimerOpen(next);
+          }}
+          aria-label={
+            sleepTimer.active
+              ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+                ? `Sleep timer, ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
+                : 'Sleep timer, end of track'
+              : 'Sleep timer'
+          }
+          aria-expanded={sleepTimerOpen}
+          style={
+            sleepTimer.active && !onColor
+              ? { color: switchedOnColor(palette.rgb) }
+              : undefined
+          }
+          className={cn(
+            barButton(
+              sleepTimerOpen || sleepTimer.active,
+              sleepTimer.active ? BAR_BUTTON_LABELED : BAR_BUTTON,
+            ),
+            'shrink-0 gap-1.5',
+          )}
+        >
+          <SleepTimerIcon bold={sleepTimer.active} className="h-5 w-5 shrink-0" />
+          {sleepTimer.active && (
+            <span className="text-[13px] font-medium tabular-nums">
+              {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
+                ? formatSleepTimerRemaining(sleepTimer.remainingMs)
+                : 'End'}
             </span>
           )}
         </button>
@@ -1901,6 +1968,16 @@ export const PlayerBar = memo(function PlayerBar({
           </>
         )}
       </PopoverSurface>
+
+      <SleepTimerPopover
+        open={sleepTimerOpen}
+        onClose={() => setSleepTimerOpen(false)}
+        anchorRef={sleepTimerBtnRef}
+        sideOffset={popoverOffset}
+        sleepTimer={sleepTimer}
+        hasTrack={Boolean(track)}
+        accentColor={palette.accent}
+      />
 
       <ListenAlongPopover
         open={laPopoverOpen}

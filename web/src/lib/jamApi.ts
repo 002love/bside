@@ -1,5 +1,5 @@
 import { requestJson } from '@/lib/partyApi';
-import type { JamLook, JamPerson, JamState, JamSync } from '@/types/jam';
+import type { JamLook, JamPerson, JamProtocol, JamState, JamSync } from '@/types/jam';
 import type { PartyTrackChoice } from '@/types/party';
 
 
@@ -44,17 +44,59 @@ export interface JamRemoveSongPayload {
   track_uri?: string | null;
 }
 
-export const startJam = () => post('start');
-export const joinJam = (link: string) => post('join', { link });
+export interface StartJamOptions {
+  protocol?: JamProtocol;
+  replace_active?: boolean;
+}
+
+export interface JoinJamOptions {
+  name?: string;
+  replace_active?: boolean;
+}
+
+export const startJam = (options?: StartJamOptions) => post('start', options ?? {});
+export const joinJam = (link: string, options?: JoinJamOptions) =>
+  post('join', { link, ...options });
 export const leaveJam = () => post('leave');
 export const rejoinJam = () => post('rejoin');
 export const setEveryoneControls = (everyone_controls: boolean) =>
   post('settings', { everyone_controls });
+export const setPreferredProtocol = (preferred_protocol: JamProtocol) =>
+  post('settings', { preferred_protocol });
 export const removePerson = (guest_id: string) => post('people/remove', { guest_id });
 export const playQueueItem = (item: JamPlayQueueItemPayload) => post('queue/play', item);
 export const moveSong = (move: JamMoveSongPayload) => post('queue/move', move);
 export const removeSong = (song: JamRemoveSongPayload) => post('queue/remove', song);
 export const clearQueue = () => post('queue/clear');
+
+/** Active Jam protocol, defaulting to `'bside'` for older responses when a Jam is running. */
+export function activeJamProtocol(
+  state: Pick<JamState, 'role' | 'protocol'> | null | undefined,
+): JamProtocol | null {
+  if (!state || state.role === 'none') return null;
+  return state.protocol ?? 'bside';
+}
+
+/** Persisted default protocol, falling back to `'bside'` when omitted. */
+export function preferredJamProtocol(
+  state: Pick<JamState, 'preferred_protocol'> | null | undefined,
+): JamProtocol {
+  return state?.preferred_protocol ?? 'bside';
+}
+
+/** Whether a given Jam protocol can be started right now. */
+export function canStartProtocol(state: JamState, protocol: JamProtocol): boolean {
+  if (protocol === 'bside') {
+    if (state.can_start_bside !== undefined) return state.can_start_bside;
+    return preferredJamProtocol(state) === 'bside' ? state.can_start : false;
+  }
+  if (state.can_start_spotify !== undefined) return state.can_start_spotify;
+  return preferredJamProtocol(state) === 'spotify' ? state.can_start : false;
+}
+
+export function jamProtocolLabel(protocol: JamProtocol): string {
+  return protocol === 'spotify' ? 'Spotify Jam' : 'bside Jam';
+}
 
 /** Who is in the Jam behind a link and what plays there. Nobody notices that you look. */
 export function lookIntoJam(link: string, signal?: AbortSignal): Promise<JamLook> {
@@ -89,7 +131,8 @@ export async function searchSongs(query: string, signal: AbortSignal): Promise<P
  * What to say about somebody who does not hear the same as the room. `null` if all is well. A pause
  * is for everyone, so the page says it once.
  */
-export function syncLabel(sync: JamSync | null): string | null {
+export function syncLabel(sync: JamSync | null, protocol: JamProtocol = 'bside'): string | null {
+  if (protocol === 'spotify' && sync === 'stepped_out') return null;
   switch (sync) {
     case null:
       return 'Adds songs';
@@ -120,6 +163,7 @@ export interface JamStatus {
 
 /** One line about how the Jam goes, for you. */
 export function jamStatus(jam: JamState): JamStatus {
+  const isSpotify = activeJamProtocol(jam) === 'spotify';
   const host = jam.people.find((person) => person.is_host)?.name ?? 'The host';
   switch (jam.connection) {
     case 'connecting':
@@ -129,11 +173,17 @@ export function jamStatus(jam: JamState): JamStatus {
     case 'host_away':
       return { text: `${host} is offline. The music goes on.`, kind: 'problem' };
     case 'unavailable':
-      return { text: jam.message ?? 'The relay cannot be reached.', kind: 'problem' };
+      return {
+        text:
+          jam.message ??
+          (isSpotify ? 'Could not reach Spotify Jam.' : 'The relay cannot be reached.'),
+        kind: 'problem',
+      };
     default:
   }
   switch (jam.sync) {
     case 'stepped_out':
+      if (isSpotify) break;
       if (jam.on_a_break) {
         return jam.is_playing
           ? { text: 'You paused. The others go on.', kind: 'calm', action: 'Listen again' }
@@ -151,7 +201,9 @@ export function jamStatus(jam: JamState): JamStatus {
     case 'cannot_follow':
       return { text: `Only ${host} can hear this one.`, kind: 'problem' };
     case 'failed':
-      return { text: 'Your Spotify doesn’t answer.', kind: 'problem', action: 'Try again' };
+      return isSpotify
+        ? { text: 'Your Spotify doesn’t answer.', kind: 'problem' }
+        : { text: 'Your Spotify doesn’t answer.', kind: 'problem', action: 'Try again' };
     default:
   }
   if (!jam.track) {
@@ -165,6 +217,7 @@ export function jamStatus(jam: JamState): JamStatus {
   if (listeners.length < 2) return { text: 'Send a friend the link to listen together.', kind: 'calm' };
   const inSync = listeners.filter((person) => person.sync === 'in_sync').length;
   if (inSync === listeners.length) return { text: 'In sync', kind: 'good' };
+  if (isSpotify && inSync === 0) return { text: 'Listening together', kind: 'good' };
   return { text: `${inSync} of ${listeners.length} in sync`, kind: 'calm' };
 }
 
@@ -179,8 +232,9 @@ export interface JamButtons {
 
 /** What the ordinary player buttons do, `jam` being the one that is on, if any. */
 export function jamButtons(jam: JamState | null): JamButtons {
+  const isSpotify = activeJamProtocol(jam) === 'spotify';
   const isFollowing =
-    jam?.role === 'member' && (jam.sync !== 'stepped_out' || jam.on_a_break);
+    jam?.role === 'member' && (isSpotify || jam.sync !== 'stepped_out' || jam.on_a_break);
   return {
     areForEveryone: jam?.role === 'host' || isFollowing,
     canMove: !isFollowing || jam.can_control,

@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
-use super::Activity;
+use super::{APPLICATION_ID, Activity};
 
 const DEADLINE: Duration = Duration::from_secs(1);
 const HANDSHAKE: u32 = 0;
@@ -56,7 +56,7 @@ pub(super) async fn connect() -> io::Result<tokio::net::windows::named_pipe::Nam
     Err(io::ErrorKind::NotFound.into())
 }
 
-pub(super) async fn run<S, F>(id: &str, mut changes: Changes, connect: impl Fn() -> F)
+pub(super) async fn run<S, F>(mut changes: Changes, connect: impl Fn() -> F)
 where
     S: AsyncRead + AsyncWrite + Unpin,
     F: Future<Output = io::Result<S>>,
@@ -67,7 +67,7 @@ where
             break;
         }
         if let Ok(Ok(stream)) = timeout(DEADLINE, connect()).await
-            && session(stream, id, &mut changes, &mut delay).await.is_ok()
+            && session(stream, &mut changes, &mut delay).await.is_ok()
         {
             continue;
         }
@@ -84,13 +84,17 @@ where
 
 async fn session(
     stream: impl AsyncRead + AsyncWrite + Unpin,
-    id: &str,
     changes: &mut Changes,
     delay: &mut Duration,
 ) -> io::Result<()> {
     let mut stream = BufReader::new(stream);
     timeout(DEADLINE, async {
-        send(&mut stream, HANDSHAKE, &json!({"v": 1, "client_id": id})).await?;
+        send(
+            &mut stream,
+            HANDSHAKE,
+            &json!({"v": 1, "client_id": APPLICATION_ID}),
+        )
+        .await?;
         if receive(&mut stream).await?["evt"] != "READY" {
             return Err(io::ErrorKind::InvalidData.into());
         }

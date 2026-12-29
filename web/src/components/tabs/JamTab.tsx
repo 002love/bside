@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Check, Link2, Loader2, LogOut, QrCode, Users } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { ArrowLeftRight, Check, Link2, Loader2, LogOut, QrCode, Users } from 'lucide-react';
+import { JAM_DIALOG_TITLE, JamDialog } from '@/components/jam/JamDialog';
 import { JamPeopleDialog } from '@/components/jam/JamPeopleDialog';
+import { JamProtocolBadge } from '@/components/jam/JamProtocolBadge';
 import { JamQrDialog } from '@/components/jam/JamQrDialog';
 import { JamQueue } from '@/components/jam/JamQueue';
 import { JamRecord, type FreeSeat } from '@/components/jam/JamRecord';
 import { JamStart } from '@/components/jam/JamStart';
 import { planRoom, type RoomPlan } from '@/components/jam/rim';
 import { PixelEq } from '@/components/PixelEq';
-import { ROOM_ACCENT_BUTTON } from '@/components/room/buttons';
+import { ROOM_ACCENT_BUTTON, ROOM_QUIET_BUTTON } from '@/components/room/buttons';
 import {
   RoomMenu,
   RoomMenuItem,
@@ -18,11 +21,17 @@ import type { UseJamResult } from '@/hooks/useJam';
 import { useSoloist } from '@/hooks/useSoloist';
 import { copyText } from '@/lib/clipboard';
 import { useCoverAccent } from '@/lib/extractColor';
-import { jamStatus } from '@/lib/jamApi';
+import {
+  activeJamProtocol,
+  canStartProtocol,
+  jamProtocolLabel,
+  jamStatus,
+  preferredJamProtocol,
+} from '@/lib/jamApi';
 import { builtInPlayerActionLabel, canOfferBuiltInPlayer } from '@/lib/soloistApi';
 import { cn } from '@/lib/utils';
 import type { AccountProfile } from '@/types/api';
-import type { JamPerson, JamState } from '@/types/jam';
+import type { JamPerson, JamProtocol, JamState } from '@/types/jam';
 
 export interface JamTabProps {
   jam: UseJamResult;
@@ -75,6 +84,7 @@ export function JamTab({ jam, profile, onExit, onOpenLink, onOpenPlayerSettings 
       const soon: JamState = {
         ...state,
         role: 'host',
+        protocol: preferredJamProtocol(state),
         connection: 'connecting',
         everyone_controls: true,
         can_control: true,
@@ -194,12 +204,16 @@ function JamRoom({
   onOpenPlayerSettings?: () => void;
 }) {
   const { track, people } = state;
+  const protocol = activeJamProtocol(state) ?? 'bside';
+  const isSpotify = protocol === 'spotify';
+  const otherProtocol: JamProtocol = isSpotify ? 'bside' : 'spotify';
+  const canSwitchProtocol = canStartProtocol(state, otherProtocol);
   const isHost = state.role === 'host';
   const isAlone = people.length < 2;
   const cover = useCoverAccent(track?.cover_url, track?.uri || 'jam').accent;
   const accent = track ? cover : 'var(--accent-ember)';
   const host = people.find((person) => person.is_host)?.name ?? 'The host';
-  const [dialog, setDialog] = useState<'people' | 'qr' | null>(null);
+  const [dialog, setDialog] = useState<'people' | 'qr' | 'switch' | null>(null);
   const invite = useInvite(state.link);
 
   const freeSeat: FreeSeat | null = isAlone
@@ -242,6 +256,17 @@ function JamRoom({
         <RoomMenuItem icon={<Users />} onSelect={() => setDialog('people')}>
           {isAlone ? 'Who is here' : `Who is here (${people.length})`}
         </RoomMenuItem>
+        {canSwitchProtocol && (
+          <RoomMenuItem
+            icon={<ArrowLeftRight />}
+            onSelect={() => {
+              if (jam.error) jam.clearError();
+              setDialog('switch');
+            }}
+          >
+            Switch to {jamProtocolLabel(otherProtocol)}
+          </RoomMenuItem>
+        )}
         <RoomMenuSeparator />
         <RoomMenuItem
           icon={<LogOut />}
@@ -269,6 +294,7 @@ function JamRoom({
             people={people}
             ownImageUrl={ownImageUrl}
             accent={accent}
+            protocol={protocol}
             freeSeat={freeSeat}
             onOpenPeople={() => setDialog('people')}
           />
@@ -276,12 +302,16 @@ function JamRoom({
       >
         {plan.isSide && <div className="flex justify-end pt-8">{actions}</div>}
         <div className={plan.isSide ? (plan.height < 700 ? 'pt-3' : 'pt-[52px]') : 'pt-2'}>
-          <StatusLine
-            jam={jam}
-            state={state}
-            accent={accent}
-            onOpenPlayerSettings={onOpenPlayerSettings}
-          />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <JamProtocolBadge protocol={protocol} />
+            <StatusLine
+              jam={jam}
+              state={state}
+              protocol={protocol}
+              accent={accent}
+              onOpenPlayerSettings={onOpenPlayerSettings}
+            />
+          </div>
           <h1 className={cn(TITLE, 'mt-2.5 line-clamp-2')}>{track?.name ?? state.name}</h1>
           <div className="mt-2 flex items-center justify-between gap-4">
             <p className="min-w-0 truncate text-[17px] text-[var(--ink-secondary)] sm:text-[19px]">
@@ -320,6 +350,7 @@ function JamRoom({
           open={dialog === 'qr'}
           link={state.link}
           accent={accent}
+          protocol={protocol}
           onClose={() => setDialog(null)}
         />
       )}
@@ -328,9 +359,60 @@ function JamRoom({
         people={people}
         ownImageUrl={ownImageUrl}
         accent={accent}
+        protocol={protocol}
         onRemove={isHost ? (guestId) => void jam.removePerson(guestId) : undefined}
         onClose={() => setDialog(null)}
       />
+      <JamDialog
+        open={dialog === 'switch'}
+        onClose={() => {
+          if (jam.pending === 'start') return;
+          if (jam.error) jam.clearError();
+          setDialog(null);
+        }}
+      >
+        <div className="px-6 pt-8 pb-6 text-center sm:px-10 sm:pb-8">
+          <Dialog.Title className={JAM_DIALOG_TITLE}>
+            Switch to {jamProtocolLabel(otherProtocol)}?
+          </Dialog.Title>
+          <Dialog.Description className="mt-3 text-[16px] leading-6 text-pretty text-[var(--ink-secondary)]">
+            {isHost
+              ? `Your current ${jamProtocolLabel(protocol)} will end for everyone in it, then a new ${jamProtocolLabel(otherProtocol)} will start.`
+              : `You will leave the current ${jamProtocolLabel(protocol)} and start a new ${jamProtocolLabel(otherProtocol)}.`}
+          </Dialog.Description>
+          {jam.error && (
+            <p role="alert" className="mt-3 text-[14px] leading-relaxed text-[var(--warning)]">
+              {jam.error}
+            </p>
+          )}
+          <div className="mt-6 flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              disabled={jam.pending === 'start'}
+              onClick={async () => {
+                if (await jam.start({ protocol: otherProtocol, replace_active: true })) {
+                  setDialog(null);
+                }
+              }}
+              className={cn(ROOM_ACCENT_BUTTON, 'h-[50px] w-full text-[16px]')}
+            >
+              {jam.pending === 'start' && <Loader2 className="h-4 w-4 animate-spin" />}
+              {isHost ? 'End current Jam and start' : 'Leave current Jam and start'}
+            </button>
+            <button
+              type="button"
+              disabled={jam.pending === 'start'}
+              onClick={() => {
+                if (jam.error) jam.clearError();
+                setDialog(null);
+              }}
+              className={ROOM_QUIET_BUTTON}
+            >
+              Not now
+            </button>
+          </div>
+        </div>
+      </JamDialog>
     </>
   );
 }
@@ -338,18 +420,22 @@ function JamRoom({
 function StatusLine({
   jam,
   state,
+  protocol,
   accent,
   onOpenPlayerSettings,
 }: {
   jam: UseJamResult;
   state: JamState;
+  protocol: JamProtocol;
   accent: string;
   onOpenPlayerSettings?: () => void;
 }) {
+  const isSpotify = protocol === 'spotify';
   const status = jamStatus(state);
+  const showRejoin = Boolean(status.action && !isSpotify);
   const soloist = useSoloist();
   const offerBuiltInPlayer =
-    !status.action &&
+    !showRejoin &&
     state.sync === 'no_device' &&
     canOfferBuiltInPlayer(soloist.status) &&
     Boolean(onOpenPlayerSettings);
@@ -366,7 +452,7 @@ function StatusLine({
         {status.kind === 'good' && <PixelEq active color={accent} className="h-[13px]" />}
         {status.text}
       </span>
-      {status.action && (
+      {showRejoin && (
         <button
           type="button"
           onClick={() => void jam.rejoin()}

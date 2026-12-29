@@ -1,11 +1,12 @@
 //! The Jam page's API, and the way the ordinary player buttons mean the whole room during a Jam.
 
 use std::convert::Infallible;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Query, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
@@ -17,11 +18,17 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
 use super::party::{resolve_host_display_name, resolve_host_image_url};
+use super::query::run_db;
 use super::stream::{Events, answer};
-use crate::jam::{Effect, JamLook, JamManager, JamState};
+use crate::db::Database;
+use crate::jam::spotify::service_error_to_party_error;
+use crate::jam::{
+    Effect, JAM_PROTOCOL_SETTINGS_KEY, JamLook, JamManager, JamProtocol, JamState,
+};
 use crate::listen_along::StopListenAlongRequest;
 use crate::party::jam::JamAct;
 use crate::party::{GuestTrackMetadataHint, PartyError, PartyErrorCode};
+use crate::spotify::social_connect::{parse_spotify_jam_link, resolve_spotify_jam_token};
 use crate::spotify::{PlayerSnapshot, QueueMove, QueueTarget, SearchTrackItem};
 use crate::web::error::{ApiError, party_error_response};
 use crate::web::player_hub::PlayerHub;
@@ -36,12 +43,34 @@ const MAX_COMMAND_BYTES: usize = 2 * 1024 * 1024;
 /// How long a button waits for our own Spotify to do what the room does.
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// Loads the persisted default Jam protocol from SQLite `app_settings` (defaults to `Bside`).
+pub(in crate::web) fn load_jam_protocol(db_path: &Path) -> JamProtocol {
+    Database::open(db_path)
+        .and_then(|db| db.get_setting_json::<JamProtocol>(JAM_PROTOCOL_SETTINGS_KEY))
+        .ok()
+        .flatten()
+        .unwrap_or(JamProtocol::Bside)
+}
+
+async fn save_jam_protocol(state: &AppState, protocol: JamProtocol) -> Result<(), Failure> {
+    run_db(Arc::clone(&state.db_path), move |db| {
+        db.set_setting_json(JAM_PROTOCOL_SETTINGS_KEY, &protocol)
+    })
+    .await
+}
+
 async fn current(state: &AppState) -> JamState {
-    let jam = state.jam.state().await;
-    JamState {
-        can_start: state.embeds.jam_relay_server().is_some(),
-        ..jam
-    }
+    let mut jam = state.jam.state().await;
+    let can_start_bside = state.embeds.jam_relay_server().is_some();
+    let can_start_spotify =
+        !state.embeds.is_demo_mode() && state.player.has_spotify_session().await;
+    jam.can_start_bside = can_start_bside;
+    jam.can_start_spotify = can_start_spotify;
+    jam.can_start = match jam.preferred_protocol {
+        JamProtocol::Bside => can_start_bside,
+        JamProtocol::Spotify => can_start_spotify,
+    };
+    jam
 }
 
 async fn done(state: &AppState, result: Result<(), PartyError>) -> Answer {
@@ -58,6 +87,7 @@ struct Changes {
     jam: watch::Receiver<u64>,
     party: broadcast::Receiver<i64>,
     player: broadcast::Receiver<PlayerSnapshot>,
+    session: watch::Receiver<u64>,
 }
 
 impl Changes {
@@ -69,6 +99,7 @@ impl Changes {
             changed = self.jam.changed() => changed.is_ok(),
             changed = self.party.recv() => !matches!(changed, Err(Closed)),
             changed = self.player.recv() => !matches!(changed, Err(Closed)),
+            changed = self.session.changed() => changed.is_ok(),
         }
     }
 }
@@ -78,6 +109,7 @@ pub(super) fn events(state: &AppState) -> Events {
         jam: state.jam.subscribe(),
         party: state.party.subscribe_guest_updates(),
         player: state.player.subscribe(),
+        session: state.player.subscribe_session(),
     };
     let shown: Option<JamState> = None;
     stream::unfold(
@@ -104,14 +136,67 @@ pub(in crate::web) async fn api_jam_stream(
     answer(events(&state))
 }
 
-pub(in crate::web) async fn api_jam_start(State(state): State<AppState>) -> Answer {
-    if state.embeds.jam_relay_server().is_none() {
-        let error = PartyError::new(PartyErrorCode::Offline, "There is no relay to use");
-        return Err(party_error_response(error));
+#[derive(Default, Deserialize)]
+pub(in crate::web) struct StartBody {
+    #[serde(default)]
+    protocol: Option<JamProtocol>,
+    #[serde(default)]
+    replace_active: bool,
+}
+
+pub(in crate::web) async fn api_jam_start(State(state): State<AppState>, body: Bytes) -> Answer {
+    let req: StartBody = if body.iter().all(u8::is_ascii_whitespace) {
+        StartBody::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|_| invalid("Invalid JSON body for starting a Jam."))?
+    };
+
+    let target = req
+        .protocol
+        .unwrap_or_else(|| state.jam.preferred_protocol());
+
+    // Validate prerequisites before potentially leaving an active Jam.
+    match target {
+        JamProtocol::Bside => {
+            if state.embeds.jam_relay_server().is_none() {
+                let error = PartyError::new(PartyErrorCode::Offline, "There is no relay to use");
+                return Err(party_error_response(error));
+            }
+        }
+        JamProtocol::Spotify => {
+            if state.embeds.is_demo_mode() {
+                return Err(invalid("Spotify Jam is not available in demo mode."));
+            }
+            if !state.player.has_spotify_session().await {
+                let error = PartyError::new(
+                    PartyErrorCode::Unauthenticated,
+                    "Connect your Spotify account to start a Spotify Jam.",
+                );
+                return Err(party_error_response(error));
+            }
+        }
     }
-    let host_name = resolve_host_display_name(&state).await;
-    let image_url = resolve_host_image_url(&state).await;
-    let started = state.jam.start(host_name, image_url).await;
+
+    if state.jam.is_on() {
+        if !req.replace_active {
+            let error = PartyError::new(
+                PartyErrorCode::Busy,
+                "You are already in a Jam. Leave it or confirm switching first.",
+            );
+            return Err(party_error_response(error));
+        }
+        state.jam.leave().await;
+    }
+
+    let started = match target {
+        JamProtocol::Bside => {
+            let host_name = resolve_host_display_name(&state).await;
+            let image_url = resolve_host_image_url(&state).await;
+            state.jam.start(host_name, image_url).await
+        }
+        JamProtocol::Spotify => state.jam.start_spotify(state.soloist.as_ref()).await,
+    };
     if started.is_ok() {
         stop_listening_along(&state).await;
     }
@@ -129,15 +214,29 @@ pub(in crate::web) struct JoinBody {
     link: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    replace_active: bool,
 }
 
 fn invalid(message: &str) -> Failure {
     party_error_response(PartyError::new(PartyErrorCode::InvalidInput, message))
 }
 
-fn read_link(link: &str) -> Result<RoomLink, Failure> {
-    RoomLink::parse(link)
-        .ok_or_else(|| invalid("This is not a link to a Jam. It looks like https://…/p/ABCD2345."))
+enum ParsedJamLink {
+    Bside(RoomLink),
+    Spotify,
+}
+
+fn parse_jam_link(link: &str) -> Result<ParsedJamLink, Failure> {
+    if let Some(room) = RoomLink::parse(link) {
+        return Ok(ParsedJamLink::Bside(room));
+    }
+    if parse_spotify_jam_link(link).is_some() {
+        return Ok(ParsedJamLink::Spotify);
+    }
+    Err(invalid(
+        "This is not a link to a Jam. Paste a bside Jam link or a Spotify Jam link.",
+    ))
 }
 
 /// Whether a Jam goes through the relay this bside uses itself.
@@ -158,31 +257,98 @@ pub(in crate::web) async fn api_jam_look(
     State(state): State<AppState>,
     Json(body): Json<LookBody>,
 ) -> Result<Json<JamLook>, Failure> {
-    let link = read_link(&body.link)?;
-    Ok(Json(match is_own_relay(&state, &link) {
-        true => state.jam.look(link).await,
-        false => JamLook::default(),
-    }))
+    match parse_jam_link(&body.link)? {
+        ParsedJamLink::Bside(link) => Ok(Json(match is_own_relay(&state, &link) {
+            true => state.jam.look(link).await,
+            false => JamLook {
+                protocol: JamProtocol::Bside,
+                ..Default::default()
+            },
+        })),
+        ParsedJamLink::Spotify => {
+            if state.embeds.is_demo_mode() {
+                return Err(invalid("Spotify Jam is not available in demo mode."));
+            }
+            let look = state
+                .jam
+                .look_spotify(&body.link)
+                .await
+                .map_err(party_error_response)?;
+            Ok(Json(look))
+        }
+    }
 }
 
 pub(in crate::web) async fn api_jam_join(
     State(state): State<AppState>,
     Json(body): Json<JoinBody>,
 ) -> Answer {
-    let link = read_link(&body.link)?;
-    // Anybody can use a public demo, and it should not call addresses for them.
-    if state.embeds.is_demo_mode() && !is_own_relay(&state, &link) {
-        return Err(invalid("The demo can only join Jams of its own."));
+    match parse_jam_link(&body.link)? {
+        ParsedJamLink::Bside(link) => {
+            // Anybody can use a public demo, and it should not call addresses for them.
+            if state.embeds.is_demo_mode() && !is_own_relay(&state, &link) {
+                return Err(invalid("The demo can only join Jams of its own."));
+            }
+            if state.jam.is_same_bside_member(&link) {
+                return Ok(Json(current(&state).await));
+            }
+            if state.jam.is_on() {
+                if !body.replace_active {
+                    let error = PartyError::new(
+                        PartyErrorCode::Busy,
+                        "You are already in a Jam. Leave it or confirm switching first.",
+                    );
+                    return Err(party_error_response(error));
+                }
+                state.jam.leave().await;
+            }
+            let own_name = resolve_host_display_name(&state).await;
+            let name = body.name.filter(|name| !name.trim().is_empty());
+            let name = name.or(own_name).unwrap_or_default();
+            let image_url = resolve_host_image_url(&state).await;
+            let joined = state.jam.join(link, &name, image_url).await;
+            if joined.is_ok() {
+                stop_listening_along(&state).await;
+            }
+            done(&state, joined).await
+        }
+        ParsedJamLink::Spotify => {
+            if state.embeds.is_demo_mode() {
+                return Err(invalid("Spotify Jam is not available in demo mode."));
+            }
+            if !state.player.has_spotify_session().await {
+                let error = PartyError::new(
+                    PartyErrorCode::Unauthenticated,
+                    "Connect your Spotify account to join a Spotify Jam.",
+                );
+                return Err(party_error_response(error));
+            }
+            let token = resolve_spotify_jam_token(&body.link)
+                .await
+                .map_err(|err| party_error_response(service_error_to_party_error(err)))?;
+            if state.jam.is_same_spotify_jam(&token) {
+                return Ok(Json(current(&state).await));
+            }
+            if state.jam.is_on() {
+                if !body.replace_active {
+                    let error = PartyError::new(
+                        PartyErrorCode::Busy,
+                        "You are already in a Jam. Leave it or confirm switching first.",
+                    );
+                    return Err(party_error_response(error));
+                }
+                state.jam.leave().await;
+            }
+            let joined = state
+                .jam
+                .join_spotify(&token, state.soloist.as_ref())
+                .await;
+            if joined.is_ok() {
+                stop_listening_along(&state).await;
+            }
+            done(&state, joined).await
+        }
     }
-    let own_name = resolve_host_display_name(&state).await;
-    let name = body.name.filter(|name| !name.trim().is_empty());
-    let name = name.or(own_name).unwrap_or_default();
-    let image_url = resolve_host_image_url(&state).await;
-    let joined = state.jam.join(link, &name, image_url).await;
-    if joined.is_ok() {
-        stop_listening_along(&state).await;
-    }
-    done(&state, joined).await
 }
 
 pub(in crate::web) async fn api_jam_leave(State(state): State<AppState>) -> Json<JamState> {
@@ -197,15 +363,25 @@ pub(in crate::web) async fn api_jam_rejoin(State(state): State<AppState>) -> Ans
 
 #[derive(Deserialize)]
 pub(in crate::web) struct SettingsBody {
-    everyone_controls: bool,
+    #[serde(default)]
+    everyone_controls: Option<bool>,
+    #[serde(default)]
+    preferred_protocol: Option<JamProtocol>,
 }
 
 pub(in crate::web) async fn api_jam_settings(
     State(state): State<AppState>,
     Json(body): Json<SettingsBody>,
 ) -> Answer {
-    let result = state.jam.set_everyone_controls(body.everyone_controls);
-    done(&state, result.await).await
+    if let Some(protocol) = body.preferred_protocol {
+        save_jam_protocol(&state, protocol).await?;
+        state.jam.set_preferred_protocol(protocol);
+    }
+    if let Some(everyone_controls) = body.everyone_controls {
+        let result = state.jam.set_everyone_controls(everyone_controls).await;
+        return done(&state, result).await;
+    }
+    Ok(Json(current(&state).await))
 }
 
 #[derive(Deserialize)]
@@ -457,5 +633,358 @@ impl JamCommands {
         };
         let _ = tokio::time::timeout(EFFECT_TIMEOUT, effect).await;
         self.player.snapshot().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::db::Database;
+    use crate::jam::{JamManager, JamProtocol, JamRole};
+    use crate::listen_along::ListenAlongManager;
+    use crate::party::{PartyManager, PartyNetworkInfo};
+    use crate::spotify::social_connect::{
+        SocialConnectMember, SocialConnectReason, SocialConnectSession, SocialConnectSessionType,
+        SocialConnectUpdate,
+    };
+    use crate::web::embed::{EmbedHub, EmbedSettings};
+    use crate::web::player_hub::{HubPartyAdapter, HubPlayerAdapter};
+    use crate::web::{LiveHub, PlayerHub, RouterOptions, build_router_with_options};
+
+    fn test_db(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "bside-jam-api-{label}-{}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("history.db")
+    }
+
+    fn build_app(
+        db_path: &Path,
+        relay_url: Option<&str>,
+        demo_mode: bool,
+    ) -> (axum::Router, Arc<JamManager>, Arc<PlayerHub>) {
+        let live = Arc::new(LiveHub::new(15, true));
+        let player = Arc::new(PlayerHub::new(true));
+        let listen = Arc::new(ListenAlongManager::new(Arc::new(HubPlayerAdapter::new(
+            Arc::clone(&player),
+        ))));
+        let party = Arc::new(PartyManager::new(
+            Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+            PartyNetworkInfo::default(),
+        ));
+        let jam = Arc::new(JamManager::new(
+            Arc::clone(&party),
+            Arc::new(HubPlayerAdapter::new(Arc::clone(&player))),
+        ));
+        let embeds = if demo_mode {
+            Arc::new(
+                EmbedHub::new(EmbedSettings::default())
+                    .with_demo_mode(true)
+                    .with_demo_relay(Some(
+                        relay_url.unwrap_or("https://demo.relay.example").to_string(),
+                    )),
+            )
+        } else {
+            let hub = Arc::new(EmbedHub::load_from_db(db_path));
+            if let Some(url) = relay_url {
+                hub.set_settings(EmbedSettings {
+                    relay_url: Some(url.to_string()),
+                    ..Default::default()
+                });
+            }
+            hub
+        };
+        let app = build_router_with_options(
+            db_path.to_path_buf(),
+            db_path.parent().unwrap().join("cache"),
+            live,
+            Arc::clone(&player),
+            listen,
+            RouterOptions {
+                embeds: Some(embeds),
+                party: Some(party),
+                jam: Some(Arc::clone(&jam)),
+                ..Default::default()
+            },
+        );
+        (app, jam, player)
+    }
+
+    async fn call_json(
+        app: &axum::Router,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "127.0.0.1:8787")
+            .header("origin", "http://127.0.0.1:8787");
+        let body = match body {
+            Some(v) => {
+                builder = builder.header("content-type", "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let res = app.clone().oneshot(builder.body(body).unwrap()).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, json)
+    }
+
+    fn external_spotify_update(is_owner: bool, queue_only_mode: bool) -> SocialConnectUpdate {
+        SocialConnectUpdate {
+            reason: SocialConnectReason::NewSession,
+            session: Some(SocialConnectSession {
+                session_id: "sp-sess-1".to_string(),
+                join_session_token: Some("tok_sp_1".to_string()),
+                session_owner_id: "u-host".to_string(),
+                session_members: vec![
+                    SocialConnectMember {
+                        id: "u-host".to_string(),
+                        display_name: "Alice".to_string(),
+                        is_current_user: is_owner,
+                        is_listening: true,
+                        is_controlling: true,
+                        is_owner: true,
+                        ..Default::default()
+                    },
+                    SocialConnectMember {
+                        id: "u-guest".to_string(),
+                        display_name: "Bob".to_string(),
+                        is_current_user: !is_owner,
+                        is_listening: true,
+                        is_controlling: !queue_only_mode,
+                        is_owner: false,
+                        ..Default::default()
+                    },
+                ],
+                is_session_owner: is_owner,
+                is_active: Some(true),
+                is_discoverable: true,
+                is_listening: true,
+                is_controlling: !queue_only_mode,
+                queue_only_mode,
+                initial_session_type: SocialConnectSessionType::Remote,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn preferred_protocol_persists_in_app_settings_and_drives_can_start() {
+        let db_path = test_db("persist-protocol");
+        let (app, _jam, _player) = build_app(&db_path, Some("https://relay.example"), false);
+
+        // Default is bside, which can start because a relay is configured; Spotify cannot start
+        // because there is no authenticated Spotify session.
+        let (status, initial) = call_json(&app, "GET", "/api/jam", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(initial["role"], "none");
+        assert_eq!(initial["protocol"], Value::Null);
+        assert_eq!(initial["preferred_protocol"], "bside");
+        assert_eq!(initial["can_start_bside"], true);
+        assert_eq!(initial["can_start_spotify"], false);
+        assert_eq!(initial["can_start"], true);
+
+        // Switch preferred protocol to Spotify while idle (role == none).
+        let (status, updated) = call_json(
+            &app,
+            "POST",
+            "/api/jam/settings",
+            Some(json!({ "preferred_protocol": "spotify" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(updated["preferred_protocol"], "spotify");
+        assert_eq!(updated["can_start_bside"], true);
+        assert_eq!(updated["can_start_spotify"], false);
+        assert_eq!(updated["can_start"], false);
+
+        // Persisted directly in SQLite `app_settings` under key "jam_protocol".
+        let db = Database::open(&db_path).unwrap();
+        assert_eq!(
+            db.get_setting_json::<JamProtocol>(JAM_PROTOCOL_SETTINGS_KEY)
+                .unwrap(),
+            Some(JamProtocol::Spotify)
+        );
+
+        // A freshly built router loads the persisted preferred_protocol automatically.
+        let (app2, _jam2, _player2) = build_app(&db_path, Some("https://relay.example"), false);
+        let (status, reloaded) = call_json(&app2, "GET", "/api/jam", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reloaded["preferred_protocol"], "spotify");
+        assert_eq!(reloaded["can_start"], false);
+
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn start_accepts_empty_body_and_enforces_mutual_exclusion_until_replace_active() {
+        let db_path = test_db("mutual-exclusion");
+        let (app, jam, _player) = build_app(&db_path, Some("https://relay.example"), false);
+
+        // Backwards-compatible empty body with no Content-Type header starts a bside Jam.
+        let (status, started) = call_json(&app, "POST", "/api/jam/start", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(started["role"], "host");
+        assert_eq!(started["protocol"], "bside");
+
+        // Starting again without replace_active returns 409 Conflict.
+        let (status, err) = call_json(&app, "POST", "/api/jam/start", Some(json!({}))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(err["code"], "busy");
+
+        // Starting with replace_active: true cleanly replaces the active Jam.
+        let (status, replaced) = call_json(
+            &app,
+            "POST",
+            "/api/jam/start",
+            Some(json!({ "protocol": "bside", "replace_active": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(replaced["role"], "host");
+        assert_eq!(replaced["protocol"], "bside");
+
+        // Leave bside Jam and adopt an external Spotify Jam via Dealer update.
+        let (status, _) = call_json(&app, "POST", "/api/jam/leave", None).await;
+        assert_eq!(status, StatusCode::OK);
+        jam.apply_social_connect_update(external_spotify_update(false, true));
+        assert!(jam.is_spotify_jam());
+
+        let (status, state) = call_json(&app, "GET", "/api/jam", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(state["role"], "member");
+        assert_eq!(state["protocol"], "spotify");
+        assert_eq!(state["everyone_controls"], false);
+        assert_eq!(state["can_control"], false);
+
+        // Member cannot toggle everyone_controls on a Spotify Jam.
+        let (status, err) = call_json(
+            &app,
+            "POST",
+            "/api/jam/settings",
+            Some(json!({ "everyone_controls": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(err["code"], "not_allowed");
+
+        // Starting a bside Jam while Spotify Jam is active returns 409 Conflict unless replace_active.
+        let (status, err) = call_json(
+            &app,
+            "POST",
+            "/api/jam/start",
+            Some(json!({ "protocol": "bside" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(err["code"], "busy");
+
+        // Joining a bside link while Spotify Jam is active also returns 409 Conflict unless replace_active.
+        let (status, err) = call_json(
+            &app,
+            "POST",
+            "/api/jam/join",
+            Some(json!({ "link": "https://relay.example/p/ABCD2345" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(err["code"], "busy");
+
+        // With replace_active: true, starting a bside Jam clears the Spotify Jam and starts bside.
+        let (status, switched) = call_json(
+            &app,
+            "POST",
+            "/api/jam/start",
+            Some(json!({ "protocol": "bside", "replace_active": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(switched["role"], "host");
+        assert_eq!(switched["protocol"], "bside");
+        assert!(!jam.is_spotify_jam());
+
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn spotify_jam_links_rejected_in_demo_mode_and_unauthenticated() {
+        let db_demo = test_db("demo-spotify-link");
+        let (demo_app, _jam, _player) =
+            build_app(&db_demo, Some("https://demo.relay.example"), true);
+
+        let (status, err) = call_json(
+            &demo_app,
+            "POST",
+            "/api/jam/look",
+            Some(json!({ "link": "https://open.spotify.com/socialsession/tok123" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(err["code"], "invalid_input");
+
+        let (status, err) = call_json(
+            &demo_app,
+            "POST",
+            "/api/jam/join",
+            Some(json!({ "link": "https://open.spotify.com/socialsession/tok123" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(err["code"], "invalid_input");
+
+        let (status, err) = call_json(
+            &demo_app,
+            "POST",
+            "/api/jam/start",
+            Some(json!({ "protocol": "spotify" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(err["code"], "invalid_input");
+
+        // Outside demo mode, Spotify Jam look/join/start require an active Spotify session (401).
+        let db_live = test_db("unauth-spotify-link");
+        let (live_app, jam, _player) = build_app(&db_live, None, false);
+        let (status, err) = call_json(
+            &live_app,
+            "POST",
+            "/api/jam/look",
+            Some(json!({ "link": "https://open.spotify.com/socialsession/tok123" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(err["code"], "unauthenticated");
+
+        let (status, err) = call_json(
+            &live_app,
+            "POST",
+            "/api/jam/join",
+            Some(json!({ "link": "spotify:socialsession:tok123" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(err["code"], "unauthenticated");
+
+        assert_eq!(jam.state().await.role, JamRole::None);
+        let _ = std::fs::remove_dir_all(db_demo.parent().unwrap());
+        let _ = std::fs::remove_dir_all(db_live.parent().unwrap());
     }
 }

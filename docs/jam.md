@@ -1,5 +1,17 @@
 # Jam
 
+Choose the default for **Start a Jam** under **Settings → Links → Jam mode**. You can paste an invitation for either kind of Jam into bside, whichever default you picked.
+
+## Spotify Jam
+
+Connect your Spotify account and select a playback device. Choose **Spotify Jam**, then press **Start a Jam** on Home. Share the invitation with **Invite** or open the three-dot menu and choose **Show QR code**. Friends can join from Spotify or bside. Spotify manages playback and the shared queue.
+
+To switch modes during a Jam, open the three-dot menu and choose **Switch to bside Jam** or **Switch to Spotify Jam**. Confirming starts a new room. If you host the current Jam, it ends for everyone. If you joined someone else's Jam, only you leave.
+
+## bside Jam
+
+The rest of this guide covers **bside Jam**, the default mode. It uses a bside relay and includes a browser page where guests can add songs.
+
 You and your friends hear the same song at the same time, and share one queue. Everyone listens in their own Spotify, with their own bside and Spotify Premium. You do not have to follow each other.
 
 1. Press **Start a Jam** on Home. The room opens at once. **Invite** copies the link for your friends.

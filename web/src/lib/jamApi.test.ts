@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { JamPerson, JamState } from '@/types/jam';
-import { countListeners, isJamState, jamButtons, jamStatus } from './jamApi';
+import {
+  activeJamProtocol,
+  canStartProtocol,
+  countListeners,
+  isJamState,
+  jamButtons,
+  jamStatus,
+  preferredJamProtocol,
+  syncLabel,
+} from './jamApi';
 
 const person = (name: string, more: Partial<JamPerson> = {}): JamPerson => ({
   id: 1,
@@ -122,4 +131,43 @@ it('does not take an answer of something else for a Jam', () => {
   expect(isJamState(jam())).toBe(true);
   expect(isJamState(null)).toBe(false);
   expect(isJamState({ error: 'Not found' })).toBe(false);
+});
+
+describe('Spotify Jam protocol helpers', () => {
+  it('defaults omitted protocol fields to bside and resolves capability flags', () => {
+    expect(activeJamProtocol(jam({ role: 'none' }))).toBeNull();
+    expect(activeJamProtocol(jam())).toBe('bside');
+    expect(activeJamProtocol(jam({ protocol: 'spotify' }))).toBe('spotify');
+    expect(preferredJamProtocol(jam())).toBe('bside');
+    expect(preferredJamProtocol(jam({ preferred_protocol: 'spotify' }))).toBe('spotify');
+
+    const both = jam({ can_start_bside: false, can_start_spotify: true, can_start: true });
+    expect(canStartProtocol(both, 'bside')).toBe(false);
+    expect(canStartProtocol(both, 'spotify')).toBe(true);
+  });
+
+  it('hides bside-only step-out and rejoin concepts for Spotify Jam', () => {
+    const spotifyStepped = jam({
+      protocol: 'spotify',
+      sync: 'stepped_out',
+      on_a_break: true,
+      drift_ms: null,
+      people: [
+        person('Maya', { id: 0, is_host: true, sync: 'waiting' }),
+        person('Sam', { is_you: true, sync: 'waiting' }),
+      ],
+    });
+    expect(jamStatus(spotifyStepped)).toEqual({ text: 'Listening together', kind: 'good' });
+    expect(jamStatus(jam({ protocol: 'spotify', sync: 'failed' })).action).toBeUndefined();
+    expect(jamStatus(jam({ protocol: 'spotify', connection: 'unavailable' })).text).toBe(
+      'Could not reach Spotify Jam.',
+    );
+    expect(syncLabel('stepped_out', 'spotify')).toBeNull();
+    expect(syncLabel('stepped_out', 'bside')).toBe('Taking a break');
+    expect(jamButtons({ ...spotifyStepped, can_control: false })).toEqual({
+      areForEveryone: true,
+      canMove: false,
+      canChangeModes: false,
+    });
+  });
 });
