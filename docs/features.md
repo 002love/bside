@@ -78,7 +78,7 @@ Press **Cmd+K** on macOS or **Ctrl+K** on Windows and Linux to open the [command
 
 ## Library
 
-- **Podcasts** brings together the shows you follow and **Your episodes**. Find either in Search or the command palette. Open a show to read episode descriptions and use the plus to follow the show or save an episode. Press the check to undo it. Episodes pick up where you left off when Spotify supplies a resume point. The player skips back or ahead 15 seconds, and the episode title opens the show when known.
+- [**Podcasts**](assets/screenshots/podcasts-library.png) brings together the shows you follow and **Your episodes**. Find either in Search or the command palette. Open a [show](assets/screenshots/podcast-show.png) to read episode descriptions and use the plus to follow the show or save an episode. Press the check to undo it. Episodes pick up where you left off when Spotify supplies a resume point. The player skips back or ahead 15 seconds, and the episode title opens the show when known.
 
 - **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
 - **The plus** next to a song saves it to Liked Songs and turns into a check. A song that is already in Liked Songs or in one of your playlists has the check from the start. Pressing the check opens a list of Liked Songs and your playlists where you put the song in or take it out.
@@ -150,7 +150,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 | View | What's there |
 | --- | --- |
-| **Home** | What you played last, to go on with, the friends who are playing right now, and the songs all of them play this week. **Made for you** opens Spotify picks like Daily Mixes, Discover Weekly and Release Radar. **New releases** has albums and singles from artists you follow. Each row appears when Spotify has music for you. **Start a Jam** and **Start a party** are here too. |
+| **Home** | What you played last, to go on with, the friends who are playing right now, and the songs all of them play this week. [**Made for you**](assets/screenshots/home-discovery.png) opens Spotify picks like Daily Mixes, Discover Weekly and Release Radar. **New releases** has albums and singles from artists you follow. Each row appears when Spotify has music for you. **Start a Jam** and **Start a party** are here too. |
 | **Friends** | Everyone at once: a record for every friend who is playing, with track, progress and Listen along, then what the others played last, and streaks, repeats, new favorites and shared tracks. Updates arrive over SSE. |
 | **Friends: Activity** | What changed on their profiles, and who follows whom among them |
 | **A friend's page** | What they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
