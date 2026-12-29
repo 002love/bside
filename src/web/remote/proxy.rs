@@ -543,6 +543,7 @@ impl FromRef<AppState> for Arc<PictureStore> {
 
 /// The dashboard of the server for the window on this computer. It carries the session, so it
 /// keeps other websites out the same way as a dashboard of its own.
+#[allow(clippy::too_many_arguments)]
 pub fn build_proxy_router(
     proxy: Proxy,
     updates: Arc<UpdateHub>,
