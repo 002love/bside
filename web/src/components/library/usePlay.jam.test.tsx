@@ -156,9 +156,18 @@ describe('usePlay and useThingEntries in a Jam', () => {
     expect(addToQueue).toHaveBeenCalledExactlyOnceWith('spotify:track:other');
   });
 
-  it('disables Liked Songs play/queueAll for Jam members', async () => {
-    const { entries } = await renderProbe(JAM_BASE, LIKED_SONGS_URI);
+  it('disables Liked Songs context play/queueAll for Jam members, but plays individual tracks from Liked Songs as single tracks', async () => {
+    const { playState, entries } = await renderProbe(JAM_BASE, LIKED_SONGS_URI);
     expect(entry(entries, 'play-pause')?.disabled).toBe(true);
     expect(entry(entries, 'add-to-queue')?.disabled).toBe(true);
+
+    playState.playThing(LIKED_SONGS_URI);
+    expect(play).not.toHaveBeenCalled();
+
+    playState.playSong('spotify:track:liked1', LIKED_SONGS_URI);
+    expect(play).toHaveBeenLastCalledWith({ track_uri: 'spotify:track:liked1' });
+
+    playState.playSong('spotify:track:liked2', 'spotify:user:sam:collection');
+    expect(play).toHaveBeenLastCalledWith({ track_uri: 'spotify:track:liked2' });
   });
 });

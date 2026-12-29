@@ -4,7 +4,7 @@ import { usePlayerState } from '@/headless';
 import { useOptionalJamState } from '@/hooks/jamContext';
 import { jamButtons } from '@/lib/jamApi';
 import { samePlace } from '@/lib/libraryApi';
-import { isDjVoiceClip } from '@/lib/utils';
+import { isDjVoiceClip, isLikedSongsContext } from '@/lib/utils';
 
 export interface Play {
   /** Music comes from this account's player right now. */
@@ -54,15 +54,20 @@ export function usePlay(): Play {
       isFrom,
       playThing: (uri) => {
         if (isFrom(uri)) void togglePlay();
-        else if (canControl) void play({ context_uri: uri });
+        else if (canControl && !(isJamMember && isLikedSongsContext(null, uri))) {
+          void play({ context_uri: uri });
+        }
       },
       playSong: (uri, from) => {
         // The song in the player is marked current everywhere. Pausing and resuming it keeps its
         // own queue and Jam instead of replacing them with whichever list it was seen in.
         if (isSong(uri)) void togglePlay();
         else if (!canControl) return;
-        else if (from === null) void play({ track_uri: uri });
-        else void play({ context_uri: from, skip_to_uri: uri });
+        else if (from === null || (isJamMember && isLikedSongsContext(null, from))) {
+          void play({ track_uri: uri });
+        } else {
+          void play({ context_uri: from, skip_to_uri: uri });
+        }
       },
       addToQueue: (uri) => void addToQueue(uri),
     };
