@@ -7,10 +7,10 @@ resolver = "3"
 name = "bside"
 version = "0.57.1"
 edition = "2024"
-description = "Self-hosted Spotify listening & friend-circle analytics CLI with hidden playlist rebuilding, built on librespot and SQLite"
+description = "Open-source Spotify player and self-hosted listening archive — lossless playback, EQ, desktop AI DJ, BPM/key Mix, real-time friend sync, and SQLite analytics"
 license = "MIT"
 repository = "https://github.com/002love/bside"
-keywords = ["spotify", "librespot", "analytics", "cli", "sqlite"]
+keywords = ["spotify", "music-player", "librespot", "self-hosted", "sqlite"]
 categories = ["command-line-utilities", "multimedia::audio"]
 
 [features]
