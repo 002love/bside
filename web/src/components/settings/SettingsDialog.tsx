@@ -24,9 +24,11 @@ import { LookSettings } from '@/components/settings/LookSettings';
 import { LyricsSettings } from '@/components/settings/LyricsSettings';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { PlayerSettings } from '@/components/settings/PlayerSettings';
+import { ShortcutsSettings } from '@/components/settings/ShortcutsSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
 import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui/motion';
 import { useListenAlongState } from '@/headless';
+import { useHotkeys } from '@/hooks/useHotkeys';
 import type { UseJamResult } from '@/hooks/useJam';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useUpdates } from '@/hooks/useUpdates';
@@ -124,9 +126,11 @@ function SettingsDialogContent({
 }: Omit<SettingsDialogProps, 'open' | 'onOpenChange'>) {
   const listenAlong = useListenAlongState();
   const soloist = useSoloist(true);
+  const hotkeys = useHotkeys();
   const updates = useUpdates();
   const hidden = {
     player: !soloist.status?.available,
+    shortcuts: !hotkeys.status?.available,
     // A phone, and a window as narrow as one, has a layout of its own.
     look: !useMatches(DESKTOP),
   } as Partial<Record<SettingsTab, boolean>>;
@@ -219,6 +223,7 @@ function SettingsDialogContent({
     look: 'Look',
     lyrics: 'Lyrics',
     notifications: 'Notifications',
+    shortcuts: 'Shortcuts',
     embeds: 'Share',
     links: 'Links',
     about: (
@@ -259,6 +264,9 @@ function SettingsDialogContent({
       break;
     case 'notifications':
       page = <NotificationSettings friends={friends} liveFriends={liveFriends} />;
+      break;
+    case 'shortcuts':
+      page = <ShortcutsSettings hotkeys={hotkeys} />;
       break;
     case 'embeds':
       page = <EmbedSettings profile={profile} onOpenLinks={() => selectTab('links')} />;

@@ -23,6 +23,7 @@ use crate::update::UpdateHub;
 use crate::web::autostart::Autostart;
 use crate::web::error::ApiError;
 use crate::web::guard::{RequestGuard, local_request_guard};
+use crate::web::hotkeys::Hotkeys;
 use crate::web::password::{COOKIE_HTTP, COOKIE_HTTPS};
 use crate::web::relay::read_capped;
 use crate::web::router::app_routes;
@@ -493,6 +494,7 @@ struct AppState {
     proxy: Proxy,
     updates: Arc<UpdateHub>,
     autostart: Option<Arc<Autostart>>,
+    hotkeys: Option<Arc<Hotkeys>>,
     soloist: Option<Arc<crate::soloist::SoloistManager>>,
     pictures: Arc<PictureStore>,
 }
@@ -521,6 +523,12 @@ impl FromRef<AppState> for Option<Arc<Autostart>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<Hotkeys>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.hotkeys.clone()
+    }
+}
+
 impl FromRef<AppState> for Option<Arc<crate::soloist::SoloistManager>> {
     fn from_ref(state: &AppState) -> Self {
         state.soloist.clone()
@@ -535,10 +543,12 @@ impl FromRef<AppState> for Arc<PictureStore> {
 
 /// The dashboard of the server for the window on this computer. It carries the session, so it
 /// keeps other websites out the same way as a dashboard of its own.
+#[allow(clippy::too_many_arguments)]
 pub fn build_proxy_router(
     proxy: Proxy,
     updates: Arc<UpdateHub>,
     autostart: Option<Arc<Autostart>>,
+    hotkeys: Option<Arc<Hotkeys>>,
     soloist: Option<Arc<crate::soloist::SoloistManager>>,
     pictures: Arc<PictureStore>,
     db_path: std::path::PathBuf,
@@ -556,6 +566,7 @@ pub fn build_proxy_router(
             proxy,
             updates,
             autostart,
+            hotkeys,
             soloist,
             pictures,
         })

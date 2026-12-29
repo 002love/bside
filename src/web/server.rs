@@ -16,6 +16,7 @@ use super::api::party::load_guests_via;
 use super::autostart::{Autostart, turn_on_when_connected};
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
+use super::hotkeys::Hotkeys;
 use super::live::{LiveHub, spawn_live_stream};
 use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
@@ -54,6 +55,8 @@ pub struct UiConfig {
     pub no_update_check: bool,
     /// Lets the desktop app start with the computer. `None` for every other bside.
     pub autostart: Option<Arc<Autostart>>,
+    /// System-wide keyboard shortcuts for the desktop app. `None` for every other bside.
+    pub hotkeys: Option<Arc<Hotkeys>>,
     /// Whether a password can protect the dashboard. Off in the desktop app, whose window is the
     /// only way in, although it shares its database with `bside ui`.
     pub password: bool,
@@ -86,6 +89,7 @@ impl UiConfig {
             distribution: Distribution::DesktopArchive,
             no_update_check: false,
             autostart: None,
+            hotkeys: None,
             password: false,
             keep_port: true,
         }
@@ -271,6 +275,7 @@ async fn show_bside_of(
         proxy,
         Arc::clone(&updates),
         config.autostart.clone(),
+        config.hotkeys.clone(),
         Some(Arc::clone(&soloist)),
         Arc::clone(&pictures),
         config.db_path.clone(),
@@ -399,6 +404,7 @@ async fn start_own_bside(
             updates: Some(Arc::clone(&updates)),
             server_choice: server_choice.clone(),
             autostart: config.autostart,
+            hotkeys: config.hotkeys,
             soloist: soloist.clone(),
             pictures: Some(Arc::clone(&pictures)),
             library: None,

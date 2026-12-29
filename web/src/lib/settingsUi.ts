@@ -5,6 +5,7 @@ export type SettingsTab =
   | 'look'
   | 'lyrics'
   | 'notifications'
+  | 'shortcuts'
   | 'embeds'
   | 'links'
   | 'about';
@@ -16,6 +17,7 @@ export const SETTINGS_TABS: readonly SettingsTab[] = [
   'look',
   'lyrics',
   'notifications',
+  'shortcuts',
   'embeds',
   'links',
   'about',
