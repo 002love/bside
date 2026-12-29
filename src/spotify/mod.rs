@@ -50,8 +50,8 @@ pub use feed::{
 };
 #[allow(unused_imports)]
 pub use genres::{
-    ARTIST_BATCH_LIMIT, ArtistGenres, GenreFetchError, GenreFetchErrorKind, GenreFetchResult,
-    fetch_artist_genres, normalize_genres,
+    ARTIST_BATCH_LIMIT, ArtistGenreQuery, ArtistGenres, GenreFetchError, GenreFetchErrorKind,
+    GenreFetchResult, fetch_artist_genres, fetch_artist_genres_with_tracks, normalize_genres,
 };
 #[allow(unused_imports)]
 pub use lyrics::{
@@ -72,7 +72,8 @@ pub use mood::{ENERGY_STEP_MS, MoodKind, SongDrop, TrackMood, fetch_track_mood};
 pub use own_observer::OwnPlaybackObserver;
 pub use own_session::{OWN_SESSION_CHECK_INTERVAL, OwnSession, OwnSessionStatus};
 pub use play_history::{
-    HistoryPage, HistoryPlay, fetch_history_tracks, fetch_play_history_page,
+    FetchedHistoryTracks, HistoryPage, HistoryPlay, fetch_history_tracks,
+    fetch_history_tracks_checked, fetch_play_history_page,
 };
 pub use playback_settings::fetch_crossfade_ms;
 #[allow(unused_imports)]

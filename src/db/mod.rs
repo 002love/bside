@@ -34,6 +34,7 @@ pub use feed::{FeedItem, FeedKind};
 #[allow(unused_imports)]
 pub use genres::{
     ArtistGenreState, GENRE_MISSING_RETRY_AFTER_MS, GENRE_REFRESH_AFTER_MS, PendingGenreArtist,
+    PendingGenreArtistTracks,
 };
 pub use listeners::{FriendsSong, ListenedSong, ListenedTo, Listener};
 #[allow(unused_imports)]
@@ -43,6 +44,7 @@ pub use overlap::{
     BridgeArtistRecommendation, BridgeTrackRecommendation, FriendPairOverlap, OverlapOptions,
     OverlapReport, PairBridge, PairNotFound, SharedItem, TasteBridge, TrendsetterTrack,
 };
+pub(crate) use play_history::{SETTLE_WINDOW_MS, SHORTEST_PLAY_MS};
 #[allow(unused_imports)]
 pub use profiles::{ProfileDiff, ProfileEvent, StoredProfile};
 #[allow(unused_imports)]

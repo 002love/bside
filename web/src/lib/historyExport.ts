@@ -66,7 +66,13 @@ export function historyCsv(items: ListenRecord[]): string {
       item.user_name,
       context,
       formatDuration(item.duration_ms),
-      item.was_skipped ? 'Yes' : item.imported ? '' : 'No',
+      item.was_skipped === true
+        ? 'Yes'
+        : item.was_skipped === false
+          ? 'No'
+          : item.imported
+            ? ''
+            : 'No',
       item.inferred_repeat ? 'Yes' : 'No',
       url,
     ]

@@ -81,6 +81,8 @@ pub struct Proxy {
     server: Url,
     choice: Arc<ServerChoice>,
     http: reqwest::Client,
+    /// Separate client with a longer read timeout for large Extended History uploads/imports.
+    import_http: reqwest::Client,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -126,10 +128,21 @@ impl Proxy {
             .no_zstd()
             .no_deflate()
             .build()?;
+        let import_http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(Duration::from_secs(300))
+            .timeout(Duration::from_secs(300))
+            .redirect(Policy::none())
+            .no_gzip()
+            .no_brotli()
+            .no_zstd()
+            .no_deflate()
+            .build()?;
         Ok(Self {
             server,
             choice,
             http,
+            import_http,
         })
     }
 
@@ -197,7 +210,13 @@ impl Proxy {
         wanted: Wanted,
         body: Bytes,
     ) -> reqwest::Result<reqwest::Response> {
-        self.http
+        let client =
+            if request.method == Method::POST && request.uri.path() == "/api/history/import" {
+                &self.import_http
+            } else {
+                &self.http
+            };
+        client
             .request(
                 request.method.clone(),
                 self.url(request.uri.path(), request.uri.query()),
@@ -457,7 +476,12 @@ async fn forward(
     let (mut parts, body) = request.into_parts();
     parts.uri = uri;
     let wanted = Wanted::by(&parts);
-    let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
+    let max_body = if parts.method == Method::POST && parts.uri.path() == "/api/history/import" {
+        crate::extended_history::MAX_REQUEST_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    let Ok(body) = to_bytes(body, max_body).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     match wanted {

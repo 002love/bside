@@ -21,7 +21,7 @@ use protobuf::{CodedInputStream, CodedOutputStream};
 
 use super::models::FriendTrack;
 use super::metadata::{
-    ItemMetadata, build_episode_from_proto, build_track_from_proto, fetch_items_metadata,
+    ItemMetadata, build_episode_from_proto, build_track_from_proto, fetch_items_metadata_checked,
 };
 
 const LIST_ENDPOINT: &str =
@@ -59,26 +59,61 @@ pub async fn fetch_play_history_page(
     parse_page(&answer).context("Could not read Spotify's play history")
 }
 
+/// Result of looking up track details for a page of history entries.
+#[derive(Debug, Default)]
+pub struct FetchedHistoryTracks {
+    pub tracks: HashMap<String, FriendTrack>,
+    /// True if any batch had transient errors (429/5xx/401/403), missing extension arrays, or
+    /// malformed protobufs, so callers should defer advancing the sync cursor until a retry.
+    pub incomplete: bool,
+    /// True if any batch hit an explicit `429 Too Many Requests` response.
+    pub rate_limited: bool,
+}
+
+/// Names, artists, covers and lengths for history entries. Definitive missing items (`204`/`404`/
+/// `410`) are omitted; transient failures are surfaced via `incomplete = true`.
+pub async fn fetch_history_tracks_checked(
+    session: &Session,
+    uris: &[String],
+) -> Result<FetchedHistoryTracks> {
+    let mut out = FetchedHistoryTracks {
+        tracks: HashMap::with_capacity(uris.len()),
+        incomplete: false,
+        rate_limited: false,
+    };
+    for batch in uris.chunks(TRACK_BATCH) {
+        let outcome =
+            tokio::time::timeout(REQUEST_TIMEOUT, fetch_items_metadata_checked(session, batch))
+                .await
+                .map_err(|_| anyhow!("Spotify did not answer the song details request in time"))??;
+        if outcome.incomplete {
+            out.incomplete = true;
+        }
+        if outcome.rate_limited {
+            out.rate_limited = true;
+        }
+        for (uri, item) in outcome.items {
+            let track = match item {
+                ItemMetadata::Track(track) => build_track_from_proto(&uri, &track),
+                ItemMetadata::Episode(episode) => build_episode_from_proto(&uri, &episode),
+            };
+            out.tracks.insert(uri, track);
+        }
+        if outcome.rate_limited {
+            // Stop sending remaining metadata chunks into an active 429 rate limit.
+            break;
+        }
+    }
+    Ok(out)
+}
+
 /// Names, artists, covers and lengths for history entries. Songs Spotify no longer knows are
 /// missing from the result.
 pub async fn fetch_history_tracks(
     session: &Session,
     uris: &[String],
 ) -> Result<HashMap<String, FriendTrack>> {
-    let mut tracks = HashMap::with_capacity(uris.len());
-    for batch in uris.chunks(TRACK_BATCH) {
-        let items = tokio::time::timeout(REQUEST_TIMEOUT, fetch_items_metadata(session, batch))
-            .await
-            .map_err(|_| anyhow!("Spotify did not answer the song details request in time"))??;
-        for (uri, item) in items {
-            let track = match item {
-                ItemMetadata::Track(track) => build_track_from_proto(&uri, &track),
-                ItemMetadata::Episode(episode) => build_episode_from_proto(&uri, &episode),
-            };
-            tracks.insert(uri, track);
-        }
-    }
-    Ok(tracks)
+    Ok(fetch_history_tracks_checked(session, uris).await?.tracks)
 }
 
 /// `SpClient::request` would add query parameters these services do not know, so the signed

@@ -37,7 +37,7 @@ Discord can fetch the cover and share the activity according to your Discord pri
 
 ### Your Spotify history
 
-After you sign in, bside asks Spotify once for the play history of your account, the same list Spotify's own apps show as recently played. It asks for the title, artist, album and cover of those songs too, and stores all of it in `history.db`. This goes over your existing sign-in and needs no extra permission. It is only ever your own history, never a friend's, and nobody but Spotify is contacted for it.
+After you sign in — and periodically while bside runs — bside syncs your account's Spotify play history (the same internal list behind recently played across your devices) to backfill both earlier listening and gaps while bside was closed. It looks up track details over your existing sign-in and stores everything in `history.db`. You can also import your official Spotify Extended Streaming History `.zip` or `.json` export under **Settings → Account**; files are processed directly by your bside instance with no external relays or third-party APIs.
 
 ### Your library
 

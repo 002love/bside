@@ -337,9 +337,10 @@ async fn start_own_bside(
     // Genres are only worth fetching for a process that writes listens; with `--no-log`
     // the background `bside service` keeps the cache filled instead.
     if !config.offline && config.log_to_db {
-        drop(crate::genre_sync::spawn_genre_sync(
+        drop(crate::genre_sync::spawn_genre_sync_with_wakeup(
             config.cache_dir.clone(),
             config.db_path.clone(),
+            live.genre_wakeup_handle(),
             shutdown_rx.clone(),
         ));
     }
