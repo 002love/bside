@@ -750,6 +750,36 @@ async fn the_library_of_the_demo_can_be_changed() {
 }
 
 #[tokio::test]
+async fn discovery_opens_and_plays_both_rows_in_the_demo() {
+    let (dir, rt) = start_runtime("discovery").await;
+    let app = rt.router(AllowedHosts::default());
+    let discovery = get(&app, "/api/discovery").await;
+    let mixes = discovery["made_for_you"].as_array().unwrap();
+    assert_eq!(mixes.len(), 8);
+    assert_eq!(mixes[0]["name"], "Discover Weekly");
+    assert_eq!(mixes[1]["name"], "Release Radar");
+    assert_eq!(mixes[2]["name"], "Daily Mix 1");
+    let album = &discovery["new_releases"][0];
+    for (card, kind) in [(&mixes[0], "playlist"), (album, "album")] {
+        let uri = card["uri"].as_str().unwrap();
+        let page = get(&app, &format!("/api/{kind}?uri={uri}")).await;
+        assert_eq!(page["name"], card["name"]);
+        let songs = if kind == "playlist" {
+            let rows = get(&app, &format!("/api/playlist/songs?uri={uri}")).await;
+            rows["items"].clone()
+        } else {
+            page["songs"].clone()
+        };
+        let (status, result) = post(&app, "/api/player/play", json!({"context_uri": uri})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["player"]["context"]["name"], card["name"]);
+        assert!(songs[0]["uri"].is_string());
+        assert_eq!(result["player"]["track"]["uri"], songs[0]["uri"]);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn radio_plays_the_songs_shown_for_the_seed() {
     let (dir, rt) = start_runtime("radio").await;
     let app = rt.router(AllowedHosts::default());

@@ -17,6 +17,7 @@ import { connectedServer } from '@/lib/server';
 
 /** What can be shown as it was. Not searches, the DJ, or answers that decide what a press does. */
 const KEPT = new Set([
+  '/api/discovery',
   '/api/library',
   '/api/library/saved',
   '/api/playlist',

@@ -3,6 +3,7 @@ import type {
   AlbumCard,
   ArtistDetails,
   Blend,
+  Discovery,
   Library,
   LibraryEntry,
   LibraryErrorCode,
@@ -23,6 +24,7 @@ import { DJ_URI, LIKED_SONGS_URI } from '@/types/library';
 /** Songs asked for at once. The server gives up to 500. */
 export const SONGS_PER_REQUEST = 200;
 
+export const DISCOVERY_URL = '/api/discovery';
 export const LIBRARY_URL = '/api/library';
 export const SAVED_URL = '/api/library/saved';
 /** Which of these songs are in Liked Songs. Up to 200 at once. */
@@ -61,6 +63,8 @@ function has(value: unknown, ...lists: string[]): value is Record<string, unknow
 }
 
 export const isLibrary = (value: unknown): value is Library => has(value, 'entries', 'pins');
+export const isDiscovery = (value: unknown): value is Discovery =>
+  has(value, 'made_for_you', 'new_releases');
 export const isSaved = (value: unknown): value is Saved => has(value, 'albums', 'artists');
 const hasPeople = (value: Record<string, unknown>) => has(value.people, 'friends');
 export const isRadio = (value: unknown): value is RadioDetails =>

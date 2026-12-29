@@ -130,18 +130,20 @@ export function TileCaption({
   detail,
   isPlaying,
   isPinned = false,
+  accent,
 }: {
   name: string;
   detail?: ReactNode;
   isPlaying: boolean;
   isPinned?: boolean;
+  accent?: string;
 }) {
   return (
     <>
       <span className="mt-3 flex h-5 items-center gap-2 text-[14px] leading-5 text-white">
         <span className="truncate">{name}</span>
         {isPinned && <PinSign />}
-        {isPlaying && <PixelEq className="h-3 shrink-0" />}
+        {isPlaying && <PixelEq className="h-3 shrink-0" color={accent} />}
       </span>
       <span className="block h-5 truncate text-[13px] leading-5 text-[var(--ink-secondary)]">
         {detail}

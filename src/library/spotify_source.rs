@@ -53,6 +53,14 @@ impl LibrarySource for SpotifySource {
         Box::pin(async { Ok(catalog::saved(&self.session().await?).await?) })
     }
 
+    fn made_for_you(&self) -> Answer<'_, Vec<PlaylistCard>> {
+        Box::pin(async { Ok(catalog::made_for_you(&self.session().await?).await?) })
+    }
+
+    fn new_releases(&self) -> Answer<'_, Vec<AlbumCard>> {
+        Box::pin(async { Ok(catalog::new_releases(&self.session().await?).await?) })
+    }
+
     fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>> {
         Box::pin(async move {
             Ok(crate::spotify::radio::tracks(&self.session().await?, &station).await?)

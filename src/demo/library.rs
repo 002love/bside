@@ -278,7 +278,10 @@ impl DemoLibrary {
         let kept = self.lists.kept(Vec::new());
         let kept = kept.iter().filter_map(|uri| match self.lists.blend(uri) {
             Some(blend) => Some(LibraryEntry::Playlist(self.blend_card(blend))),
-            None => card(playlists.iter().position(|item| item.uri == *uri)?),
+            None => match self.lists.discovery_mix(uri) {
+                Some(mix) => Some(LibraryEntry::Playlist(mix.card.clone())),
+                None => card(playlists.iter().position(|item| item.uri == *uri)?),
+            },
         });
         let blends = self.lists.blends.iter();
         let blends = blends
@@ -371,9 +374,15 @@ impl DemoLibrary {
             LibraryEntry::playlists(&entries, &mut library);
             library.iter().any(|playlist| playlist.uri == uri)
         };
-        if let Some(blend) = self.lists.blend(uri) {
+        let generated = self
+            .lists
+            .blend(uri)
+            .map(|blend| self.blend_card(blend))
+            .or_else(|| self.lists.discovery_mix(uri).map(|mix| mix.card.clone()));
+        if let Some(card) = generated {
+            let mix_mode = card.is_blend.then_some(MixMode::Auto);
             return Ok(PlaylistDetails {
-                card: self.blend_card(blend),
+                card,
                 description: None,
                 owner_image_url: None,
                 is_public: true,
@@ -383,7 +392,7 @@ impl DemoLibrary {
                 collaborators: Vec::new(),
                 collaborator_count: None,
                 is_mixed: self.lists.is_mixed(uri),
-                mix_mode: Some(MixMode::Auto),
+                mix_mode,
             });
         }
         let index = self.open_playlist(uri)?;
@@ -458,6 +467,19 @@ impl DemoLibrary {
                     added_by: None,
                     row_id: Some(place.to_string()),
                     blended_for: blend.blended_for(cat, song),
+                })
+                .collect());
+        }
+        if let Some(mix) = self.lists.discovery_mix(uri) {
+            return Ok(mix
+                .tracks
+                .iter()
+                .map(|&track| Row {
+                    uri: cat.tracks[track].uri.clone(),
+                    added_at_ms: None,
+                    added_by: None,
+                    row_id: None,
+                    blended_for: Vec::new(),
                 })
                 .collect());
         }
@@ -706,6 +728,31 @@ impl LibrarySource for DemoLibrary {
 
     fn saved(&self) -> Answer<'_, Saved> {
         ready(Ok(self.read_saved()))
+    }
+
+    fn made_for_you(&self) -> Answer<'_, Vec<PlaylistCard>> {
+        ready(Ok(self
+            .lists
+            .mixes
+            .iter()
+            .map(|mix| mix.card.clone())
+            .collect()))
+    }
+
+    fn new_releases(&self) -> Answer<'_, Vec<AlbumCard>> {
+        let followed = self.read_saved().artists;
+        let mut albums: Vec<_> = (0..self.cat.albums.len())
+            .filter(|&i| {
+                let artist = &self.cat.artists[self.cat.albums[i].artist];
+                followed.iter().any(|card| card.uri == artist.uri)
+            })
+            .collect();
+        albums.sort_by_key(|&i| Reverse(self.cat.albums[i].release_date));
+        ready(Ok(albums
+            .into_iter()
+            .take(12)
+            .map(|i| self.album_card(i))
+            .collect()))
     }
 
     fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>> {

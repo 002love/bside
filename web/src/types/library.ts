@@ -154,6 +154,11 @@ export interface Saved {
   artists: ArtistCard[];
 }
 
+export interface Discovery {
+  made_for_you: PlaylistCard[];
+  new_releases: AlbumCard[];
+}
+
 export interface ListPart<T> {
   items: T[];
   offset: number;

@@ -170,6 +170,14 @@ impl LibrarySource for FakeSource {
         self.answer(Saved::default())
     }
 
+    fn made_for_you(&self) -> Answer<'_, Vec<PlaylistCard>> {
+        self.answer(vec![playlist("weekly")])
+    }
+
+    fn new_releases(&self) -> Answer<'_, Vec<AlbumCard>> {
+        self.answer(vec![])
+    }
+
     fn radio_tracks(&self, _: String) -> Answer<'_, Vec<String>> {
         self.answer(vec!["spotify:track:b".into(), "spotify:track:a".into()])
     }
@@ -465,6 +473,27 @@ impl Drop for Setup {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+#[tokio::test]
+async fn discovery_shares_requests_caches_misses_and_forgets_the_previous_account() {
+    let setup = Setup::new("discovery");
+    let hub = setup.hub();
+    setup.source.slow.store(true, Ordering::SeqCst);
+    let (a, b) = tokio::join!(hub.discovery(), hub.discovery());
+    assert_eq!(a.unwrap().made_for_you, [playlist("weekly")]);
+    assert!(b.unwrap().new_releases.is_empty());
+    assert_eq!(setup.source.asked(), 2);
+
+    hub.new_releases.clear();
+    setup.source.fail(ServiceError::Outdated);
+    let partial = hub.discovery().await.unwrap();
+    assert_eq!(partial.made_for_you, [playlist("weekly")]);
+    assert!(partial.new_releases.is_empty());
+    setup.source.sign_in("someone-else");
+    assert!(hub.discovery().await.unwrap().made_for_you.is_empty());
+    assert!(hub.discovery().await.unwrap().made_for_you.is_empty());
+    assert_eq!(setup.source.asked(), 5);
 }
 
 #[tokio::test]
