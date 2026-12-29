@@ -253,6 +253,8 @@ export interface SearchResults {
   artists: ListPart<ArtistCard>;
   albums: ListPart<AlbumCard>;
   playlists: ListPart<PlaylistCard>;
+  /** Shows and episodes returned by the unified search when searching for everything. */
+  podcasts?: Podcasts;
 }
 
 /** Why there is no answer, in `code` of an error. */

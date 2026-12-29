@@ -71,7 +71,9 @@ const isNothing = (results: SearchResults) =>
   results.top === null &&
   [results.songs, results.artists, results.albums, results.playlists].every(
     (list) => list.items.length === 0,
-  );
+  ) &&
+  (results.podcasts?.shows.length ?? 0) === 0 &&
+  (results.podcasts?.episodes.length ?? 0) === 0;
 
 function useView(text: string): [SearchView, (view: SearchView) => void] {
   const [view, setView] = useState<SearchView>(() => {
@@ -151,12 +153,18 @@ function Found({
     [view, text, friends, avatarMap],
   );
 
+  // Only ask the dedicated podcast search endpoint on the Podcasts tab.
+  // The "All" view renders podcasts from the unified `/api/search?kind=all` response, avoiding a
+  // second Spotify request per query.
   const podcasts = useAnswer(
-    text && (view === 'all' || view === 'podcasts') ? podcastUrl('search', text) : null,
+    text && view === 'podcasts' ? podcastUrl('search', text) : null,
     isPodcasts,
   );
   if (view === 'podcasts') return <PodcastResults answer={podcasts} text={text} />;
-  const foundPodcasts = podcasts.data && (podcasts.data.shows.length > 0 || podcasts.data.episodes.length > 0);
+  const allPodcasts = results?.podcasts;
+  const foundPodcasts =
+    allPodcasts !== undefined &&
+    (allPodcasts.shows.length > 0 || allPodcasts.episodes.length > 0);
   if (view === 'friends') {
     if (people.length > 0) return <SearchPeople people={people} />;
     return text !== '' && <LibraryNotice>None of your friends is called “{text}”.</LibraryNotice>;
@@ -197,11 +205,11 @@ function Found({
       ) : !isNothing(results) ? (
         <Overview results={results} onShowAll={onShowAll} />
       ) : (
-        !foundPodcasts && !podcasts.isLoading && !(isCurrent && friendsHere) && <Nothing text={resultsText} />
+        !(isCurrent && friendsHere) && <Nothing text={resultsText} />
       )}
-      {foundPodcasts && (
+      {error === null && foundPodcasts && (
         <SearchSection title="Podcasts" onShowAll={() => onShowAll('podcasts')}>
-          <PodcastResults answer={podcasts} text={text} preview />
+          <PodcastResults page={allPodcasts} text={resultsText} preview />
         </SearchSection>
       )}
       {!friendsFirst && friendsHere}

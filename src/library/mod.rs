@@ -213,6 +213,9 @@ pub struct LibraryHub {
     sizes: Mutex<HashMap<String, i64>>,
     /// Spotify asked for a pause until then.
     pause_until: Mutex<Option<Instant>>,
+    /// Separate pause bucket for podcast endpoints (Web API / secondary lookups) so a 429 there
+    /// never poisons primary Pathfinder search or library calls.
+    podcasts_pause_until: Mutex<Option<Instant>>,
     library: Remembered<(), FetchedLibrary>,
     saved: Remembered<(), Saved>,
     made_for_you: Remembered<(), Vec<PlaylistCard>>,
@@ -225,6 +228,8 @@ pub struct LibraryHub {
     artists: Remembered<String, ArtistDetails>,
     releases: Remembered<(String, ReleaseGroup, usize, usize), Page<AlbumCard>>,
     albums: Remembered<String, AlbumDetails>,
+    podcasts: Remembered<(model::PodcastList, usize), model::Podcasts>,
+    podcast_searches: Remembered<(String, usize), model::Podcasts>,
     searches: Remembered<(String, SearchKind, usize, usize), SearchResults>,
     names: Remembered<String, Option<String>>,
     songs: Mutex<HashMap<String, Song>>,
@@ -242,6 +247,7 @@ impl LibraryHub {
             moved_songs: Mutex::new(Vec::new()),
             sizes: Mutex::new(HashMap::new()),
             pause_until: Mutex::new(None),
+            podcasts_pause_until: Mutex::new(None),
             library: Remembered::new(|_| 2 * MINUTE, 1),
             saved: Remembered::new(|_| 5 * MINUTE, 1),
             made_for_you: Remembered::new(|items| discovery_ttl(items), 1),
@@ -258,6 +264,8 @@ impl LibraryHub {
             artists: Remembered::new(|_| HOUR, 200),
             releases: Remembered::new(|_| HOUR, 200),
             albums: Remembered::new(|_| 6 * HOUR, 200),
+            podcasts: Remembered::new(|_| 2 * MINUTE, 50),
+            podcast_searches: Remembered::new(|_| 10 * MINUTE, 200),
             searches: Remembered::new(|_| 10 * MINUTE, 200),
             // Whoever could not be looked up gets another chance soon.
             names: Remembered::new(
@@ -367,10 +375,14 @@ impl LibraryHub {
         })
     }
 
-    // One slow or unavailable shelf shouldn't cost the other. Remember a miss briefly too,
-    // so refreshing Home doesn't keep asking Spotify for something it can't give us.
+    // One slow or unavailable shelf shouldn't cost the other, and secondary discovery shelves
+    // must never poison the global pause bucket for primary search or library calls. Remember a
+    // miss briefly too, so refreshing Home doesn't keep asking Spotify for something it can't give.
     async fn discover<T>(&self, request: Answer<'_, Vec<T>>) -> Result<Vec<T>, LibraryError> {
-        match tokio::time::timeout(Duration::from_secs(4), self.ask(request)).await {
+        if self.check_pause().is_err() {
+            return Ok(Vec::new());
+        }
+        match tokio::time::timeout(Duration::from_secs(4), request).await {
             Ok(Ok(items)) => Ok(items),
             Ok(Err(LibraryError::NotConnected)) => Err(LibraryError::NotConnected),
             Ok(Err(_)) | Err(_) => Ok(Vec::new()),
@@ -545,15 +557,45 @@ impl LibraryHub {
         list: model::PodcastList,
         offset: usize,
     ) -> Result<model::Podcasts, LibraryError> {
-        match &list {
-            model::PodcastList::Show(uri) => check_uri(uri, "show")?,
-            model::PodcastList::Search(text) if text.trim().is_empty() || offset >= 1000 => {
+        if let model::PodcastList::Search(raw) = list {
+            let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.is_empty() || offset >= 1000 {
                 return Ok(model::Podcasts::default());
             }
-            _ => {}
+            self.connected().await?;
+            let key = (text.to_lowercase(), offset);
+            // Reuse podcasts already returned by the `All` search for page 0 without another call.
+            if offset == 0
+                && !self.podcast_searches.knows(&key)
+                && let Some(all) = self
+                    .searches
+                    .current_or_guess(&(key.0.clone(), SearchKind::All, 0, 10))
+                && (!all.podcasts.shows.is_empty() || !all.podcasts.episodes.is_empty())
+            {
+                return Ok(all.podcasts.clone());
+            }
+            let found = self
+                .podcast_searches
+                .get(key, || async {
+                    self.check_pause()?;
+                    self.source
+                        .podcasts(model::PodcastList::Search(text.clone()), offset)
+                        .await
+                })
+                .await?;
+            return Ok((*found.value).clone());
+        }
+        if let model::PodcastList::Show(uri) = &list {
+            check_uri(uri, "show")?;
         }
         self.connected().await?;
-        self.ask(self.source.podcasts(list, offset)).await
+        let found = self
+            .podcasts
+            .get((list.clone(), offset), || {
+                self.ask_podcasts(self.source.podcasts(list, offset))
+            })
+            .await?;
+        Ok((*found.value).clone())
     }
 
     pub async fn search(
@@ -604,8 +646,11 @@ impl LibraryHub {
         self.artists.clear();
         self.releases.clear();
         self.albums.clear();
+        self.podcasts.clear();
+        self.podcast_searches.clear();
         self.searches.clear();
         self.names.clear();
+        *self.podcasts_pause_until.lock().expect("podcasts pause") = None;
         self.sizes.lock().expect("library sizes").clear();
         self.moved_songs.lock().expect("moved songs").clear();
         self.songs.lock().expect("library songs").clear();
@@ -632,16 +677,33 @@ impl LibraryHub {
 
     /// Waits for an answer, unless Spotify asked to be left alone for a while.
     async fn ask<T>(&self, question: Answer<'_, T>) -> Result<T, LibraryError> {
-        self.check_pause()?;
+        Self::ask_under(&self.pause_until, question).await
+    }
+
+    /// Separate rate-limit bucket for podcast requests so Web API or secondary 429s never poison
+    /// primary Pathfinder search or library calls.
+    pub(super) async fn ask_podcasts<T>(&self, question: Answer<'_, T>) -> Result<T, LibraryError> {
+        Self::ask_under(&self.podcasts_pause_until, question).await
+    }
+
+    async fn ask_under<T>(
+        bucket: &Mutex<Option<Instant>>,
+        question: Answer<'_, T>,
+    ) -> Result<T, LibraryError> {
+        Self::check_bucket(bucket)?;
         let answer = question.await;
         if let Err(LibraryError::Spotify(ServiceError::Busy(pause))) = &answer {
-            *self.pause_until.lock().expect("library pause") = Some(Instant::now() + *pause);
+            *bucket.lock().expect("library pause") = Some(Instant::now() + *pause);
         }
         answer
     }
 
     fn check_pause(&self) -> Result<(), LibraryError> {
-        let until = *self.pause_until.lock().expect("library pause");
+        Self::check_bucket(&self.pause_until)
+    }
+
+    fn check_bucket(bucket: &Mutex<Option<Instant>>) -> Result<(), LibraryError> {
+        let until = *bucket.lock().expect("library pause");
         match until.and_then(|until| until.checked_duration_since(Instant::now())) {
             Some(left) => Err(ServiceError::Busy(left).into()),
             None => Ok(()),

@@ -617,6 +617,12 @@ impl DemoLibrary {
         });
 
         let wanted = |this: SearchKind| kind == SearchKind::All || kind == this;
+        let podcasts = if kind == SearchKind::All {
+            self.find_podcasts(&PodcastList::Search(text.to_string()), offset)
+                .unwrap_or_default()
+        } else {
+            Podcasts::default()
+        };
         SearchResults {
             top: top.filter(|_| kind == SearchKind::All),
             songs: part(&songs, wanted(SearchKind::Songs), offset, limit, |item| {
@@ -635,7 +641,96 @@ impl DemoLibrary {
                 limit,
                 |item| cards[item].clone().expect("only those with a name are found"),
             ),
+            podcasts,
         }
+    }
+
+    fn find_podcasts(&self, list: &PodcastList, offset: usize) -> Result<Podcasts, LibraryError> {
+        let mut result = Podcasts::default();
+        let mut initial = Vec::new();
+        for show in &self.cat.shows {
+            initial.push(show.uri.clone());
+            initial.push(show.episodes[0].uri.clone());
+        }
+        let kept = self.lists.kept(initial);
+        let state = self.lists.read();
+        let search = |text: &str| {
+            matches!(list, PodcastList::Search(q) if text.to_lowercase().contains(&q.to_lowercase()))
+        };
+        for (index, show) in self.cat.shows.iter().enumerate() {
+            let on_page = matches!(list, PodcastList::Show(uri) if *uri == show.uri);
+            let matches_show = search(&show.name) || search(&show.publisher);
+            let is_saved = kept.contains(&show.uri);
+            let image_url = Some(art_url(&show.art_key));
+            if on_page || matches_show || (matches!(list, PodcastList::Shows) && is_saved) {
+                result.shows.push(Show {
+                    uri: show.uri.clone(),
+                    name: show.name.clone(),
+                    publisher: show.publisher.clone(),
+                    description: if index == 0 {
+                        "Musicians take apart their songs and tell the story of how they were made."
+                    } else {
+                        "A musicologist and a songwriter break down the sounds of pop music."
+                    }
+                    .into(),
+                    image_url: image_url.clone(),
+                    is_saved,
+                });
+            }
+            for (i, ep) in show.episodes.iter().enumerate() {
+                let is_saved = kept.contains(&ep.uri);
+                if on_page
+                    || matches_show
+                    || search(&ep.name)
+                    || (matches!(list, PodcastList::Episodes) && is_saved)
+                {
+                    let position = state.positions.get(&ep.uri).copied().unwrap_or(match i {
+                        0 => ep.duration_ms / 3,
+                        1 => ep.duration_ms,
+                        _ => 0,
+                    });
+                    let played = position >= ep.duration_ms;
+                    result.episodes.push(Episode {
+                        uri: ep.uri.clone(),
+                        name: ep.name.clone(),
+                        show: Some(NamedUri {
+                            uri: show.uri.clone(),
+                            name: show.name.clone(),
+                        }),
+                        description: format!(
+                            "{} explores the music behind “{}”.",
+                            show.publisher, ep.name
+                        ),
+                        image_url: image_url.clone(),
+                        release_date: ep.release_date.to_string(),
+                        duration_ms: ep.duration_ms,
+                        resume_ms: if played { 0 } else { position },
+                        played,
+                        playable: true,
+                        is_saved,
+                    });
+                }
+            }
+        }
+        if matches!(list, PodcastList::Show(_)) && result.shows.is_empty() {
+            return Err(ServiceError::NotFound.into());
+        }
+        let limit = if matches!(list, PodcastList::Search(_)) {
+            10
+        } else {
+            30
+        };
+        if result.shows.len().max(result.episodes.len()) > offset.saturating_add(limit) {
+            result.next_offset = Some(offset + limit);
+        }
+        result.shows = result.shows.into_iter().skip(offset).take(limit).collect();
+        result.episodes = result
+            .episodes
+            .into_iter()
+            .skip(offset)
+            .take(limit)
+            .collect();
+        Ok(result)
     }
 }
 
@@ -820,69 +915,7 @@ impl LibrarySource for DemoLibrary {
     }
 
     fn podcasts(&self, list: PodcastList, offset: usize) -> Answer<'_, Podcasts> {
-        let mut result = Podcasts::default();
-        let mut initial = Vec::new();
-        for show in &self.cat.shows {
-            initial.push(show.uri.clone());
-            initial.push(show.episodes[0].uri.clone());
-        }
-        let kept = self.lists.kept(initial);
-        let state = self.lists.read();
-        let search = |text: &str| matches!(&list, PodcastList::Search(q) if text.to_lowercase().contains(&q.to_lowercase()));
-        for (index, show) in self.cat.shows.iter().enumerate() {
-            let on_page = matches!(&list, PodcastList::Show(uri) if *uri == show.uri);
-            let matches_show = search(&show.name) || search(&show.publisher);
-            let is_saved = kept.contains(&show.uri);
-            let image_url = Some(art_url(&show.art_key));
-            if on_page || matches_show || (matches!(list, PodcastList::Shows) && is_saved) {
-                result.shows.push(Show {
-                    uri: show.uri.clone(),
-                    name: show.name.clone(),
-                    publisher: show.publisher.clone(),
-                    description: if index == 0 {
-                        "Musicians take apart their songs and tell the story of how they were made."
-                    } else {
-                        "A musicologist and a songwriter break down the sounds of pop music."
-                    }.into(),
-                    image_url: image_url.clone(),
-                    is_saved,
-                });
-            }
-            for (i, ep) in show.episodes.iter().enumerate() {
-                let is_saved = kept.contains(&ep.uri);
-                if on_page || matches_show || search(&ep.name) || (matches!(list, PodcastList::Episodes) && is_saved) {
-                    let position = state.positions.get(&ep.uri).copied().unwrap_or(match i {
-                        0 => ep.duration_ms / 3,
-                        1 => ep.duration_ms,
-                        _ => 0,
-                    });
-                    let played = position >= ep.duration_ms;
-                    result.episodes.push(Episode {
-                        uri: ep.uri.clone(),
-                        name: ep.name.clone(),
-                        show: Some(NamedUri { uri: show.uri.clone(), name: show.name.clone() }),
-                        description: format!("{} explores the music behind “{}”.", show.publisher, ep.name),
-                        image_url: image_url.clone(),
-                        release_date: ep.release_date.to_string(),
-                        duration_ms: ep.duration_ms,
-                        resume_ms: if played { 0 } else { position },
-                        played,
-                        playable: true,
-                        is_saved,
-                    });
-                }
-            }
-        }
-        if matches!(list, PodcastList::Show(_)) && result.shows.is_empty() {
-            return ready(Err(ServiceError::NotFound.into()));
-        }
-        let limit = if matches!(list, PodcastList::Search(_)) { 10 } else { 30 };
-        if result.shows.len().max(result.episodes.len()) > offset.saturating_add(limit) {
-            result.next_offset = Some(offset + limit);
-        }
-        result.shows = result.shows.into_iter().skip(offset).take(limit).collect();
-        result.episodes = result.episodes.into_iter().skip(offset).take(limit).collect();
-        ready(Ok(result))
+        ready(self.find_podcasts(&list, offset))
     }
 
     fn album(&self, uri: String) -> Answer<'_, AlbumDetails> {
