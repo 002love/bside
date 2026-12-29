@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { CopyButton } from '@/components/settings/CopyButton';
+import { DiscordRow } from '@/components/settings/DiscordRow';
 import { HomeScreenRow } from '@/components/settings/HomeScreenRow';
 import {
   SettingsButton,
@@ -108,6 +109,7 @@ export function AboutSettings({
           />
         )}
         <AutostartRow />
+        <DiscordRow />
         <AccessTokenRow />
         {/* Phones have no keys to press. */}
         <div className="pointer-coarse:hidden">
