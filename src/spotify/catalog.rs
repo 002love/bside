@@ -64,6 +64,35 @@ const PLAYLIST: Question = (
     "fetchPlaylist",
     "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b",
 );
+const PLAYLIST_CONTENTS: Question = (
+    "fetchPlaylistContents",
+    "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b",
+);
+const SHOW_METADATA: Question = (
+    "queryShowMetadataV2",
+    "7bf63b90dd8f0390e0973bf9ad40ee340732153ee45d942d251183aaa35d4714",
+);
+const SHOW_EPISODES: Question = (
+    "queryPodcastEpisodes",
+    "3539d746cf882f3909660de40b4ef472b3f5893a0761d617c282541de5d412c5",
+);
+const IN_LIBRARY: Question = (
+    "areEntitiesInLibrary",
+    "134337999233cc6fdd6b1e6dbf94841409f04a946c5c7b744b09ba0dfe5a85ed",
+);
+const ADD_TO_LIBRARY: Question = (
+    "addToLibrary",
+    "896ebcb47815681340860d121cb5d494e157e2a78d3950385cd54e0393c67148",
+);
+const REMOVE_FROM_LIBRARY: Question = (
+    "removeFromLibrary",
+    "896ebcb47815681340860d121cb5d494e157e2a78d3950385cd54e0393c67148",
+);
+/// Spotify's built-in pseudo-playlist for Your Episodes (saved podcast episodes).
+const YOUR_EPISODES_URI: &str = "spotify:playlist:37i9dQZF1FgnTBfUlzkeKt";
+/// Maximum URIs per `areEntitiesInLibrary` call.
+const IN_LIBRARY_BATCH: usize = 50;
+const PODCASTS_PAGE: usize = 30;
 const BROWSE: Question = (
     "browsePage",
     "b59fec47e2f28e739e0932e3213132c4feea2d7b0c931872d7d636e83f9d4796",
@@ -167,7 +196,152 @@ pub(super) async fn search_podcasts(
     let data = ask_search(session, SEARCH_ALL, text, offset, limit).await?;
     let mut podcasts = parse_search_podcasts(&data, offset, limit)?;
     enrich_episode_shows(session, &mut podcasts.episodes).await;
+    apply_saved_podcast_flags(session, &mut podcasts.shows, &mut podcasts.episodes).await;
     Ok(podcasts)
+}
+
+/// Followed podcast shows from Pathfinder `libraryV3`.
+pub(super) async fn followed_shows(
+    session: &Session,
+    offset: usize,
+) -> Result<Podcasts, ServiceError> {
+    let data = ask(
+        session,
+        LIBRARY,
+        json!({
+            "filters": ["Podcasts & Shows"],
+            "order": null,
+            "textFilter": "",
+            "features": ["LIKED_SONGS", "YOUR_EPISODES_V2", "PRERELEASES"],
+            "limit": PODCASTS_PAGE,
+            "offset": offset,
+            "flatten": false,
+            "expandedFolders": [],
+            "folderUri": null,
+            "includeFoldersWhenFlattening": false,
+        }),
+    )
+    .await?;
+    parse_followed_shows(&data, offset)
+}
+
+/// Saved podcast episodes ("Your Episodes") via Pathfinder `fetchPlaylistContents`.
+pub(super) async fn saved_episodes(
+    session: &Session,
+    offset: usize,
+) -> Result<Podcasts, ServiceError> {
+    let data = match ask(
+        session,
+        PLAYLIST_CONTENTS,
+        json!({
+            "uri": YOUR_EPISODES_URI,
+            "offset": offset,
+            "limit": PODCASTS_PAGE,
+            "includeEpisodeContentRatingsV2": false,
+        }),
+    )
+    .await
+    {
+        Ok(data) => data,
+        Err(ServiceError::NotFound) => return Ok(Podcasts::default()),
+        Err(err) => return Err(err),
+    };
+    parse_saved_episodes(&data, offset)
+}
+
+/// One podcast show and its paginated episodes via Pathfinder `queryShowMetadataV2` +
+/// `queryPodcastEpisodes`, with best-effort saved flags via `areEntitiesInLibrary`.
+pub(super) async fn podcast_show_page(
+    session: &Session,
+    uri: &str,
+    offset: usize,
+) -> Result<Podcasts, ServiceError> {
+    let episodes_req = ask(
+        session,
+        SHOW_EPISODES,
+        json!({
+            "uri": uri,
+            "offset": offset,
+            "limit": PODCASTS_PAGE,
+            "includeEpisodeContentRatingsV2": false,
+        }),
+    );
+    let (show_data, episodes_data) = if offset == 0 {
+        let show_req = ask(
+            session,
+            SHOW_METADATA,
+            json!({
+                "uri": uri,
+                "includeContentCapabilityTrait": false,
+                "includeEpisodeContentRatingsV2": false,
+            }),
+        );
+        let (show_data, episodes_data) = tokio::try_join!(show_req, episodes_req)?;
+        (Some(show_data), episodes_data)
+    } else {
+        (None, episodes_req.await?)
+    };
+
+    let mut result = parse_show_page(show_data.as_ref(), &episodes_data, offset)?;
+    // `queryShowMetadataV2` already includes `saved` on the show; check saved state for episodes.
+    apply_saved_podcast_flags(session, &mut [], &mut result.episodes).await;
+    Ok(result)
+}
+
+/// Follow/unfollow a podcast show or save/remove an episode via Pathfinder library mutations.
+pub(super) async fn keep_in_library(
+    session: &Session,
+    uri: &str,
+    kept: bool,
+) -> Result<(), ServiceError> {
+    let (question, variables) = if kept {
+        (
+            ADD_TO_LIBRARY,
+            json!({ "libraryItemUris": [uri], "interactionId": null }),
+        )
+    } else {
+        (REMOVE_FROM_LIBRARY, json!({ "libraryItemUris": [uri] }))
+    };
+    ask(session, question, variables).await.map(drop)
+}
+
+/// Best-effort batch membership lookup via Pathfinder `areEntitiesInLibrary` (up to 50 URIs).
+async fn apply_saved_podcast_flags(
+    session: &Session,
+    shows: &mut [Show],
+    episodes: &mut [Episode],
+) {
+    let uris: Vec<String> = shows
+        .iter()
+        .map(|s| s.uri.clone())
+        .chain(episodes.iter().map(|e| e.uri.clone()))
+        .collect();
+    if uris.is_empty() {
+        return;
+    }
+    let mut flags = Vec::with_capacity(uris.len());
+    for chunk in uris.chunks(IN_LIBRARY_BATCH) {
+        match ask(session, IN_LIBRARY, json!({ "uris": chunk })).await {
+            Ok(data) => match parse_in_library(&data, chunk.len()) {
+                Some(chunk_flags) => flags.extend(chunk_flags),
+                None => {
+                    log::warn!("Spotify returned unexpected podcast library membership shape");
+                    return;
+                }
+            },
+            Err(err) => {
+                log::warn!("Could not check saved podcast state via Pathfinder: {err}");
+                return;
+            }
+        }
+    }
+    let targets = shows
+        .iter_mut()
+        .map(|s| &mut s.is_saved)
+        .chain(episodes.iter_mut().map(|e| &mut e.is_saved));
+    for (target, is_saved) in targets.zip(flags) {
+        *target = is_saved;
+    }
 }
 
 /// Fills in parent show links (and any missing cover/date/duration) for episodes returned without
@@ -686,8 +860,105 @@ fn parse_search_podcasts_in(results: &Value, offset: usize, limit: usize) -> Pod
     }
 }
 
+fn parse_followed_shows(data: &Value, offset: usize) -> Result<Podcasts, ServiceError> {
+    let library = found(data, "/me/libraryV3")?;
+    let entries = items(library, "/items");
+    let shows: Vec<Show> = entries
+        .iter()
+        .filter_map(|entry| {
+            let item = at(entry, "/item/data");
+            let mut show = podcast_show_with_fallback_uri(item, text(entry, "/item/_uri"))?;
+            show.is_saved = true;
+            Some(show)
+        })
+        .collect();
+    let next = offset.saturating_add(entries.len());
+    let next_offset = (!entries.is_empty() && next < total(library, next)).then_some(next);
+    Ok(Podcasts {
+        shows,
+        episodes: Vec::new(),
+        next_offset,
+    })
+}
+
+fn parse_saved_episodes(data: &Value, offset: usize) -> Result<Podcasts, ServiceError> {
+    let playlist = found(data, "/playlistV2")?;
+    let content = at(playlist, "/content");
+    let entries = items(content, "/items");
+    let episodes: Vec<Episode> = entries
+        .iter()
+        .filter_map(|entry| {
+            let mut ep = podcast_episode(at(entry, "/itemV2/data"))?;
+            ep.is_saved = true;
+            Some(ep)
+        })
+        .collect();
+    let next = offset.saturating_add(entries.len());
+    let next_offset = (!entries.is_empty() && next < total(content, next)).then_some(next);
+    Ok(Podcasts {
+        shows: Vec::new(),
+        episodes,
+        next_offset,
+    })
+}
+
+fn parse_show_page(
+    show_data: Option<&Value>,
+    episodes_data: &Value,
+    offset: usize,
+) -> Result<Podcasts, ServiceError> {
+    let mut shows = Vec::new();
+    if let Some(data) = show_data {
+        let show_node = found(data, "/podcastUnionV2")?;
+        let show = podcast_show(show_node).ok_or(ServiceError::NotFound)?;
+        shows.push(show);
+    }
+    let podcast = found(episodes_data, "/podcastUnionV2")?;
+    let episodes_node = at(podcast, "/episodesV2");
+    let entries = items(episodes_node, "/items");
+    let episodes: Vec<Episode> = entries
+        .iter()
+        .filter_map(|entry| {
+            let data = match at(entry, "/entity/data") {
+                Value::Null => at(entry, "/data"),
+                node => node,
+            };
+            podcast_episode(data)
+        })
+        .collect();
+    let next_offset = if !at(episodes_node, "/pagingInfo").is_null() {
+        at(episodes_node, "/pagingInfo/nextOffset")
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+    } else {
+        let next = offset.saturating_add(entries.len());
+        (!entries.is_empty() && next < total(episodes_node, next)).then_some(next)
+    };
+    Ok(Podcasts {
+        shows,
+        episodes,
+        next_offset,
+    })
+}
+
+fn parse_in_library(data: &Value, expected: usize) -> Option<Vec<bool>> {
+    let lookup = items(data, "/lookup");
+    if lookup.len() != expected {
+        return None;
+    }
+    Some(
+        lookup
+            .iter()
+            .map(|entry| at(entry, "/data/saved").as_bool().unwrap_or(false))
+            .collect(),
+    )
+}
+
 fn valid_uri(value: &Value, prefix: &str) -> Option<String> {
-    let uri = text(value, "/uri")?;
+    valid_uri_str(text(value, "/uri")?, prefix)
+}
+
+fn valid_uri_str(uri: &str, prefix: &str) -> Option<String> {
     let id = uri.strip_prefix(prefix)?;
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return None;
@@ -696,7 +967,12 @@ fn valid_uri(value: &Value, prefix: &str) -> Option<String> {
 }
 
 fn podcast_show(item: &Value) -> Option<Show> {
-    let uri = valid_uri(item, "spotify:show:")?;
+    podcast_show_with_fallback_uri(item, None)
+}
+
+fn podcast_show_with_fallback_uri(item: &Value, fallback_uri: Option<&str>) -> Option<Show> {
+    let uri = valid_uri(item, "spotify:show:")
+        .or_else(|| fallback_uri.and_then(|u| valid_uri_str(u, "spotify:show:")))?;
     let name = text(item, "/name")?.trim().to_string();
     let publisher = text(item, "/publisher/name")
         .or_else(|| text(item, "/publisher"))
@@ -759,6 +1035,7 @@ fn podcast_episode(item: &Value) -> Option<Episode> {
         .unwrap_or_default();
     let duration_ms = at(item, "/duration/totalMilliseconds")
         .as_i64()
+        .or_else(|| at(item, "/episodeDuration/totalMilliseconds").as_i64())
         .unwrap_or(0)
         .max(0);
     let played = text(item, "/playedState/state") == Some("COMPLETED")
@@ -1625,5 +1902,134 @@ mod tests {
         // At the end of results, next_offset stops.
         let last_page = parse_search_podcasts(&data, 40, 10).expect("last page");
         assert_eq!(last_page.next_offset, None);
+    }
+
+    #[test]
+    fn pathfinder_podcast_library_episodes_show_and_membership_parse_cleanly() {
+        // 1. Followed shows via libraryV3 (including item._uri fallback and skipping non-shows)
+        let library_data = json!({
+            "me": {
+                "libraryV3": {
+                    "totalCount": 5,
+                    "items": [
+                        {
+                            "item": {
+                                "__typename": "PseudoPlaylistResponseWrapper",
+                                "_uri": "spotify:collection:your-episodes",
+                                "data": { "__typename": "PseudoPlaylist", "name": "Your Episodes" }
+                            }
+                        },
+                        {
+                            "item": {
+                                "__typename": "PodcastOrAudiobookResponseWrapper",
+                                "_uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk",
+                                "data": {
+                                    "__typename": "Podcast",
+                                    "name": "Song Exploder",
+                                    "publisher": { "name": "Hrishikesh Hirway" },
+                                    "coverArt": { "sources": [{ "url": "https://i.scdn.co/image/show", "width": 640 }] }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        let shows = parse_followed_shows(&library_data, 0).expect("followed shows");
+        assert_eq!(shows.shows.len(), 1);
+        assert_eq!(shows.shows[0].uri, "spotify:show:4rOoJ6Egrf8K2IrywzwOMk");
+        assert!(shows.shows[0].is_saved);
+        assert_eq!(shows.next_offset, Some(2));
+
+        // 2. Saved episodes ("Your Episodes") via fetchPlaylistContents using episodeDuration
+        let your_episodes = json!({
+            "playlistV2": {
+                "__typename": "Playlist",
+                "content": {
+                    "totalCount": 1,
+                    "items": [
+                        {
+                            "itemV2": {
+                                "__typename": "EpisodeOrChapterResponseWrapper",
+                                "data": {
+                                    "__typename": "Episode",
+                                    "uri": "spotify:episode:512ojhOuo1ktJprKbVcKyQ",
+                                    "name": "Saved Ep",
+                                    "description": "Notes",
+                                    "episodeDuration": { "totalMilliseconds": 900_000 },
+                                    "playedState": { "state": "IN_PROGRESS", "playPositionMilliseconds": 120_000 },
+                                    "releaseDate": { "isoString": "2026-12-23T00:00:00Z", "precision": "DAY" },
+                                    "playability": { "playable": true },
+                                    "podcastV2": {
+                                        "data": {
+                                            "uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk",
+                                            "name": "Song Exploder",
+                                            "coverArt": { "sources": [{ "url": "https://i.scdn.co/image/show", "width": 300 }] }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        let eps = parse_saved_episodes(&your_episodes, 0).expect("saved episodes");
+        assert_eq!(eps.episodes.len(), 1);
+        assert_eq!(eps.episodes[0].duration_ms, 900_000);
+        assert_eq!(eps.episodes[0].resume_ms, 120_000);
+        assert!(eps.episodes[0].is_saved);
+        assert_eq!(eps.next_offset, None);
+
+        // 3. Show page via queryShowMetadataV2 + queryPodcastEpisodes (entity.data + pagingInfo)
+        let show_meta = json!({
+            "podcastUnionV2": {
+                "__typename": "Podcast",
+                "uri": "spotify:show:4rOoJ6Egrf8K2IrywzwOMk",
+                "name": "Song Exploder",
+                "publisher": { "name": "Hrishikesh Hirway" },
+                "description": "How songs are made.",
+                "saved": true,
+                "coverArt": { "sources": [{ "url": "https://i.scdn.co/image/show", "width": 640 }] }
+            }
+        });
+        let show_eps = json!({
+            "podcastUnionV2": {
+                "__typename": "Podcast",
+                "episodesV2": {
+                    "totalCount": 50,
+                    "pagingInfo": { "nextOffset": 30 },
+                    "items": [
+                        {
+                            "entity": {
+                                "data": {
+                                    "__typename": "Episode",
+                                    "uri": "spotify:episode:512ojhOuo1ktJprKbVcKyQ",
+                                    "name": "Ep 1",
+                                    "duration": { "totalMilliseconds": 600_000 },
+                                    "playedState": { "state": "NOT_STARTED", "playPositionMilliseconds": 0 },
+                                    "playability": { "playable": true }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        let page0 = parse_show_page(Some(&show_meta), &show_eps, 0).expect("show page 0");
+        assert_eq!(page0.shows.len(), 1);
+        assert!(page0.shows[0].is_saved);
+        assert_eq!(page0.episodes.len(), 1);
+        assert_eq!(page0.next_offset, Some(30));
+
+        // 4. Membership lookup via areEntitiesInLibrary
+        let lookup = json!({
+            "lookup": [
+                { "data": { "saved": true } },
+                { "data": { "saved": false } }
+            ]
+        });
+        assert_eq!(parse_in_library(&lookup, 2), Some(vec![true, false]));
+        assert_eq!(parse_in_library(&lookup, 3), None);
     }
 }

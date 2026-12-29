@@ -40,7 +40,7 @@ A [Jam](jam.md) is a room of the party queue whose guests may also be other bsid
 
 ## Podcasts
 
-The library asks Spotify’s Web API for followed shows, saved episodes and show pages. For search results without a show, it fills in the link from batched `EPISODE_V4` metadata. It checks saved state in batches and sends changes to `/me/library`. The library and playback-position permissions are requested at sign-in. If Spotify withholds progress, an episode starts at the beginning. An unfinished episode passes its position to the same Connect play command used for music, including on Soloist.
+The library uses Spotify’s internal Pathfinder GraphQL API for followed shows (`libraryV3`), saved episodes (`Your Episodes`), show pages, podcast search, membership checks, and follow/save mutations, avoiding the public Web API rate-limit bucket. For search episodes returned without a parent show, it fills in the link from batched `EPISODE_V4` metadata. If Spotify withholds progress, an episode starts at the beginning. An unfinished episode passes its position to the same Connect play command used for music, including on Soloist.
 
 ## HTTP API
 
