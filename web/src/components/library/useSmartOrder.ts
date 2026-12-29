@@ -28,8 +28,43 @@ const hasOrder = (songs: Rows, rowIds: readonly string[]) =>
   songs.length === rowIds.length &&
   songs.every((song, place) => song === null || (song.row_id ?? '') === rowIds[place]);
 
+/**
+ * Per-row keys for an unsaved preview. Uses Spotify's `row_id` when present, falling back to
+ * URI + occurrence index so read-only playlists without item ids still keep their smart order.
+ */
+function previewKeys(songs: Rows): (string | null)[] {
+  const seen = new Map<string, number>();
+  return songs.map((song) => {
+    if (!song) return null;
+    if (song.row_id) return `id:${song.row_id}`;
+    const copy = seen.get(song.uri) ?? 0;
+    seen.set(song.uri, copy + 1);
+    return `uri:${song.uri}#${copy}`;
+  });
+}
+
+function orderPreview(songs: readonly Song[], target: readonly Song[]): readonly Song[] {
+  const targetKeys = previewKeys(target);
+  const places = new Map<string, number>();
+  targetKeys.forEach((key, place) => {
+    if (key !== null) places.set(key, place);
+  });
+  const keys = previewKeys(songs);
+  return songs
+    .map((song, index) => ({ song, place: places.get(keys[index]!) ?? targetKeys.length }))
+    .sort((a, b) => a.place - b.place)
+    .map(({ song }) => song);
+}
+
+function hasPreviewOrder(songs: Rows, target: readonly Song[]): boolean {
+  if (songs.length !== target.length) return false;
+  const expected = previewKeys(target);
+  const actual = previewKeys(songs);
+  return actual.every((key, place) => key === null || key === expected[place]);
+}
+
 /** The smart order of a playlist: made here, played like that, and saved only if somebody wants it. */
-export function useSmartOrder(uri: string, list: Songs): SmartOrder {
+export function useSmartOrder(uri: string, list: Songs, canSave: boolean): SmartOrder {
   const { isComplete, needAll, arrange } = list;
   const own = list.songs;
   const order = useNewOrder(uri);
@@ -52,7 +87,7 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   const songs = useMemo(() => {
     if (!unsaved || !own) return own;
     // The rest of the list is on its way, but these were all of them not long ago.
-    return isComplete ? inOrder(own as readonly Song[], idsOf(unsaved)) : unsaved;
+    return isComplete ? orderPreview(own as readonly Song[], unsaved) : unsaved;
   }, [unsaved, own, isComplete]);
 
   // To take an order back, all songs have to be there.
@@ -64,12 +99,14 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   // Songs came or went meanwhile, or the order was saved after all.
   useEffect(() => {
     if (order?.state !== 'new' || !own || !songs || !isComplete) return;
-    const after = idsOf(order.songs);
-    if (order.before && hasOrder(own, after)) {
-      putOrder(uri, { state: 'saved', before: order.before, after });
-      return;
+    if (order.before) {
+      const after = idsOf(order.songs);
+      if (hasOrder(own, after)) {
+        putOrder(uri, { state: 'saved', before: order.before, after });
+        return;
+      }
     }
-    if (hasOrder(songs, after)) return;
+    if (hasPreviewOrder(songs, order.songs)) return;
     putOrder(uri, { state: 'new', songs: songs as readonly Song[] });
     follow(songs as readonly Song[], { keepsShuffle: true });
   }, [uri, order, own, songs, isComplete, follow]);
@@ -95,7 +132,7 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
   }, [isDue, isComplete, makeOrder]);
 
   const save = () => {
-    if (order?.state !== 'new' || !own || !songs || !isComplete) return;
+    if (!canSave || order?.state !== 'new' || !own || !songs || !isComplete) return;
     const [before, after] = [idsOf(own), idsOf(songs)];
     const pending = { state: 'saving', songs: songs as readonly Song[] } as const;
     putOrder(uri, pending);
@@ -115,7 +152,7 @@ export function useSmartOrder(uri: string, list: Songs): SmartOrder {
         ? { state: 'saved', before: order.before, after: idsOf(order.songs) }
         : null);
       follow(null);
-    } else if (order?.state === 'saved' && own && isComplete) {
+    } else if (canSave && order?.state === 'saved' && own && isComplete) {
       const { before } = order;
       const pending = { state: 'undoing', songs: inOrder(own as readonly Song[], before) } as const;
       putOrder(uri, pending);

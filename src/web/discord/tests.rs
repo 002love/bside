@@ -50,7 +50,11 @@ fn sends_only_the_song_artists_spotify_cover_and_playback_clock() {
         json!(song(&player)),
         json!({
             "type": 2, "name": "bside", "details": "First song", "state": "Artist A, Artist B",
-            "assets": {"large_image": "https://i.scdn.co/image/abc"},
+            "assets": {
+                "large_image": "https://i.scdn.co/image/abc",
+                "small_image": "icon-maskable-512",
+                "small_text": "bside"
+            },
             "timestamps": {"start": 89, "end": 269}
         })
     );

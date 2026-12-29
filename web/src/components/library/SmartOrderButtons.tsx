@@ -9,10 +9,13 @@ import { cn } from '@/lib/utils';
 export function SmartOrderButtons({
   order,
   canReorder,
+  canSave,
   onShow,
 }: {
   order: SmartOrder;
   canReorder: boolean;
+  /** Whether the new order can be saved back to the playlist in Spotify. */
+  canSave: boolean;
   /** Somebody wants to see the songs in this order. */
   onShow: () => void;
 }) {
@@ -25,7 +28,7 @@ export function SmartOrderButtons({
     if (wasPressed.current && isLost) box.current?.focus({ preventScroll: true });
     wasPressed.current = false;
   }, [state]);
-  if (state === 'none' && !canReorder) return null;
+  if ((state === 'none' && !canReorder) || (state === 'saved' && !canSave)) return null;
 
   const press = (action: () => void) => () => {
     wasPressed.current = true;
@@ -53,15 +56,17 @@ export function SmartOrderButtons({
         </Words>
       ) : state === 'new' || state === 'saving' ? (
         <>
-          <Words
-            key="save"
-            isMain
-            isBusy={state === 'saving'}
-            title="Give the playlist this order"
-            onPress={press(order.save)}
-          >
-            Save order
-          </Words>
+          {canSave && (
+            <Words
+              key="save"
+              isMain
+              isBusy={state === 'saving'}
+              title="Give the playlist this order"
+              onPress={press(order.save)}
+            >
+              Save order
+            </Words>
+          )}
           <Words
             key="undo"
             isBusy={state === 'saving'}

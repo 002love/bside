@@ -743,7 +743,8 @@ describe('PlaylistPage', () => {
       });
     };
     let there: string[];
-    let is_mixed: boolean;
+    let is_mixed: boolean | null;
+    let can_edit: boolean;
     let isRefused: boolean;
     let sent: unknown[];
 
@@ -752,6 +753,7 @@ describe('PlaylistPage', () => {
       hideNotice();
       there = ['a', 'far', 'b', 'near'];
       is_mixed = true;
+      can_edit = true;
       isRefused = false;
       sent = [];
       vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -770,7 +772,7 @@ describe('PlaylistPage', () => {
         if (url.startsWith('/api/playlist/songs')) {
           return Response.json({ items: there.map(tuned), offset: 0, total: there.length });
         }
-        return Response.json({ ...details, is_mixed });
+        return Response.json({ ...details, is_mixed, can_edit, is_own: can_edit });
       });
     });
     const shown = () => {
@@ -1013,6 +1015,66 @@ describe('PlaylistPage', () => {
       await visit();
       expect(rows()).toHaveLength(4);
       expect(words('Smart reorder')).toBeUndefined();
+
+      can_edit = false;
+      is_mixed = null;
+      await visit();
+      expect(words('Smart reorder')).toBeUndefined();
+    });
+
+    it('lets you listen in smart order on a mixed playlist you cannot edit, without Save order', async () => {
+      can_edit = false;
+      Object.assign(player, { context: { uri }, track: { uri: 'spotify:track:far' } });
+      await visit();
+      expect(words('Smart reorder')).toBeDefined();
+
+      await press('Smart reorder');
+      expect(shown()).toBe('a b near far');
+      expect(words('Save order')).toBeUndefined();
+      expect(words('Undo')).toBeDefined();
+      expect(unsavedOrder(uri)).toEqual(uris('a b near far'));
+
+      await press('Undo');
+      expect(shown()).toBe('a far b near');
+      expect(words('Smart reorder')).toBeDefined();
+      expect(unsavedOrder(uri)).toBeNull();
+      expect(sent).toEqual([
+        ['/api/player/order', uris('a b near far').join(' ')],
+        ['/api/player/order', undefined],
+      ]);
+    });
+
+    it('keeps a smart order preview even when songs have no row_id', async () => {
+      can_edit = false;
+      const { fetch } = globalThis;
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        const answer = await fetch(url, init);
+        if (!url.startsWith('/api/playlist/songs?')) return answer;
+        const list = await answer.json();
+        return Response.json({
+          ...list,
+          items: list.items.map((item: Song) => ({ ...item, row_id: null })),
+        });
+      });
+      await visit();
+      await press('Smart reorder');
+      expect(shown()).toBe('a b near far');
+      expect(words('Save order')).toBeUndefined();
+      // Stays in the smart order across a refresh.
+      await visit();
+      expect(shown()).toBe('a b near far');
+      await press('Undo');
+      expect(shown()).toBe('a far b near');
+    });
+
+    it('hides Undo reorder if edit access is lost after saving', async () => {
+      await visit();
+      await press('Smart reorder');
+      await press('Save order');
+      expect(words('Undo reorder')).toBeDefined();
+      can_edit = false;
+      await visit();
+      expect(words('Undo reorder')).toBeUndefined();
     });
 
     it('says so if there is nothing to make better', async () => {

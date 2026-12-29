@@ -6,10 +6,18 @@ import { EmbedSettings } from '@/components/settings/EmbedSettings';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const player = {
+const player: {
+  track: { uri: string; cover_url: string };
+  isPlaying: boolean;
+  isPaused: boolean;
+  isBuffering: boolean;
+  connected: boolean;
+} = {
   track: { uri: 'spotify:track:1', cover_url: 'https://i.scdn.co/image/first' },
   isPlaying: true,
   isPaused: false,
+  isBuffering: false,
+  connected: true,
 };
 vi.mock('@/headless', () => ({ usePlayerState: () => player }));
 
@@ -55,7 +63,13 @@ async function render(settings: typeof defaults | null, fail = false) {
       return Response.json({
         details: 'First song',
         state: 'Artist A · 2 plays today',
-        assets: current?.show_cover ? { large_image: player.track.cover_url } : undefined,
+        assets: current?.show_cover
+          ? {
+              large_image: player.track.cover_url,
+              small_image: 'icon-maskable-512',
+              small_text: 'bside',
+            }
+          : undefined,
         timestamps: { start: 100, end: 280 },
         buttons: [
           { label: 'Listen on Spotify', url: 'https://open.spotify.com/track/1' },
@@ -152,6 +166,9 @@ it('links to bside independently of Spotify and shows the current track cover', 
     player.track = { uri: 'spotify:track:2', cover_url: 'https://i.scdn.co/image/second' };
     await act(async () => root.render(<EmbedSettings profile={null} onOpenLinks={vi.fn()} />));
     expect(cover()).toContain(player.track.cover_url);
+    expect(
+      container.querySelector('[aria-label="Discord preview"] img[src="/icon-maskable-512.png"]'),
+    ).not.toBeNull();
     await act(async () => toggle('Album cover').click());
     expect(container.querySelector('[aria-label="Discord preview"] img')).toBeNull();
     await act(async () => toggle('Open bside').click());
@@ -171,4 +188,61 @@ it('keeps the previous setting when saving fails', async () => {
 it('hides the Discord tile when the backend reports unavailable', async () => {
   const { discordTab } = await render(null);
   expect(discordTab()).toBeUndefined();
+});
+
+it('renders the Discord preview without a status dot and refreshes immediately after buffering or initial miss', async () => {
+  vi.useFakeTimers();
+  let previewCalls = 0;
+  let current = { ...defaults, enabled: true };
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/embeds/settings') return Response.json(embedResponse);
+    if (url === '/api/discord/preview') {
+      previewCalls += 1;
+      // First call while buffering, second call right after buffering finishes (simulating async lag),
+      // third call returns the live activity within 250ms instead of waiting 4s.
+      if (previewCalls < 3) return Response.json(null);
+      return Response.json({
+        details: 'First song',
+        state: 'Artist A',
+        assets: { large_image: player.track.cover_url },
+        timestamps: { start: 100, end: 280 },
+      });
+    }
+    if (url === '/api/discord/settings') {
+      if (init?.body) current = JSON.parse(String(init.body));
+      return Response.json(current);
+    }
+    return Response.json({});
+  });
+  vi.stubGlobal('fetch', request);
+  player.isBuffering = true;
+
+  const container = document.createElement('div');
+  root = createRoot(container);
+  try {
+    await act(async () => root.render(<EmbedSettings profile={null} onOpenLinks={vi.fn()} />));
+    const discordTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+    ).find((b) => b.textContent?.trim() === 'Discord')!;
+    await act(async () => discordTab.click());
+
+    const preview = container.querySelector('[aria-label="Discord preview"]')!;
+    expect(preview.querySelector('.rounded-full.h-2.w-2')).toBeNull();
+    expect(preview.innerHTML).not.toContain('23a55a');
+    expect(preview.textContent).toContain('Nothing playing');
+
+    // Buffering finishes -> immediately polls again (call #2 returns null), then retries in 250ms (call #3 succeeds).
+    player.isBuffering = false;
+    await act(async () => root.render(<EmbedSettings profile={null} onOpenLinks={vi.fn()} />));
+    expect(previewCalls).toBe(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(previewCalls).toBe(3);
+    expect(preview.textContent).toContain('First song');
+  } finally {
+    player.isBuffering = false;
+    vi.useRealTimers();
+  }
 });
