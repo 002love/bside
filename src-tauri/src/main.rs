@@ -7,7 +7,9 @@ use std::sync::{
 };
 
 use bside::db::Database;
-use bside::web::{start_desktop_server, Autostart, EmbeddedServerHandle, ServerChoice, UiConfig};
+use bside::web::{
+    start_desktop_server, Autostart, EmbeddedServerHandle, Hotkeys, ServerChoice, UiConfig,
+};
 #[cfg(target_os = "macos")]
 use tauri::webview::PageLoadEvent;
 use tauri::{
@@ -28,6 +30,7 @@ mod autostart;
 mod frames;
 #[cfg(target_os = "macos")]
 mod fullscreen;
+mod hotkeys;
 mod links;
 mod media;
 mod update;
@@ -321,6 +324,8 @@ fn main() {
     }
 
     let builder = tauri::Builder::default();
+    let hotkey_dispatch = Arc::new(hotkeys::HotkeyDispatch::new());
+    let builder = builder.manage(Arc::clone(&hotkey_dispatch));
     #[cfg(target_os = "macos")]
     let builder = builder
         .manage(fullscreen::PageFullscreen::default())
@@ -341,6 +346,7 @@ fn main() {
                 .build(),
         )
         .plugin(autostart::plugin())
+        .plugin(hotkeys::plugin())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -358,14 +364,19 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let config = UiConfig::desktop_default();
             let db_path = config.db_path.clone();
             let autostart = autostart::login_items(app.handle())
                 .map(|items| Arc::new(Autostart::new(db_path.clone(), items)));
+            let hotkeys = Arc::new(Hotkeys::load(
+                db_path.clone(),
+                hotkeys::backend(app.handle().clone(), Arc::clone(&hotkey_dispatch)),
+            ));
             let config = UiConfig {
                 distribution: update::distribution(),
                 autostart: autostart.clone(),
+                hotkeys: Some(hotkeys),
                 ..config
             };
             let server = tauri::async_runtime::block_on(start_desktop_server(config))

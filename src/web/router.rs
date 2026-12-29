@@ -17,6 +17,7 @@ use super::api::dj::{
     api_dj, api_dj_ask, api_dj_clear, api_dj_ideas, api_dj_jump, api_mood_delete,
     api_mood_picture, api_mood_save,
 };
+use super::api::hotkeys::{api_hotkeys_recording, api_hotkeys_status, api_hotkeys_update};
 use super::api::jam::{
     JamCommands, api_jam_clear_queue, api_jam_join, api_jam_leave, api_jam_look,
     api_jam_move_song, api_jam_play_queue_item, api_jam_queue, api_jam_rejoin,
@@ -87,6 +88,7 @@ use super::embed::{
 };
 use super::error::api_not_found;
 use super::guard::{AllowedHosts, ApiToken, RequestGuard, local_request_guard};
+use super::hotkeys::Hotkeys;
 use super::live::{AccountProfile, LiveHub};
 use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
@@ -118,6 +120,7 @@ pub(super) struct AppState {
     pub(super) updates: Arc<UpdateHub>,
     pub(super) server_choice: Option<Arc<ServerChoice>>,
     pub(super) autostart: Option<Arc<Autostart>>,
+    pub(super) hotkeys: Option<Arc<Hotkeys>>,
     pub(super) soloist: Option<Arc<SoloistManager>>,
     pub(super) pictures: Arc<PictureStore>,
     pub(super) api_token: ApiToken,
@@ -148,6 +151,12 @@ impl FromRef<AppState> for Option<Arc<Autostart>> {
     }
 }
 
+impl FromRef<AppState> for Option<Arc<Hotkeys>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.hotkeys.clone()
+    }
+}
+
 impl FromRef<AppState> for Option<Arc<SoloistManager>> {
     fn from_ref(state: &AppState) -> Self {
         state.soloist.clone()
@@ -167,6 +176,7 @@ where
     Arc<UpdateHub>: FromRef<S>,
     Option<Arc<ServerChoice>>: FromRef<S>,
     Option<Arc<Autostart>>: FromRef<S>,
+    Option<Arc<Hotkeys>>: FromRef<S>,
     Option<Arc<SoloistManager>>: FromRef<S>,
     Arc<PictureStore>: FromRef<S>,
 {
@@ -184,6 +194,11 @@ where
             "/autostart",
             get(api_autostart_status).put(api_autostart_change),
         )
+        .route(
+            "/hotkeys",
+            get(api_hotkeys_status).put(api_hotkeys_update),
+        )
+        .route("/hotkeys/recording", post(api_hotkeys_recording))
         .route("/soloist", get(api_soloist_status))
         .route("/soloist/devices", get(api_soloist_devices))
         .route(
@@ -239,6 +254,8 @@ pub struct RouterOptions {
     pub server_choice: Option<Arc<ServerChoice>>,
     /// Lets the desktop app start with the computer. `None` for every other bside.
     pub autostart: Option<Arc<Autostart>>,
+    /// System-wide keyboard shortcuts for the desktop app. `None` for every other bside.
+    pub hotkeys: Option<Arc<Hotkeys>>,
     /// Built-in Spotify Soloist player for the desktop app (and demo simulation).
     pub soloist: Option<Arc<SoloistManager>>,
     /// Without one, the pictures are kept next to the database.
@@ -372,6 +389,7 @@ pub fn build_router_with_options(
             .unwrap_or_else(|| Arc::new(UpdateHub::disabled())),
         server_choice: options.server_choice,
         autostart: options.autostart,
+        hotkeys: options.hotkeys,
         soloist: options.soloist,
         pictures,
         api_token,

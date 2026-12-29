@@ -280,6 +280,7 @@ impl DemoRuntime {
                 updates: None,
                 server_choice: None,
                 autostart: None,
+                hotkeys: None,
                 soloist: Some(Arc::clone(&self.soloist)),
                 pictures: Some(PictureStore::demo(&self.db_path)),
                 password: None,
