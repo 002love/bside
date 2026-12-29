@@ -30,10 +30,11 @@ import { PasswordGate } from '@/components/password/PasswordGate';
 import { EditLayer } from '@/components/library/edit/EditLayer';
 import { clearGlimpses } from '@/components/library/glimpse';
 import { LibraryProvider } from '@/components/library/LibraryNav';
-import { LibrarySort } from '@/components/library/LibrarySort';
+import { LIBRARY_FOLDER_PATH_KEY, LibrarySort } from '@/components/library/LibrarySort';
 import { startAnew } from '@/components/library/LibraryVisit';
 import { NowPlayingSide, SIDE_BESIDE_COVER } from '@/components/side/NowPlayingSide';
 import { SidePanel } from '@/components/side/SidePanel';
+import { CommandPalette } from '@/components/shell/CommandPalette';
 import { GoneStrip } from '@/components/shell/GoneStrip';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
 import { useLeftPanel } from '@/components/shell/leftPanel';
@@ -672,6 +673,13 @@ function AppShell() {
     [activeTab, navigateTab],
   );
 
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  const openFolder = useCallback((path: string[]) => {
+    uncoverPage();
+    routeToTab('library-playlists', { [LIBRARY_FOLDER_PATH_KEY]: path });
+  }, [uncoverPage, routeToTab]);
+
   const [isSearchWanted, setIsSearchWanted] = useState(false);
   const handleSearchFocused = useCallback(() => setIsSearchWanted(false), []);
   /** Puts away what covers the search field and goes to it. The page stays until something is typed. */
@@ -749,18 +757,21 @@ function AppShell() {
     [handleNavigateTab],
   );
 
-  // Keyboard shortcuts: Ctrl/Cmd+, opens settings and Ctrl/Cmd+K goes to the search field; outside
+  // Keyboard shortcuts: Ctrl/Cmd+, opens settings and Ctrl/Cmd+K opens the palette; outside
   // text fields, "Shift+F" toggles fullscreen now-playing and a bare "f" toggles the filters of
   // Library or You.
   const isAsked = startScreenOpen || downloadOpen || jamInvite !== null || jamLink !== null;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
       if (isSearchShortcut(event)) {
         event.preventDefault();
-        // A question over the whole page wants its answer first.
-        if (!isAsked) goToSearchField();
+        if (event.repeat) return;
+        if (paletteOpen) setPaletteOpen(false);
+        else if (startSettled && !isAsked && !settingsOpen && !whatIsOnTop()) openPalette();
         return;
       }
+      if (paletteOpen) return;
       if (isSettingsShortcut(event)) {
         event.preventDefault();
         if (!startScreenOpen) openSettings();
@@ -795,7 +806,9 @@ function AppShell() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     isAsked,
-    goToSearchField,
+    startSettled,
+    paletteOpen,
+    openPalette,
     openSettings,
     settingsOpen,
     startScreenOpen,
@@ -1329,8 +1342,9 @@ function AppShell() {
       onSearch: navigateSearch,
       isWanted: isSearchWanted,
       onFocused: handleSearchFocused,
+      onOpenPalette: openPalette,
     }),
-    [searchText, navigateSearch, isSearchWanted, handleSearchFocused],
+    [searchText, navigateSearch, isSearchWanted, handleSearchFocused, openPalette],
   );
   const handleOpenJamLink = useCallback((link: string | null) => setJamInvite({ link }), []);
   const handleCloseOnboarding = useCallback(() => setOnboardingOpen(false), []);
@@ -1517,7 +1531,7 @@ function AppShell() {
           stepKey={stepKey}
           subject={shownSearch}
         >
-          {isLibraryKey(activeTab) && <LibraryPage view={activeTab} />}
+          {isLibraryKey(activeTab) && <LibraryPage key={stepKey} view={activeTab} />}
           {activeTab === 'search' && <SearchPage text={shownSearch} />}
           {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
           {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
@@ -1733,6 +1747,22 @@ function AppShell() {
                 </Suspense>
               )}
             </PopoverSurface>
+            {paletteOpen && !isAsked && (
+              <CommandPalette
+                onClose={() => setPaletteOpen(false)}
+                onNavigate={handleNavigateTab}
+                onFolder={openFolder}
+                onSettings={handleOpenSettings}
+                onJam={openJam}
+                onParty={openParty}
+                inJam={jam.isOn}
+                inParty={partyActive}
+                canMove={canMoveInSong}
+                onLyrics={handleToggleLyricsFromBar}
+                onFullscreen={toggleNowPlaying}
+                look={isDesktop ? (isWide ? 'record' : 'panels') : null}
+              />
+            )}
             {settingsMounted && (
               <Suspense fallback={null}>
                 <SettingsDialog

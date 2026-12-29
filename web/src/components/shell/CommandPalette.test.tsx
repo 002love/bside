@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryProvider } from '@/components/library/LibraryNav';
+import { whatIsOnTop } from '@/lib/onTop';
+import { clearResourceCache } from '@/lib/resourceCache';
+import type { LiveFriendItem } from '@/types/api';
+import { CommandPalette } from './CommandPalette';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const player = vi.hoisted(() => ({
+  play: vi.fn(),
+  addToQueue: vi.fn(),
+  refresh: vi.fn(),
+  transferDevice: vi.fn(),
+  isPlaying: true,
+  isPaused: false,
+  togglePlay: vi.fn(),
+  next: vi.fn(),
+  previous: vi.fn(),
+  devices: [
+    { id: 'a', name: 'Offline', is_offline: true },
+    { id: 'b', name: 'Speakers' },
+  ],
+}));
+const toggle = vi.hoisted(() => vi.fn());
+vi.mock('@/headless', () => ({
+  usePlayerState: () => player,
+  useListenAlongState: () => ({ toggle }),
+}));
+
+const nav = { selfUri: 'spotify:user:me', refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() };
+const live = {
+  user_uri: 'spotify:user:zoe',
+  user_name: 'Zoë',
+  playing: true,
+  track_name: 'Air',
+} as LiveFriendItem;
+const tracked = { user_uri: 'spotify:user:amy', name: 'Amy', imageUrl: null, isSelf: false };
+const actions = {
+  onClose: vi.fn(),
+  onNavigate: vi.fn(),
+  onSettings: vi.fn(),
+  onFolder: vi.fn(),
+  onJam: vi.fn(),
+  onParty: vi.fn(),
+  inJam: false,
+  inParty: false,
+  onLyrics: vi.fn(),
+  onFullscreen: vi.fn(),
+  canMove: true,
+  look: null,
+};
+const song = { name: 'First', uri: 'spotify:track:1', artists: [], playable: true, cover_url: null };
+const searches: string[] = [];
+let root: Root;
+const input = () => document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+const selected = () => document.querySelector('[aria-selected="true"]');
+const press = (key: string, shiftKey = false) =>
+  act(async () => {
+    input().dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+  });
+const type = (value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  searches.length = 0;
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/api/library')
+      return Response.json({
+        entries: [
+          {
+            type: 'folder',
+            id: 'a',
+            name: 'Night',
+            entries: [{ type: 'folder', id: 'b', name: 'Sleep', entries: [] }],
+          },
+        ],
+        pins: [],
+      });
+    searches.push(new URL(path, location.href).searchParams.get('q')!);
+    if (searches.at(-1) === 'music') {
+      const artist = { uri: 'spotify:artist:a', name: 'Artist', image_url: null };
+      return Response.json({
+        top: { ...artist, type: 'artist' },
+        songs: { items: [] },
+        artists: { items: [artist] },
+        albums: { items: [{ uri: 'spotify:album:a', name: 'Album', artists: [artist], cover_url: null }] },
+        playlists: { items: [{ uri: 'spotify:playlist:p', name: 'Playlist', image_url: null }] },
+      });
+    }
+    return Response.json({
+      top: { ...song, type: 'song' },
+      songs: { items: [song] },
+      albums: { items: [] },
+      artists: { items: [] },
+      playlists: { items: [] },
+    });
+  });
+  root = createRoot(document.createElement('div'));
+  await act(async () =>
+    root.render(
+      <LibraryProvider
+        nav={nav}
+        people={{ friends: [live], liveFriends: [live], avatarMap: { [tracked.user_uri]: tracked } }}
+      >
+        <CommandPalette {...actions} />
+      </LibraryProvider>,
+    ),
+  );
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  await vi.runOnlyPendingTimersAsync();
+  clearResourceCache();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+describe('Command palette', () => {
+  it('owns focus and the keys, wraps selection, and lets Escape dismiss it', async () => {
+    expect(whatIsOnTop()?.contains(input())).toBe(true);
+    expect(document.activeElement).toBe(input());
+    await press('ArrowUp');
+    expect(selected()?.textContent).toContain('Sleep');
+    await press('ArrowDown');
+    expect(selected()?.textContent).toBe('Home');
+    await press('ArrowDown');
+    await press('Enter');
+    expect(actions.onNavigate).toHaveBeenCalledWith('profiles');
+    await press('Escape');
+    expect(actions.onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('separates live profiles from listening, includes tracked people and opens nested folders', async () => {
+    await type('zoe');
+    await press('Enter');
+    expect(nav.open).toHaveBeenCalledWith(live.user_uri);
+    await press('ArrowDown');
+    await press('Enter');
+    expect(toggle).toHaveBeenCalledWith(live.user_uri);
+    await type('Amy');
+    await press('Enter');
+    expect(nav.open).toHaveBeenCalledWith(tracked.user_uri);
+    await type('sleep');
+    await press('Enter');
+    expect(actions.onFolder).toHaveBeenCalledWith(['a', 'b']);
+  });
+
+  it('debounces Spotify, deduplicates the best song and never plays stale answers', async () => {
+    await type('fi');
+    await type('first');
+    expect(searches).toEqual([]);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(searches).toEqual(['first']);
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+    await press('Enter', true);
+    expect(player.addToQueue).toHaveBeenCalledWith(song.uri);
+    expect(player.play).not.toHaveBeenCalled();
+    await press('Enter');
+    expect(player.play).toHaveBeenCalledWith({ track_uri: song.uri });
+    await type('unanswered');
+    await press('Enter');
+    expect(player.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the best match first, then albums and playlists by their own URIs', async () => {
+    await type('music');
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await press('Enter');
+    await press('ArrowDown');
+    await press('Enter');
+    await press('ArrowDown');
+    await press('Enter');
+    expect(nav.open.mock.calls).toEqual([['spotify:artist:a'], ['spotify:album:a'], ['spotify:playlist:p']]);
+  });
+
+  it('routes transport and room actions without sending a search for each key', async () => {
+    for (const [text, run] of [
+      ['pause', player.togglePlay],
+      ['next', player.next],
+      ['previous', player.previous],
+      ['jam', actions.onJam],
+      ['party', actions.onParty],
+      ['lyrics', actions.onLyrics],
+      ['fullscreen', actions.onFullscreen],
+      ['settings', actions.onSettings],
+    ] as const) {
+      await type(text);
+      await press('Enter');
+      expect(run).toHaveBeenCalledOnce();
+    }
+    expect(searches).toEqual([]);
+  });
+
+  it('switches to an available device and preserves playback without searching Spotify', async () => {
+    await type('device');
+    await press('Enter');
+    expect(actions.onClose).not.toHaveBeenCalled();
+    expect(player.refresh).toHaveBeenCalled();
+    expect(selected()?.textContent).toBe('Speakers');
+    await type('speak');
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await press('Enter');
+    expect(player.transferDevice).toHaveBeenCalledWith('b', true);
+    expect(searches).toEqual([]);
+  });
+});

@@ -37,6 +37,16 @@ Start a room, send the link, and everyone hears the same song at the same time i
 
 [More about Jams](jam.md)
 
+## Discord Rich Presence
+
+In the desktop app, open **Settings → bside → Discord Rich Presence** to show what you play on your Discord profile. Sharing starts off. Run the Discord desktop app on the same computer and allow activity sharing in Discord.
+
+If bside asks for an Application ID, create an application named **bside** in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the public **Application ID** from **General Information**, paste it into Settings and turn on the switch. No bot or secret is needed. Builds can supply the public ID at compile time with `BSIDE_DISCORD_APPLICATION_ID`.
+
+Discord shows the song, artists, Spotify cover and playback progress when available. It can also say **In a Jam** or **Listening along with a friend**. This follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
+
+This works when the desktop app runs bside on this computer. It stays off in the CLI, Docker, the demo and the desktop app connected to a separate server. The local desktop API reads and saves `enabled` and `application_id` (a string) with `GET` and `PUT` at `/api/discord/settings`.
+
 ## Lyrics
 
 Press the microphone in the player bar, or **L**, to read along in the window. The fullscreen player (**Shift+F**) shows them next to the cover, or alone on the screen (**T**).
@@ -52,6 +62,10 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - The effects use Spotify's analysis of each track, so bside does not listen to anything. They follow the same timing adjustment as the lyrics and work in fullscreen even with lyrics hidden. The analysis knows which note is played, but not by which instrument, and it is not always right. Drums are found by what comes back in the bars around, so a quiet or unusual one stays dark rather than flashing at random. A loud chorus can register as a drop, and some songs have no analysis at all.
 - **Settings → Lyrics** has all of this, and the size (also **+** and **−**), the alignment, whether the other lines show, and whether the text comes earlier or later. Bluetooth speakers often need it a little later. The **Aa** button next to the lyrics has what you change most. Every device keeps its own settings.
 - The screen stays on while they are open and music plays, if the browser allows it.
+
+## Command palette
+
+Press **Cmd+K** on macOS or **Ctrl+K** on Windows and Linux to open the [command palette](assets/screenshots/command-palette.png). Type a page, folder, playlist, friend or player action, or search Spotify for music. Use **↑** and **↓** to choose, **Enter** to open or play, **Shift+Enter** to queue a song and **Esc** to close.
 
 ## Library
 

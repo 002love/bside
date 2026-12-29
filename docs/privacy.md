@@ -27,6 +27,12 @@ Everything bside records lives in one directory on your machine:
 
 There is no telemetry and no analytics. bside talks to Spotify (OAuth, the access point, spclient, Dealer and Mercury), and to other servers only for the update check, lyrics, cards through a relay, the party queue and Jams. The dashboard loads its fonts from Google Fonts, and cover art from Spotify's CDN. On the computer bside runs on, it keeps the pictures and shows them from there the next time. Browsers on other devices load them from Spotify's CDN. `bside demo` never contacts the shared relay, and gets its pictures from Deezer. When someone opens **Get bside** in the public demo, their browser asks GitHub for the newest installers.
 
+### Discord Rich Presence
+
+[Discord Rich Presence](features.md#discord-rich-presence) is off by default. The switch and public Discord application ID are saved in `history.db` on this computer. When enabled, bside sends the application ID, its process ID and your current listening activity to the local Discord desktop app over IPC (a Unix socket or Windows named pipe). The activity includes the song title, artists, Spotify cover URL and playback start and end times when known. A short label can say you are in a Jam or listening along. It contains no friend names, room links, Spotify credentials, playlist names or listening history.
+
+Discord can fetch the cover and share the activity according to your Discord privacy settings. bside makes no direct requests to Discord's servers. Pausing, stopping, signing out, quitting bside or switching this off clears the activity. The setting stays on across sign-ins until you turn it off.
+
 ### Your Spotify history
 
 After you sign in, bside asks Spotify once for the play history of your account, the same list Spotify's own apps show as recently played. It asks for the title, artist, album and cover of those songs too, and stores all of it in `history.db`. This goes over your existing sign-in and needs no extra permission. It is only ever your own history, never a friend's, and nobody but Spotify is contacted for it.

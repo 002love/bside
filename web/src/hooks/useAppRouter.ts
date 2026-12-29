@@ -50,7 +50,7 @@ export interface AppRouteState {
 }
 
 export interface UseAppRouterResult extends AppRouteState {
-  navigateTab: (tab: NavKey) => void;
+  navigateTab: (tab: NavKey, visit?: Record<string, unknown>) => void;
   /** Replaces the room with Home if this visit is still current when the request finishes. */
   returnHomeFromRoom: () => void;
   /** Goes to what friends played from a playlist, for the ones Spotify does not show. */
@@ -338,19 +338,20 @@ export function useAppRouter(): UseAppRouterResult {
     document.title = TAB_TITLES[route.activeTab];
   }, [route.activeTab]);
 
-  const pushRoute = useCallback((next: AppRouteState) => {
+  const pushRoute = useCallback((next: AppRouteState, visit?: Record<string, unknown>) => {
     const nextUrl = buildUrl(next);
-    if (typeof window !== 'undefined' && getCurrentUrl() !== nextUrl) {
+    // A folder has the address of the library, but needs its own entry for Back.
+    if (typeof window !== 'undefined' && (visit || getCurrentUrl() !== nextUrl)) {
       const step = newStep(stepsRef.current.index + 1);
-      window.history.pushState(step, '', nextUrl);
+      window.history.pushState({ ...visit, ...step }, '', nextUrl);
       goToStep({ ...step, last: step.index });
     }
     setRoute(next);
   }, [goToStep]);
 
   const navigateTab = useCallback(
-    (tab: NavKey) => {
-      pushRoute({ ...NO_DETAILS, activeTab: tab });
+    (tab: NavKey, visit?: Record<string, unknown>) => {
+      pushRoute({ ...NO_DETAILS, activeTab: tab }, visit);
     },
     [pushRoute],
   );

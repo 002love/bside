@@ -7,14 +7,22 @@ export interface SearchFieldProps {
   /** What the address says is searched for. */
   text: string;
   onSearch: (text: string) => void;
-  /** Somebody pressed the shortcut or the icon: the field takes the focus and says so. */
+  /** Somebody pressed the search icon: the field takes the focus and says so. */
   isWanted: boolean;
   onFocused: () => void;
+  onOpenPalette?: () => void;
   className?: string;
 }
 
 /** The one search field of the app. What is typed goes to the search page at once. */
-export function SearchField({ text, onSearch, isWanted, onFocused, className }: SearchFieldProps) {
+export function SearchField({
+  text,
+  onSearch,
+  isWanted,
+  onFocused,
+  onOpenPalette,
+  className,
+}: SearchFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Not a layout effect: a dialog that closes at the same time holds the focus until then.
@@ -76,9 +84,17 @@ export function SearchField({ text, onSearch, isWanted, onFocused, className }: 
           <X className="h-4 w-4" />
         </button>
       ) : (
-        <kbd className="pointer-events-none absolute right-4 font-body text-[12px] text-[var(--ink-muted)] group-focus-within/search:hidden pointer-coarse:hidden">
-          {searchShortcutLabel()}
-        </kbd>
+        onOpenPalette && (
+          <button
+            type="button"
+            onClick={onOpenPalette}
+            aria-label="Open command palette"
+            title="Open command palette"
+            className="tactile-press absolute right-1 h-10 cursor-pointer px-3 text-[12px] text-[var(--ink-secondary)] hover:text-white pointer-coarse:hidden"
+          >
+            <kbd className="font-body">{searchShortcutLabel()}</kbd>
+          </button>
+        )
       )}
     </form>
   );
