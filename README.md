@@ -153,6 +153,7 @@ On Windows PowerShell, install the CLI with `irm https://raw.githubusercontent.c
 | [Data and privacy](docs/privacy.md) | What is stored, what is sent and to whom |
 | [Code signing policy](docs/code-signing.md) | Why Windows warns, who approves releases, how to check a file |
 | [How it works](docs/how-it-works.md) | Architecture and the HTTP API |
+| [Raycast extension](extensions/raycast/README.md) | Control playback, search, devices and Listen Along from Raycast on macOS |
 
 ## Contributing
 

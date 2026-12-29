@@ -1,0 +1,126 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "bside",
+  "title": "bside",
+  "description": "Control bside playback, search and play music, switch Spotify Connect devices, and listen along with friends.",
+  "icon": "command-icon.png",
+  "author": "002love",
+  "categories": [
+    "Media"
+  ],
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "preferences": [
+    {
+      "name": "serverUrl",
+      "type": "textfield",
+      "required": true,
+      "default": "http://127.0.0.1:8787",
+      "title": "bside Server URL",
+      "placeholder": "http://127.0.0.1:8787",
+      "description": "Base URL of your running bside server (local bside ui, Docker, or Tailscale)."
+    },
+    {
+      "name": "apiToken",
+      "type": "password",
+      "required": false,
+      "title": "API Token",
+      "description": "Optional Bearer token from bside Settings -> Links or --api-token / BSIDE_API_TOKEN."
+    },
+    {
+      "name": "dashboardPassword",
+      "type": "password",
+      "required": false,
+      "title": "Dashboard Password",
+      "description": "Optional password if your bside dashboard is password-protected (used when API Token is not set)."
+    }
+  ],
+  "commands": [
+    {
+      "name": "now-playing",
+      "title": "Now Playing",
+      "subtitle": "bside",
+      "description": "View the current track, queue, and playback controls.",
+      "mode": "view"
+    },
+    {
+      "name": "menu-bar-player",
+      "title": "Now Playing (Menu Bar)",
+      "subtitle": "bside",
+      "description": "Show the current track and quick playback controls in the macOS menu bar.",
+      "mode": "menu-bar",
+      "interval": "10s"
+    },
+    {
+      "name": "play-pause",
+      "title": "Play / Pause",
+      "subtitle": "bside",
+      "description": "Toggle playback on the active bside device.",
+      "mode": "no-view"
+    },
+    {
+      "name": "next-track",
+      "title": "Next Track",
+      "subtitle": "bside",
+      "description": "Skip to the next track in bside.",
+      "mode": "no-view"
+    },
+    {
+      "name": "previous-track",
+      "title": "Previous Track",
+      "subtitle": "bside",
+      "description": "Go back to the previous track in bside.",
+      "mode": "no-view"
+    },
+    {
+      "name": "toggle-like",
+      "title": "Like / Unlike Current Track",
+      "subtitle": "bside",
+      "description": "Save or remove the currently playing track in Liked Songs.",
+      "mode": "no-view"
+    },
+    {
+      "name": "search-and-play",
+      "title": "Search & Play",
+      "subtitle": "bside",
+      "description": "Search via bside and play or queue tracks, albums, artists, and playlists.",
+      "mode": "view"
+    },
+    {
+      "name": "switch-device",
+      "title": "Switch Device",
+      "subtitle": "bside",
+      "description": "Transfer Spotify Connect playback to another available device.",
+      "mode": "view"
+    },
+    {
+      "name": "friend-activity",
+      "title": "Friend Activity & Listen Along",
+      "subtitle": "bside",
+      "description": "See what friends are listening to right now and start or stop Listen Along.",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.18.1",
+    "@raycast/utils": "^2.3.3"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^2.2.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "eslint": "^9.20.0",
+    "prettier": "^3.5.0",
+    "typescript": "^5.8.0"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "fix-lint": "ray lint --fix",
+    "lint": "ray lint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/client.test.ts"
+  }
+}
