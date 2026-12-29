@@ -475,6 +475,14 @@ impl JamManager {
         self.member().is_some()
     }
 
+    /// Being a member can also mean we stepped away to play something of our own.
+    pub(crate) fn listening_together(&self) -> bool {
+        self.member().map_or_else(
+            || self.party.is_jam(),
+            |member| !member.room().follower.is_apart(now_ms()),
+        )
+    }
+
     pub fn is_on(&self) -> bool {
         self.is_member() || self.party.is_jam()
     }

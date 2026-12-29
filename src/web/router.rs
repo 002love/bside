@@ -369,6 +369,7 @@ pub fn build_router_with_options(
         dj: Arc::new(dj),
         http,
     };
+    let discord = super::discord::routes(&state, options.relay_until.clone());
     if let Some(shutdown) = options.relay_until {
         tokio::spawn(relay::client::publish(state.clone(), shutdown.clone()));
         tokio::spawn(relay::party::host::keep_open(
@@ -544,6 +545,7 @@ pub fn build_router_with_options(
         .route("/embeds/preview/overlay", get(preview_overlay_html))
         .route("/embeds/preview/stream", get(preview_player_stream))
         .route("/soloist/pair-code", post(api_soloist_pair_code))
+        .merge(discord)
         .merge(app_routes())
         .fallback(api_not_found)
         .layer(axum::middleware::from_fn_with_state(
