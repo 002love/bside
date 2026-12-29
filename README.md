@@ -5,8 +5,9 @@
 <h1 align="center">bside</h1>
 
 <p align="center">
-  A Spotify player built around your friends.<br />
-  Free, open source, runs on your own computer.
+  A fast, open-source Spotify player — no Electron, built around your library and your friends.<br />
+  Lossless playback, 10-band EQ, desktop AI DJ, BPM/key Mix, reactive lyrics, podcasts, Jams, Discord Rich Presence, and local SQLite history.<br />
+  Desktop app (macOS, Windows, Linux), Docker server, and phone PWA.
 </p>
 
 <p align="center">
@@ -22,7 +23,14 @@ https://github.com/user-attachments/assets/5cf2d92c-1dfc-4c8f-a84b-3a9d02138f18
   <img src="docs/assets/screenshots/album.png" alt="An album in bside. Four friends who listen to it sit on the rim of its record, and maya, who is playing it right now, has a ring around her picture." />
 </p>
 
-Your whole Spotify library, and your friends in it. Every album, artist and playlist shows who else listens to it, and who does right now. The [live demo](https://bside.dentry.rocks) runs in your browser with made-up friends, so you can click around before you install anything.
+bside replaces the official Spotify desktop app with a single Rust binary and adds what Spotify leaves out or keeps on mobile:
+
+- **Full player, no Electron** — plays music directly up to lossless via Spotify Soloist (or controls any Spotify Connect device), with a 10-band equalizer, synced lyrics that react to the music, `Cmd/Ctrl+K` command palette, sleep timer, podcasts & episodes, Discord Rich Presence, and two layouts.
+- **Desktop features Spotify doesn't ship** — talk to Spotify's AI DJ with saved moods, browse Made For You mixes and new releases on Home, view Blend story cards, and turn on **Mix** with **Smart reorder** by tempo and Camelot key.
+- **Built around your friends** — real-time Friend Activity on every album, artist and playlist, one-click **Listen along**, native Spotify **Jams** and bside Jam rooms, and **Party queues** where guests add songs by QR code with no Spotify account.
+- **Your listening archive, local-first** — every play, skip, heatmap, taste match, and rebuilt friend playlist stays in one SQLite file on your computer or home server. Zero telemetry.
+
+Try the [live demo](https://bside.dentry.rocks) in your browser with sample friends before installing anything.
 
 ## Listen along
 
