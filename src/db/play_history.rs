@@ -559,13 +559,9 @@ impl Database {
                 {
                     return true;
                 }
-                if existing.played_at_ms >= cand.played_at_ms
+                existing.played_at_ms >= cand.played_at_ms
                     && existing.played_at_ms.saturating_add(LIVE_SPAN_TAIL_GUARD_MS)
                         < cand.ended_at_ms
-                {
-                    return true;
-                }
-                false
             } else {
                 let window = match existing.duration_ms.filter(|&d| d > 0) {
                     Some(d) => track_dedupe_window_ms(Some(d)),
