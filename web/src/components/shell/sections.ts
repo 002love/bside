@@ -32,6 +32,7 @@ export const SECTIONS: readonly Section[] = [
       { value: 'library-playlists', label: 'Playlists' },
       { value: 'library-albums', label: 'Albums' },
       { value: 'library-artists', label: 'Artists' },
+      { value: 'podcasts', label: 'Podcasts' },
       { value: 'playlists', label: 'From friends' },
       { value: 'history', label: 'History' },
     ],
@@ -53,7 +54,7 @@ export function sectionOf(tab: NavKey): Section | null {
 
 /** The tab of a phone that a page belongs to. In the panel on the left a playlist has its own row. */
 export function tabBarSection(tab: NavKey): SectionKey | null {
-  if (tab === 'artist' || tab === 'album' || tab === 'playlist' || tab === 'radio') return 'library';
+  if (tab === 'show' || tab === 'artist' || tab === 'album' || tab === 'playlist' || tab === 'radio') return 'library';
   return sectionOf(tab)?.key ?? null;
 }
 

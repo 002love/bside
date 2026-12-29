@@ -6,7 +6,7 @@ import { cachedResource, fetchResource } from '@/lib/resourceCache';
 import type { LibraryErrorCode, ListPart, SearchKind, SearchResults } from '@/types/library';
 
 /** What the words above the results choose. Friends are known here, Spotify is not asked for them. */
-export type SearchView = SearchKind | 'friends';
+export type SearchView = SearchKind | 'friends' | 'podcasts';
 export type ResultList = Exclude<SearchKind, 'all'>;
 
 /** Whoever types on gets one answer for the word and not one for every letter. */
@@ -55,7 +55,7 @@ export interface SearchAnswer {
 export function useSearch(typed: string, view: SearchView): SearchAnswer {
   const { selfUri } = useLibraryNav();
   const text = useSettled(typed.trim().replace(/\s+/g, ' '));
-  const kind = view === 'friends' ? null : view;
+  const kind = view === 'friends' || view === 'podcasts' ? null : view;
   const url =
     text === '' || kind === null ? null : searchUrl(text, kind, 0, kind === 'all' ? FEW : MANY);
   const answer = useAnswer(url, isSearchResults);

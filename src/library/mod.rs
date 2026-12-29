@@ -121,6 +121,7 @@ pub trait LibrarySource: Send + Sync {
         offset: usize,
         limit: usize,
     ) -> Answer<'_, Page<AlbumCard>>;
+    fn podcasts(&self, list: model::PodcastList, offset: usize) -> Answer<'_, model::Podcasts>;
     fn album(&self, uri: String) -> Answer<'_, AlbumDetails>;
     fn search(
         &self,
@@ -537,6 +538,22 @@ impl LibraryHub {
         let ask = || self.ask(self.source.album(uri.to_string()));
         let album = self.albums.get(uri.to_string(), ask).await;
         self.keep_page(&account, uri, album).await
+    }
+
+    pub async fn podcasts(
+        &self,
+        list: model::PodcastList,
+        offset: usize,
+    ) -> Result<model::Podcasts, LibraryError> {
+        match &list {
+            model::PodcastList::Show(uri) => check_uri(uri, "show")?,
+            model::PodcastList::Search(text) if text.trim().is_empty() || offset >= 1000 => {
+                return Ok(model::Podcasts::default());
+            }
+            _ => {}
+        }
+        self.connected().await?;
+        self.ask(self.source.podcasts(list, offset)).await
     }
 
     pub async fn search(

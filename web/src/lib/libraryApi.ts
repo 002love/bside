@@ -9,6 +9,7 @@ import type {
   LibraryErrorCode,
   ListPart,
   PlaylistDetails,
+  Podcasts,
   RadioDetails,
   LibraryPlaylist,
   ReleaseGroup,
@@ -140,3 +141,9 @@ export function libraryUri(contextUri: string, selfUri: string | null): string {
 export function samePlace(uri: string, contextUri: string, selfUri: string | null): boolean {
   return libraryUri(uri, selfUri) === libraryUri(contextUri, selfUri);
 }
+
+export const PODCASTS_URL = '/api/library/podcasts';
+export const podcastUrl = (list: 'shows' | 'episodes' | 'show' | 'search', value = '') =>
+  url(PODCASTS_URL, list === 'show' ? { list, uri: value } : list === 'search' ? { list, q: value } : { list });
+export const isPodcasts = (value: unknown): value is Podcasts =>
+  has(value, 'shows', 'episodes') && (value.next_offset === null || typeof value.next_offset === 'number');

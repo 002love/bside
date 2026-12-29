@@ -271,3 +271,28 @@ export type LibraryErrorCode =
   | 'dj_unavailable'
   /** bside could not store it on the server. */
   | 'not_kept';
+
+export interface PodcastItem extends NamedUri {
+  image_url: string | null;
+  description: string;
+  is_saved: boolean;
+}
+
+export interface Show extends PodcastItem {
+  publisher: string;
+}
+
+export interface Episode extends PodcastItem {
+  show: NamedUri | null;
+  release_date: string;
+  duration_ms: number;
+  resume_ms: number;
+  played: boolean;
+  playable: boolean;
+}
+
+export interface Podcasts {
+  shows: Show[];
+  episodes: Episode[];
+  next_offset: number | null;
+}

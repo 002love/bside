@@ -85,6 +85,7 @@ struct PlayerState {
     devices: Vec<PlayerDevice>,
     active_device: Option<String>,
     track: Option<usize>,
+    episode: Option<(usize, usize)>,
     /// What the DJ says before `track` starts. The first one is heard now.
     voice: VecDeque<Clip>,
     context: Option<PlaysFrom>,
@@ -221,6 +222,7 @@ impl DemoPlayer {
             ],
             active_device: Some("demo-dev-macbook".to_string()),
             track: first,
+            episode: None,
             voice: VecDeque::new(),
             context: Some(PlaysFrom::Catalog(ctx)),
             dj: DjNow::default(),
@@ -345,6 +347,9 @@ impl DemoPlayer {
 
     /// How long the clip or the song is that is heard now.
     fn duration_ms(&self, st: &PlayerState) -> i64 {
+        if let Some((show, ep)) = st.episode {
+            return self.cat.shows[show].episodes[ep].duration_ms;
+        }
         match (st.voice.front(), st.track) {
             (Some(clip), _) => clip.duration_ms,
             (None, Some(track)) => self.cat.tracks[track].duration_ms,
@@ -376,7 +381,23 @@ impl DemoPlayer {
         });
         // The song waits until the DJ is done.
         let announced = st.track.filter(|_| clip.is_some());
-        let track = clip.or_else(|| st.track.map(|t| {
+        let episode = st.episode.map(|(s, e)| {
+            let show = &cat.shows[s];
+            let ep = &show.episodes[e];
+            let album = NamedUri { uri: show.uri.clone(), name: show.name.clone() };
+            PlayerTrack {
+                uri: ep.uri.clone(),
+                name: ep.name.clone(),
+                all_artists: show.name.clone(),
+                artists: vec![album.clone()],
+                album: Some(album),
+                cover_url: Some(super::dataset::art_url(&show.art_key)),
+                duration_ms: ep.duration_ms,
+                item_type: "episode".into(),
+                spotify_url: spotify_uri_to_url(&ep.uri),
+            }
+        });
+        let track = episode.or(clip).or_else(|| st.track.map(|t| {
             let tr = &cat.tracks[t];
             let album = &cat.albums[tr.album];
             let mut artists = vec![NamedUri {
@@ -454,7 +475,7 @@ impl DemoPlayer {
             })
             .collect();
         let duration = self.duration_ms(st);
-        let has_track = st.track.is_some();
+        let has_track = track.is_some();
         PlayerSnapshot {
             connected: true,
             updated_at_ms: now_ms,
@@ -502,6 +523,9 @@ impl DemoPlayer {
             let st = self.state.lock().await;
             self.build_snapshot(&st, now_ms)
         };
+        if let Some(ep) = snap.track.as_ref().filter(|t| t.item_type == "episode") {
+            self.lists.read().positions.insert(ep.uri.clone(), snap.position_ms);
+        }
         self.hub.publish(snap.clone()).await;
         snap
     }
@@ -717,6 +741,7 @@ impl DemoPlayer {
                 st.history.remove(0);
             }
         }
+        st.episode = None;
         st.track = Some(track);
         st.voice.clear();
         st.position_ms = position_ms.max(0);
@@ -724,6 +749,19 @@ impl DemoPlayer {
     }
 
     fn advance(&self, st: &mut PlayerState, start_ts: i64) {
+        if let Some((s, e)) = st.episode {
+            let episodes = &self.cat.shows[s].episodes;
+            self.lists.read().positions.insert(episodes[e].uri.clone(), episodes[e].duration_ms);
+            if e + 1 < episodes.len() {
+                st.episode = Some((s, e + 1));
+                st.position_ms = 0;
+                st.position_ts = start_ts;
+            } else {
+                st.is_playing = false;
+                st.position_ms = episodes[e].duration_ms;
+            }
+            return;
+        }
         if st.voice.pop_front().is_some() {
             st.position_ms = 0;
             st.position_ts = start_ts;
@@ -747,7 +785,7 @@ impl DemoPlayer {
     /// at the end of the track instead (Listen Along drives the next track).
     pub async fn tick(&self, now_ms: i64, hold: bool) -> bool {
         let mut st = self.state.lock().await;
-        if st.track.is_none() || !st.is_playing || hold {
+        if (st.track.is_none() && st.episode.is_none()) || !st.is_playing || hold {
             return false;
         }
         let dur = self.duration_ms(&st);
@@ -828,6 +866,29 @@ impl DemoPlayer {
                 .or(req.skip_to_uri.as_deref())
                 .filter(|s| !s.trim().is_empty());
 
+            let from = req.context_uri.as_deref().filter(|u| u.starts_with("spotify:show:"));
+            if from.is_some() || explicit_track.is_some_and(|u| u.starts_with("spotify:episode:")) {
+                let (s, e) = self.cat.shows.iter().enumerate().find_map(|(s, show)| {
+                    if from.is_some_and(|uri| uri != show.uri) {
+                        return None;
+                    }
+                    let e = show.episodes.iter().position(|ep| explicit_track.is_none_or(|uri| ep.uri == uri))?;
+                    Some((s, e))
+                }).ok_or_else(|| PlayerError::invalid_input("Unknown demo episode"))?;
+                st.context = Some(PlaysFrom::Catalog(PlayContext::Show(s)));
+                st.track = None;
+                st.voice.clear();
+                st.replace_context(VecDeque::new());
+                st.preview_len = None;
+                st.episode = Some((s, e));
+                st.position_ms = req.position_ms.unwrap_or(0).clamp(0, self.duration_ms(&st));
+                st.position_ts = now_ms;
+                st.is_playing = !req.initially_paused.unwrap_or(false);
+                st.active_device = Some(device_id.clone());
+                drop(st);
+                return Ok((device_id, self.publish().await));
+            }
+
             let ordered: Vec<usize> =
                 req.order.iter().filter_map(|uri| self.cat.track_by_uri(uri)).collect();
             let is_ordered = !ordered.is_empty() && ctx.is_some();
@@ -854,7 +915,7 @@ impl DemoPlayer {
             let mut greeting = None;
             if track.is_none() && ctx.is_none() {
                 // Plain "play" resumes the current item.
-                if st.track.is_some() {
+                if st.track.is_some() || st.episode.is_some() {
                     st.position_ts = now_ms;
                     st.is_playing = !req.initially_paused.unwrap_or(false);
                 }
@@ -1013,7 +1074,7 @@ impl DemoPlayer {
         let device = {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, device_id)?;
-            if st.track.is_some() {
+            if st.track.is_some() || st.episode.is_some() {
                 let dur = self.duration_ms(&st);
                 st.position_ms = Self::estimated_position(&st, dur, now_ms);
                 st.position_ts = now_ms;
@@ -1066,9 +1127,9 @@ impl DemoPlayer {
             }
             // One press leaves out everything the DJ has to say.
             st.voice.truncate(1);
+            st.is_playing = true;
             self.advance(&mut st, now_ms);
             st.repeat = repeat;
-            st.is_playing = true;
             device
         };
         Ok((device, self.publish().await))
@@ -1084,7 +1145,7 @@ impl DemoPlayer {
             let device = Self::resolve_device(&st, device_id)?;
             let dur = self.duration_ms(&st);
             let pos = Self::estimated_position(&st, dur, now_ms);
-            if pos > 3_000 || st.history.is_empty() || !st.voice.is_empty() {
+            if st.episode.is_some() || pos > 3_000 || st.history.is_empty() || !st.voice.is_empty() {
                 st.voice.clear();
                 st.position_ms = 0;
                 st.position_ts = now_ms;
@@ -1412,7 +1473,7 @@ impl DemoPlayer {
         {
             let mut st = self.state.lock().await;
             let device = Self::resolve_device(&st, Some(target))?;
-            if st.track.is_some() {
+            if st.track.is_some() || st.episode.is_some() {
                 let dur = self.duration_ms(&st);
                 st.position_ms = Self::estimated_position(&st, dur, now_ms);
                 st.position_ts = now_ms;

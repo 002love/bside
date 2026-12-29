@@ -62,8 +62,8 @@ export function SearchField({
         value={text}
         onChange={(event) => onSearch(event.target.value)}
         onKeyDown={handleKeyDown}
-        placeholder="Songs, artists, albums, friends"
-        aria-label="Search for songs, artists, albums and friends"
+        placeholder="Music, podcasts, friends"
+        aria-label="Search for music, podcasts and friends"
         enterKeyHint="search"
         autoComplete="off"
         autoCorrect="off"

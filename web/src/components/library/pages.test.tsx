@@ -2,6 +2,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ShowPage } from '@/components/library/Podcasts';
 import { AlbumPage } from '@/components/library/AlbumPage';
 import { ArtistPage } from '@/components/library/ArtistPage';
 import { clearGlimpses, noteGlimpse } from '@/components/library/glimpse';
@@ -129,6 +130,39 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
+});
+
+describe('ShowPage', () => {
+  it('plays from the show, displays progress and rolls back a refused save', async () => {
+    const uri = 'spotify:show:Talk';
+    const episode = {
+      uri: 'spotify:episode:Hello', name: 'Hello', playable: true, duration_ms: 120000,
+      resume_ms: 60000, release_date: '2024-01-02', is_saved: false,
+    };
+    const changes: unknown[] = [];
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (path === '/api/library/keep') {
+        changes.push(JSON.parse(String(init?.body)));
+        return Response.json({ code: 'not_allowed' }, { status: 403 });
+      }
+      if (path === '/api/library') return Response.json({ entries: [], pins: [] });
+      return Response.json({
+        shows: [{ uri, name: 'Talk', publisher: 'Sam', is_saved: true }],
+        episodes: [episode, { ...episode, uri: 'spotify:episode:Bye', name: 'Bye', played: true, resume_ms: 0 }],
+        next_offset: null,
+      });
+    });
+    await show(<ShowPage uri={uri} />);
+    expect(button('Unfollow')).toBeTruthy();
+    expect(box.textContent).toContain('1 min left');
+    expect(box.textContent).toContain('Played');
+    await fire(button('Play Hello'), 'click');
+    expect(player.play).toHaveBeenCalledWith({ context_uri: uri, track_uri: episode.uri, position_ms: 60000 });
+    await fire(button('Save to Your episodes'), 'click');
+    expect(changes).toEqual([{ uri: episode.uri, kept: true }]);
+    expect(button('Save to Your episodes', box.querySelector('article')!)).toBeTruthy();
+    hideNotice();
+  });
 });
 
 describe('SongList', () => {

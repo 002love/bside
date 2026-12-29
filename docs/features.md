@@ -78,6 +78,8 @@ Press **Cmd+K** on macOS or **Ctrl+K** on Windows and Linux to open the [command
 
 ## Library
 
+- **Podcasts** brings together the shows you follow and **Your episodes**. Find either in Search or the command palette. Open a show to read episode descriptions and use the plus to follow the show or save an episode. Press the check to undo it. Episodes pick up where you left off when Spotify supplies a resume point. The player skips back or ahead 15 seconds, and the episode title opens the show when known.
+
 - **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
 - **The plus** next to a song saves it to Liked Songs and turns into a check. A song that is already in Liked Songs or in one of your playlists has the check from the start. Pressing the check opens a list of Liked Songs and your playlists where you put the song in or take it out.
 - **Blends** show the cover in the center of the record. Press a face on the rim to open a profile. Each song shows who it was picked for. Your taste match is above the songs, and a press on it opens the story cards Spotify's phone app has.

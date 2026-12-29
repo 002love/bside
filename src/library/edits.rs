@@ -99,6 +99,12 @@ impl LibraryHub {
         if check_uri(uri, "playlist").is_ok() {
             return self.keep_playlist(uri, kept).await.map(Some);
         }
+        if check_uri(uri, "show").is_ok() || check_uri(uri, "episode").is_ok() {
+            self.connected().await?;
+            let _changing = self.changing.lock().await;
+            self.ask(self.source.keep(uri.to_string(), kept)).await?;
+            return Ok(None);
+        }
         let is_album = check_uri(uri, "album").is_ok();
         if !is_album {
             check_uri(uri, "artist")?;

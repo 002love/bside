@@ -7,16 +7,15 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
-import { useLibrary } from '@/components/library/useLibrary';
 import { usePlay } from '@/components/library/usePlay';
 import { keptText, keepLabel, queuedText } from '@/components/library/words';
 import { ContextMenu, type ContextMenuEntry } from '@/components/ui/ContextMenu';
 import { usePlayerState } from '@/headless';
 import { copyText } from '@/lib/clipboard';
-import { allPlaylists, isSaved, SAVED_URL } from '@/lib/libraryApi';
+import { allPlaylists, isLibrary, isSaved, LIBRARY_URL, SAVED_URL } from '@/lib/libraryApi';
 import { keepThing, plainCard, type Keepable } from '@/lib/libraryEdits';
 import { spotifyUriToUrl } from '@/lib/utils';
-import { DJ_URI, LIKED_SONGS_URI, type PlaylistCard } from '@/types/library';
+import { DJ_URI, LIKED_SONGS_URI, type Episode, type PlaylistCard } from '@/types/library';
 
 const LIKED_SONGS_URL = 'https://open.spotify.com/collection/tracks';
 const MOST_ARTISTS = 3;
@@ -25,6 +24,7 @@ const MOST_ARTISTS = 3;
 export interface Thing extends Keepable {
   /** What phones show below its name. Otherwise that is who made it. */
   detail?: string;
+  episode?: Episode;
   /** Whether the account keeps it, if its own page says so. Otherwise the library is asked. */
   isKept?: boolean;
   /** Its page is on the screen, which has a button to play it. */
@@ -49,8 +49,8 @@ const isFixed = (uri: string) => uri === LIKED_SONGS_URI || uri === DJ_URI || is
 /** Whether an album, an artist or a playlist of somebody is in the library of the account. */
 export function useKept(thing: Thing): Kept {
   const { uri, playlist, isKept: known } = thing;
-  const { data: library } = useLibrary();
   const isList = playlist !== undefined || isPlaylist(uri);
+  const { data: library } = useAnswer(isList ? LIBRARY_URL : null, isLibrary);
   const needsSaved = known === undefined && !isFixed(uri) && !isList;
   const { data: saved } = useAnswer(needsSaved ? SAVED_URL : null, isSaved);
   if (isFixed(uri)) return { canKeep: false, isKept: null, card: null };
@@ -76,32 +76,34 @@ export function useKept(thing: Thing): Kept {
  * it, go on from it, share it. Only those that are possible.
  */
 export function useThingEntries(thing: Thing): ContextMenuEntry[] {
-  const { uri, name, artists, isPage = false } = thing;
+  const { uri, name, artists, episode, isPage = false } = thing;
   const { open, showRebuilt } = useLibraryNav();
   const { queueAll } = usePlayerState();
-  const { canControl, isJamMember, isFrom, isPlaying, playThing } = usePlay();
+  const { canControl, isJamMember, isFrom, isPlaying, playThing, isSong, playSong } = usePlay();
   const { canKeep, isKept, card } = useKept(thing);
   const playlistActions = usePlaylistActions();
 
   const isLiked = uri === LIKED_SONGS_URI;
   const isDj = uri === DJ_URI;
-  const isEmpty = card?.total_songs === 0;
+  const podcast = Boolean(episode) || uri.startsWith('spotify:show:');
+  const isEmpty = card?.total_songs === 0 || episode?.playable === false;
   const url = isLiked ? LIKED_SONGS_URL : spotifyUriToUrl(uri);
   const actions = card ? playlistActions(card).filter((entry) => entry.type === 'item') : [];
 
   const listening: ContextMenuEntry[] = [];
   if (!isPage && !isEmpty) {
-    const isOn = isPlaying && isFrom(uri);
+    const current = episode ? isSong(uri) : isFrom(uri);
+    const isOn = isPlaying && current;
     listening.push({
       type: 'item',
       id: 'play-pause',
       label: isOn ? 'Pause' : 'Play',
       icon: isOn ? <Pause className="fill-current" /> : <Play className="fill-current" />,
-      disabled: (!canControl && !isFrom(uri)) || (isJamMember && isLiked),
-      onSelect: () => playThing(uri),
+      disabled: (!canControl && !current) || (isJamMember && isLiked),
+      onSelect: () => episode ? playSong(uri, episode.show?.uri ?? null, episode.resume_ms) : playThing(uri),
     });
   }
-  if (!isEmpty && !isDj && !isArtist(uri) && !isPerson(uri)) {
+  if (!podcast && !isEmpty && !isDj && !isArtist(uri) && !isPerson(uri)) {
     listening.push({
       type: 'item',
       id: 'add-to-queue',
@@ -140,9 +142,15 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
       },
     }));
   if (!isEmpty && isPlaylist(uri)) leading.push(...radioEntry(uri, open));
-  // Nobody else can play from one's own Liked Songs, a blend is only for the people in it, and
-  // artists and people have all plays on their page.
-  if (!isLiked && !card?.is_blend && !isArtist(uri) && !isPerson(uri)) {
+  if (episode?.show) {
+    const show = episode.show;
+    leading.push({
+      type: 'item', id: 'show', label: 'Go to show', icon: <MicVocal />,
+      onSelect: () => open(show.uri),
+    });
+  }
+  // Only public playlists and albums have a list of friends' plays.
+  if (!podcast && !isLiked && !card?.is_blend && !isArtist(uri) && !isPerson(uri)) {
     leading.push({
       type: 'item',
       id: 'rebuilt',

@@ -22,7 +22,7 @@ export interface Play {
   /** Plays an album, a playlist, an artist or Liked Songs. Pauses and goes on if it is on already. */
   playThing: (uri: string) => void;
   /** Plays a song and what follows it in `contextUri`. Pauses and goes on if it is on already. */
-  playSong: (songUri: string, contextUri: string | null) => void;
+  playSong: (songUri: string, contextUri: string | null, positionMs?: number) => void;
   addToQueue: (songUri: string) => void;
 }
 
@@ -58,13 +58,17 @@ export function usePlay(): Play {
           void play({ context_uri: uri });
         }
       },
-      playSong: (uri, from) => {
+      playSong: (uri, from, positionMs) => {
+        const start = positionMs === undefined ? {} : { position_ms: positionMs };
         // The song in the player is marked current everywhere. Pausing and resuming it keeps its
         // own queue and Jam instead of replacing them with whichever list it was seen in.
         if (isSong(uri)) void togglePlay();
         else if (!canControl) return;
         else if (from === null || (isJamMember && isLikedSongsContext(null, from))) {
-          void play({ track_uri: uri });
+          void play({ track_uri: uri, ...start });
+        } else if (uri.startsWith('spotify:episode:')) {
+          // A device that refuses a show context can still play the episode on its own.
+          void play({ context_uri: from, track_uri: uri, ...start });
         } else {
           void play({ context_uri: from, skip_to_uri: uri });
         }
