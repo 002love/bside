@@ -12,7 +12,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    GuestSelfStatus, GuestTrackMetadataHint, MAX_QUEUE_LOG_ENTRIES, MAX_SHOWN_REQUESTS, PartyError,
+    GuestSelfStatus, GuestTrackMetadataHint, MAX_QUEUE_LOG_ENTRIES, PartyError,
     PartyErrorCode, PartyGuestRoomSnapshot, PartyInner, PartyManager, PartyQueueEntry,
     PartyRelayStatus, PartyRequestStatus, PartyStatus, PlayerCommand, PublicPartyRequestItem,
     generate_room_code,
@@ -179,6 +179,9 @@ struct QueueAttribution {
     guest_name: String,
     added_at_ms: i64,
     seen_in_spotify: bool,
+    /// True while the adapter call to add this track is still in flight; allows a concurrent
+    /// `follow_jam` to bind `queue_id` to this user without showing a phantom row prematurely.
+    in_flight: bool,
 }
 
 impl QueueAttribution {
@@ -238,6 +241,7 @@ impl QueueAttribution {
             self.duration_ms = item.duration_ms;
         }
         self.seen_in_spotify = true;
+        self.in_flight = false;
     }
 }
 
@@ -480,11 +484,12 @@ impl Jam {
             }
         }
 
-        // Optimistically include freshly added tracks not yet echoed by Spotify Connect.
+        // Optimistically include freshly added tracks not yet echoed by Spotify Connect
+        // (excluding in-flight adds whose adapter call has not succeeded yet).
         let pending_insert_at = last_queued_out_idx.map_or(0, |i| i + 1);
         let mut optimistic = Vec::new();
         for (idx, attr) in self.attributions.iter().enumerate() {
-            if !matched_attrs.contains(&idx) && !attr.seen_in_spotify {
+            if !matched_attrs.contains(&idx) && !attr.seen_in_spotify && !attr.in_flight {
                 optimistic.push(JamQueueItem {
                     item: attr.to_queue_item(),
                     id: Some(attr.id),
@@ -580,7 +585,7 @@ impl PartyInner {
             if track_changed {
                 has_changed = true;
                 if let Some(track) = &snap.track {
-                    if let Some((pending, _)) = jam.pending_play.take().filter(|(p, _)| {
+                    if jam.pending_play.as_ref().is_some_and(|(p, _)| {
                         is_release_match(
                             &p.track_uri,
                             &p.track_name,
@@ -590,7 +595,7 @@ impl PartyInner {
                             Some(track.duration_ms),
                         )
                     }) {
-                        jam.now_playing = Some(pending);
+                        jam.now_playing = jam.pending_play.take().map(|(p, _)| p);
                     } else if let Some(idx) = jam.attributions.iter().enumerate().position(
                         |(idx, attr)| {
                             !matched_set.contains(&idx)
@@ -646,6 +651,7 @@ impl PartyInner {
                         guest_name: host_name.clone(),
                         added_at_ms: now_ms,
                         seen_in_spotify: true,
+                        in_flight: false,
                     });
                 }
             }
@@ -734,7 +740,7 @@ impl PartyInner {
         let with = |status| self.requests.iter().filter(move |e| e.status == status);
         with(PartyRequestStatus::Playing)
             .chain(with(PartyRequestStatus::Pending))
-            .take(MAX_SHOWN_REQUESTS)
+            .take(MAX_WAITING)
     }
 
     fn check_control(&self, by: By<'_>) -> Result<(), PartyError> {
@@ -1240,7 +1246,7 @@ impl PartyManager {
                     }
 
                     let attr_id = attr.map(|a| a.id);
-                    let resolved_qid = queue_id
+                    let mut resolved_qid = queue_id
                         .or_else(|| attr.and_then(|a| a.queue_id.clone()));
                     let resolved_uri = track_uri
                         .or_else(|| attr.map(|a| a.track_uri.clone()))
@@ -1253,12 +1259,37 @@ impl PartyManager {
                         })
                         .ok_or_else(gone)?;
 
+                    // If we still have no `queue_id`, try to resolve it from `snap.queued()`
+                    // without stealing another user's bound `queue_id`.
+                    if resolved_qid.is_none() {
+                        let claimed_by_other = |qid: &str| {
+                            jam.attributions.iter().any(|a| {
+                                a.queue_id.as_deref() == Some(qid) && Some(a.id) != attr_id
+                            })
+                        };
+                        resolved_qid = snap
+                            .queued()
+                            .find(|t| {
+                                t.uri == resolved_uri
+                                    && t.queue_id
+                                        .as_deref()
+                                        .is_some_and(|qid| !claimed_by_other(qid))
+                            })
+                            .and_then(|t| t.queue_id.clone());
+                    }
+
                     // Verify the item is actually a manually queued item (or pending grace).
-                    let exists_in_spotify = snap.queued().any(|t| match resolved_qid.as_deref() {
+                    let matching_in_spotify = snap.queued().find(|t| match resolved_qid.as_deref() {
                         Some(qid) => t.queue_id.as_deref() == Some(qid) && t.uri == resolved_uri,
-                        None => t.uri == resolved_uri,
+                        None => t.uri == resolved_uri && t.queue_id.is_none(),
                     });
-                    if !exists_in_spotify && attr.is_none() {
+                    if resolved_qid.is_none() && matching_in_spotify.is_none() {
+                        if attr.is_some() {
+                            return Err(PartyError::new(
+                                PartyErrorCode::Busy,
+                                "This song is still being added to Spotify. Try again in a moment.",
+                            ));
+                        }
                         return Err(gone());
                     }
 
@@ -1375,8 +1406,10 @@ impl PartyManager {
         let _turn = self.jam_turn.lock().await;
         let snap = self.adapter.player_snapshot().await;
         let now_ms = Utc::now().timestamp_millis();
+        let start_immediately = play_now || snap.track.is_none();
 
-        // Re-check after acquiring turn & syncing with latest Spotify snapshot.
+        // Register attribution BEFORE invoking the adapter so any concurrent `follow_jam`
+        // triggered by a synchronous snapshot broadcast binds to this user (never `HOST_ID`).
         let id = {
             let mut inner = self.inner.lock().await;
             if !inner.matches_code(code) || inner.jam.is_none() {
@@ -1386,27 +1419,76 @@ impl PartyManager {
             inner.check_song_fits(by, &entry.track_uri, play_now)?;
             let id = inner.next_entry_id;
             inner.next_entry_id = inner.next_entry_id.saturating_add(1);
+            entry.id = id;
+            entry.queued_at_ms = now_ms;
+            if let Some(jam) = &mut inner.jam {
+                if start_immediately {
+                    let playing = PlayingAttribution {
+                        id: entry.id,
+                        track_uri: entry.track_uri.clone(),
+                        track_name: entry.track_name.clone(),
+                        artist_name: entry.artist_name.clone(),
+                        album_name: entry.album_name.clone(),
+                        cover_url: entry.cover_url.clone(),
+                        duration_ms: entry.duration_ms,
+                        guest_id: entry.guest_id.clone(),
+                        guest_name: entry.guest_name.clone(),
+                        queued_at_ms: now_ms,
+                    };
+                    jam.pending_play = Some((playing, now_ms));
+                } else {
+                    jam.attributions.push(QueueAttribution {
+                        id: entry.id,
+                        track_uri: entry.track_uri.clone(),
+                        track_name: entry.track_name.clone(),
+                        artist_name: entry.artist_name.clone(),
+                        album_name: entry.album_name.clone(),
+                        cover_url: entry.cover_url.clone(),
+                        duration_ms: entry.duration_ms,
+                        queue_id: None,
+                        guest_id: entry.guest_id.clone(),
+                        guest_name: entry.guest_name.clone(),
+                        added_at_ms: now_ms,
+                        seen_in_spotify: false,
+                        in_flight: true,
+                    });
+                }
+            }
+            inner.sync_jam_requests();
             id
         };
-        entry.id = id;
-        entry.queued_at_ms = now_ms;
 
-        let start_immediately = play_now || snap.track.is_none();
-        if play_now {
+        let send_result = if play_now {
             self.adapter
                 .command(PlayerCommand::PlayNow(entry.track_uri.clone()))
                 .await
-                .map_err(PartyError::from_player_error)?;
         } else if snap.track.is_none() {
             self.adapter
                 .command(PlayerCommand::Play(entry.track_uri.clone()))
                 .await
-                .map_err(PartyError::from_player_error)?;
         } else {
             self.adapter
                 .add_to_queue(entry.track_uri.clone(), None)
                 .await
-                .map_err(PartyError::from_player_error)?;
+                .map(|_| ())
+        };
+        if let Err(err) = send_result {
+            // Roll back pre-registered attribution on adapter failure.
+            let mut inner = self.inner.lock().await;
+            if let Some(jam) = &mut inner.jam {
+                if start_immediately {
+                    if jam.pending_play.as_ref().is_some_and(|(p, _)| p.id == id) {
+                        jam.pending_play = None;
+                    }
+                    if jam.now_playing.as_ref().is_some_and(|p| p.id == id) {
+                        jam.now_playing = None;
+                    }
+                } else {
+                    jam.attributions.retain(|a| a.id != id);
+                }
+            }
+            inner.sync_jam_requests();
+            return Err(PartyError::from_player_error(err));
         }
 
         let after_snap = self.adapter.player_snapshot().await;
@@ -1419,43 +1501,39 @@ impl PartyManager {
         let mut item = PublicPartyRequestItem::from(&entry);
         item.is_mine = true;
 
-        if let Some(jam) = &mut inner.jam {
-            if start_immediately {
-                let playing = PlayingAttribution {
-                    id: entry.id,
-                    track_uri: entry.track_uri.clone(),
-                    track_name: entry.track_name.clone(),
-                    artist_name: entry.artist_name.clone(),
-                    album_name: entry.album_name.clone(),
-                    cover_url: entry.cover_url.clone(),
-                    duration_ms: entry.duration_ms,
-                    guest_id: entry.guest_id.clone(),
-                    guest_name: entry.guest_name.clone(),
-                    queued_at_ms: after_ms,
-                };
-                jam.pending_play = Some((playing, after_ms));
-            } else {
-                jam.attributions.push(QueueAttribution {
-                    id: entry.id,
-                    track_uri: entry.track_uri.clone(),
-                    track_name: entry.track_name.clone(),
-                    artist_name: entry.artist_name.clone(),
-                    album_name: entry.album_name.clone(),
-                    cover_url: entry.cover_url.clone(),
-                    duration_ms: entry.duration_ms,
-                    queue_id: None,
-                    guest_id: entry.guest_id.clone(),
-                    guest_name: entry.guest_name.clone(),
-                    added_at_ms: after_ms,
-                    seen_in_spotify: false,
-                });
-            }
+        if let Some(jam) = &mut inner.jam
+            && let Some(attr) = jam.attributions.iter_mut().find(|a| a.id == id)
+        {
+            attr.in_flight = false;
+            attr.added_at_ms = after_ms;
         }
         if let Some(guest) = inner.guests.get_mut(by.id()) {
             guest.queued_total = guest.queued_total.saturating_add(1);
             guest.last_queued_at_ms = Some(after_ms);
         }
         inner.follow_jam(&after_snap, after_ms);
+        // If `after_snap.track` already matched while `jam.track` was updated concurrently,
+        // promote `pending_play` so `added_by` is never lost.
+        if start_immediately
+            && let Some(jam) = &mut inner.jam
+            && let Some(track) = &after_snap.track
+            && jam.pending_play.as_ref().is_some_and(|(p, _)| {
+                p.id == id
+                    && is_release_match(
+                        &p.track_uri,
+                        &p.track_name,
+                        p.duration_ms,
+                        &track.uri,
+                        &track.name,
+                        Some(track.duration_ms),
+                    )
+            })
+        {
+            if let Some((pending, _)) = jam.pending_play.take() {
+                jam.now_playing = Some(pending);
+                inner.sync_jam_requests();
+            }
+        }
         inner.updated_at_ms = after_ms;
         self.publish_locked(&inner);
         let you = inner.guest_self_status(by.id(), None, after_ms);
@@ -1483,16 +1561,22 @@ impl PartyManager {
                 "You can’t play or queue Liked Songs in someone else’s Jam",
             ));
         }
-        let guest_name = {
+
+        let _turn = self.jam_turn.lock().await;
+        let (guest_name, existing_ids) = {
             let inner = self.inner.lock().await;
             if !inner.matches_code(code) || inner.jam.is_none() {
                 return Err(over());
             }
             inner.check_control(by)?;
-            inner.guest_display_name(by)
+            let existing_ids: HashSet<u64> = inner
+                .jam
+                .as_ref()
+                .map(|jam| jam.attributions.iter().map(|a| a.id).collect())
+                .unwrap_or_default();
+            (inner.guest_display_name(by), existing_ids)
         };
 
-        let _turn = self.jam_turn.lock().await;
         let (songs, total) = self
             .adapter
             .queue_all(uri)
@@ -1506,24 +1590,42 @@ impl PartyManager {
         if !inner.matches_code(code) || inner.jam.is_none() {
             return Err(over());
         }
+        let mut claimed: HashSet<u64> = HashSet::new();
         for track_uri in songs {
-            let id = inner.next_entry_id;
-            inner.next_entry_id = inner.next_entry_id.saturating_add(1);
-            if let Some(jam) = &mut inner.jam {
-                jam.attributions.push(QueueAttribution {
-                    id,
-                    track_uri,
-                    track_name: String::new(),
-                    artist_name: String::new(),
-                    album_name: None,
-                    cover_url: None,
-                    duration_ms: None,
-                    queue_id: None,
-                    guest_id: by.id().to_string(),
-                    guest_name: guest_name.clone(),
-                    added_at_ms: after_ms,
-                    seen_in_spotify: false,
-                });
+            // If a concurrent `follow_jam` already created a HOST_ID attribution for this newly
+            // queued track while `adapter.queue_all` ran, re-attribute it in place to `by`.
+            let reclaimed = inner.jam.as_mut().and_then(|jam| {
+                jam.attributions.iter_mut().find(|attr| {
+                    !existing_ids.contains(&attr.id)
+                        && !claimed.contains(&attr.id)
+                        && attr.guest_id == HOST_ID
+                        && attr.track_uri == track_uri
+                })
+            });
+            if let Some(attr) = reclaimed {
+                attr.guest_id = by.id().to_string();
+                attr.guest_name = guest_name.clone();
+                claimed.insert(attr.id);
+            } else {
+                let id = inner.next_entry_id;
+                inner.next_entry_id = inner.next_entry_id.saturating_add(1);
+                if let Some(jam) = &mut inner.jam {
+                    jam.attributions.push(QueueAttribution {
+                        id,
+                        track_uri,
+                        track_name: String::new(),
+                        artist_name: String::new(),
+                        album_name: None,
+                        cover_url: None,
+                        duration_ms: None,
+                        queue_id: None,
+                        guest_id: by.id().to_string(),
+                        guest_name: guest_name.clone(),
+                        added_at_ms: after_ms,
+                        seen_in_spotify: false,
+                        in_flight: false,
+                    });
+                }
             }
         }
         if let Some(guest) = inner.guests.get_mut(by.id()) {
@@ -1629,6 +1731,7 @@ mod tests {
             guest_name: guest_name.to_string(),
             added_at_ms: now_ms,
             seen_in_spotify: false,
+            in_flight: false,
         });
         id
     }
@@ -1792,5 +1895,318 @@ mod tests {
         assert!(is_liked_songs_uri("spotify:user:alice:collection"));
         assert!(!is_liked_songs_uri("spotify:playlist:abc"));
         assert!(!is_liked_songs_uri("spotify:album:xyz"));
+    }
+
+    mod concurrency_tests {
+        use std::sync::{Arc, Mutex as StdMutex};
+
+        use super::*;
+        use crate::listen_along::BoxFuture;
+        use crate::party::PartyPlayerAdapter;
+        use crate::spotify::PlayerError;
+
+        /// Adapter that updates its snapshot and triggers a concurrent `run_jam()` BEFORE
+        /// returning from `add_to_queue` / `queue_all` / `command(PlayNow)`, mirroring real
+        /// `PlayerHub` / `DemoPlayer` snapshot broadcast timing.
+        struct RacingAdapter {
+            snap: StdMutex<PlayerSnapshot>,
+            next_qid: StdMutex<u64>,
+            party: StdMutex<Option<Arc<PartyManager>>>,
+            fail_next: StdMutex<bool>,
+            skip_echo_on_add: StdMutex<bool>,
+        }
+
+        impl RacingAdapter {
+            fn new(initial: PlayerSnapshot) -> Arc<Self> {
+                Arc::new(Self {
+                    snap: StdMutex::new(initial),
+                    next_qid: StdMutex::new(1),
+                    party: StdMutex::new(None),
+                    fail_next: StdMutex::new(false),
+                    skip_echo_on_add: StdMutex::new(false),
+                })
+            }
+
+            fn attach(&self, party: Arc<PartyManager>) {
+                *self.party.lock().unwrap() = Some(party);
+            }
+
+            fn push_queued_item(&self, track_uri: &str) -> String {
+                let mut qid_guard = self.next_qid.lock().unwrap();
+                let qid = format!("q{}", *qid_guard);
+                *qid_guard += 1;
+                let name = track_uri.trim_start_matches("spotify:track:").to_string();
+                let mut snap = self.snap.lock().unwrap();
+                let insert_at = snap
+                    .queue_next
+                    .iter()
+                    .rposition(|i| i.is_queued)
+                    .map_or(0, |i| i + 1);
+                snap.queue_next.insert(
+                    insert_at,
+                    PlayerQueueItem {
+                        uri: track_uri.to_string(),
+                        name,
+                        artist_name: "Artist".to_string(),
+                        duration_ms: Some(SONG_MS),
+                        item_type: "track".to_string(),
+                        is_queued: true,
+                        queue_id: Some(qid.clone()),
+                        ..Default::default()
+                    },
+                );
+                snap.queued += 1;
+                qid
+            }
+        }
+
+        impl PartyPlayerAdapter for RacingAdapter {
+            fn add_to_queue(
+                &self,
+                track_uri: String,
+                _device_id: Option<String>,
+            ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
+                Box::pin(async move {
+                    if *self.fail_next.lock().unwrap() {
+                        *self.fail_next.lock().unwrap() = false;
+                        return Err(PlayerError::no_active_device("closed"));
+                    }
+                    if !*self.skip_echo_on_add.lock().unwrap() {
+                        self.push_queued_item(&track_uri);
+                    }
+                    // Simulate concurrent `run_jam()` running BEFORE `add_to_queue` returns.
+                    let party = self.party.lock().unwrap().clone();
+                    if let Some(party) = party {
+                        let _ = party.run_jam().await;
+                    }
+                    let snap = self.snap.lock().unwrap().clone();
+                    Ok((track_uri, snap))
+                })
+            }
+
+            fn queue_all(
+                &self,
+                _uri: String,
+            ) -> BoxFuture<'_, Result<(Vec<String>, usize), PlayerError>> {
+                Box::pin(async move {
+                    let tracks = vec![
+                        "spotify:track:1111111111111111111111".to_string(),
+                        "spotify:track:2222222222222222222222".to_string(),
+                    ];
+                    for t in &tracks {
+                        self.push_queued_item(t);
+                    }
+                    // Simulate concurrent `run_jam()` running BEFORE `queue_all` returns.
+                    let party = self.party.lock().unwrap().clone();
+                    if let Some(party) = party {
+                        let _ = party.run_jam().await;
+                    }
+                    let total = tracks.len();
+                    Ok((tracks, total))
+                })
+            }
+
+            fn search_tracks(
+                &self,
+                _query: String,
+                _limit: usize,
+            ) -> BoxFuture<'_, Result<Vec<SearchTrackItem>, PlayerError>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+
+            fn lookup_track(
+                &self,
+                _track_uri: String,
+            ) -> BoxFuture<'_, Result<Option<SearchTrackItem>, PlayerError>> {
+                Box::pin(async { Ok(None) })
+            }
+
+            fn player_snapshot(&self) -> BoxFuture<'_, PlayerSnapshot> {
+                Box::pin(async move { self.snap.lock().unwrap().clone() })
+            }
+
+            fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
+                Box::pin(async move {
+                    if let PlayerCommand::PlayNow(uri) = command {
+                        let name = uri.trim_start_matches("spotify:track:").to_string();
+                        {
+                            let mut snap = self.snap.lock().unwrap();
+                            snap.track = Some(PlayerTrack {
+                                uri,
+                                name,
+                                artists: Vec::new(),
+                                all_artists: "Artist".to_string(),
+                                album: None,
+                                cover_url: None,
+                                duration_ms: SONG_MS,
+                                item_type: "track".to_string(),
+                                spotify_url: String::new(),
+                            });
+                        }
+                        // Simulate concurrent `run_jam()` observing track change before return.
+                        let party = self.party.lock().unwrap().clone();
+                        if let Some(party) = party {
+                            let _ = party.run_jam().await;
+                        }
+                    }
+                    Ok(())
+                })
+            }
+        }
+
+        #[tokio::test]
+        async fn concurrent_snapshot_during_queue_and_play_now_preserves_guest_attribution() {
+            let initial = snapshot(Some("Now"), &[], &["Ctx1"], 1_000);
+            let adapter = RacingAdapter::new(initial);
+            let party = Arc::new(PartyManager::new(
+                Arc::clone(&adapter) as Arc<dyn PartyPlayerAdapter>,
+                PartyNetworkInfo::default(),
+            ));
+            adapter.attach(Arc::clone(&party));
+
+            party.start_jam(Some("Host".into()), None).await.unwrap();
+            let code = party.jam_code().await.unwrap();
+            party
+                .guest_room_snapshot(&code, "r_sam", Some("Sam"), None)
+                .await
+                .unwrap();
+            party.jam_listen(&code, "r_sam", None).await.unwrap();
+
+            // 1. Single track queued by Sam while concurrent `run_jam` sees the echo mid-call.
+            let song_a = "spotify:track:aaaaaaaaaaaaaaaaaaaaaa";
+            party
+                .jam_queue_track(
+                    &code,
+                    By::Guest("r_sam"),
+                    song_a,
+                    GuestTrackMetadataHint::default(),
+                    false,
+                )
+                .await
+                .unwrap();
+            let hosting = party.jam_hosting().await.unwrap();
+            let q = &hosting.room.jam.as_ref().unwrap().queue;
+            assert_eq!(q.len(), 2, "no duplicate: {q:?}");
+            assert_eq!(q[0].item.uri, song_a);
+            assert_eq!(q[0].added_by.as_deref(), Some("Sam"));
+            assert_eq!(q[0].item.queue_id.as_deref(), Some("q1"));
+
+            // 2. Album queued by Sam via `jam_queue_all` while concurrent `run_jam` sees echoes.
+            let (added, total) = party
+                .jam_queue_all(&code, By::Guest("r_sam"), "spotify:album:test")
+                .await
+                .unwrap();
+            assert_eq!((added, total), (2, 2));
+            let hosting = party.jam_hosting().await.unwrap();
+            let q = &hosting.room.jam.as_ref().unwrap().queue;
+            assert_eq!(q.len(), 4, "no duplicates: {q:?}");
+            assert_eq!(q[1].added_by.as_deref(), Some("Sam"));
+            assert_eq!(q[1].item.queue_id.as_deref(), Some("q2"));
+            assert_eq!(q[2].added_by.as_deref(), Some("Sam"));
+            assert_eq!(q[2].item.queue_id.as_deref(), Some("q3"));
+            assert!(!q[3].item.is_queued);
+
+            // 3. `play_now` by Sam while concurrent `run_jam` sees track change mid-call.
+            let song_now = "spotify:track:bbbbbbbbbbbbbbbbbbbbbb";
+            party
+                .jam_queue_track(
+                    &code,
+                    By::Guest("r_sam"),
+                    song_now,
+                    GuestTrackMetadataHint::default(),
+                    true,
+                )
+                .await
+                .unwrap();
+            let hosting = party.jam_hosting().await.unwrap();
+            assert_eq!(
+                hosting
+                    .room
+                    .jam
+                    .as_ref()
+                    .unwrap()
+                    .playing_added_by
+                    .as_deref(),
+                Some("Sam")
+            );
+
+            // 4. Adapter failure rolls back pre-registered attribution cleanly.
+            *adapter.fail_next.lock().unwrap() = true;
+            let song_fail = "spotify:track:cccccccccccccccccccccc";
+            assert!(
+                party
+                    .jam_queue_track(
+                        &code,
+                        By::Guest("r_sam"),
+                        song_fail,
+                        GuestTrackMetadataHint::default(),
+                        false,
+                    )
+                    .await
+                    .is_err()
+            );
+            let hosting = party.jam_hosting().await.unwrap();
+            assert!(
+                !hosting
+                    .room
+                    .jam
+                    .as_ref()
+                    .unwrap()
+                    .queue
+                    .iter()
+                    .any(|item| item.item.uri == song_fail)
+            );
+        }
+
+        #[tokio::test]
+        async fn removing_unconfirmed_track_without_queue_id_returns_busy_and_keeps_attribution() {
+            let initial = snapshot(Some("Now"), &[], &[], 1_000);
+            let adapter = RacingAdapter::new(initial);
+            *adapter.skip_echo_on_add.lock().unwrap() = true;
+            let party = Arc::new(PartyManager::new(
+                Arc::clone(&adapter) as Arc<dyn PartyPlayerAdapter>,
+                PartyNetworkInfo::default(),
+            ));
+            adapter.attach(Arc::clone(&party));
+
+            party.start_jam(Some("Host".into()), None).await.unwrap();
+            let code = party.jam_code().await.unwrap();
+            party
+                .guest_room_snapshot(&code, "r_sam", Some("Sam"), None)
+                .await
+                .unwrap();
+            party.jam_listen(&code, "r_sam", None).await.unwrap();
+
+            let song_a = "spotify:track:dddddddddddddddddddddd";
+            let (entry, _) = party
+                .jam_queue_track(
+                    &code,
+                    By::Guest("r_sam"),
+                    song_a,
+                    GuestTrackMetadataHint::default(),
+                    false,
+                )
+                .await
+                .unwrap();
+
+            // Spotify hasn't echoed `queue_id` yet -> Busy, attribution preserved.
+            let err = party
+                .jam_act(
+                    &code,
+                    By::Guest("r_sam"),
+                    JamAct::Remove {
+                        id: Some(entry.id),
+                        queue_id: None,
+                        track_uri: Some(song_a.to_string()),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, PartyErrorCode::Busy);
+            let hosting = party.jam_hosting().await.unwrap();
+            let q = &hosting.room.jam.as_ref().unwrap().queue;
+            assert_eq!(q.len(), 1);
+            assert_eq!(q[0].added_by.as_deref(), Some("Sam"));
+        }
     }
 }

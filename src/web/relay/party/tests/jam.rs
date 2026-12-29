@@ -1199,7 +1199,10 @@ async fn friends_share_one_queue() {
         .await;
     assert_eq!(code, "duplicate_track");
     let jam = other
-        .sees("three songs", |jam| names(jam, "queue").len() == 3)
+        .sees("three songs", |jam| {
+            let q = jam["queue"].as_array().unwrap();
+            q.len() == 3 && q.iter().all(|song| song["queue_id"].is_string())
+        })
         .await;
     assert_eq!(names(&jam, "queue"), ["Song 5", "Song 6", "Song 7"]);
     assert_eq!(jam["queue"][0]["added_by"], "Sam");
@@ -1284,7 +1287,10 @@ async fn the_host_decides_who_stays_and_who_controls() {
     host.post("/api/jam/queue", json!({ "track_uri": uri(5) }))
         .await;
     let jam = friend
-        .sees("two songs", |jam| names(jam, "queue").len() == 2)
+        .sees("two songs", |jam| {
+            let q = jam["queue"].as_array().unwrap();
+            q.len() == 2 && q.iter().all(|song| song["queue_id"].is_string())
+        })
         .await;
     let id = |n: usize| json!({ "id": jam["queue"][n]["id"] });
     assert_eq!(
@@ -1435,7 +1441,9 @@ async fn browsers_can_add_songs_to_a_jam_and_nothing_else() {
     let (status, body) = guest.post("queue", json!({ "track_uri": uri(5) })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let jam = host
-        .sees("the song", |jam| names(jam, "queue") == ["Song 5"])
+        .sees("the song", |jam| {
+            names(jam, "queue") == ["Song 5"] && jam["queue"][0]["queue_id"].is_string()
+        })
         .await;
     assert_eq!(jam["queue"][0]["added_by"], "Phone");
     assert_eq!(jam["people"][1]["sync"], Value::Null, "they do not hear it");

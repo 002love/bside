@@ -33,7 +33,7 @@ pub const MAX_GUEST_BODY_BYTES: usize = 4 * 1024;
 
 pub const MAX_FOUND: usize = 20;
 /// Guests per [`State`] message; the others follow in the next one.
-pub const MAX_GUESTS_PER_STATE: usize = 100;
+pub const MAX_GUESTS_PER_STATE: usize = 80;
 
 const MAX_TEXT_CHARS: usize = 120;
 const MAX_NAME_CHARS: usize = 64;
@@ -41,6 +41,8 @@ const MAX_URI_CHARS: usize = 200;
 const MAX_QUEUE: usize = 50;
 const MAX_ARTISTS: usize = 10;
 const MAX_REQUESTS: usize = 30;
+/// Owned attribution IDs sent per guest in `You.request_ids` (matches `MAX_QUEUE`).
+const MAX_REQUEST_IDS: usize = MAX_QUEUE;
 /// People in a Jam that others get to see.
 const MAX_PEOPLE: usize = 50;
 
@@ -1136,7 +1138,7 @@ impl From<PartyGuestView> for You {
 impl You {
     pub fn checked(mut self) -> Self {
         self.name = cut(&self.name, MAX_NAME_CHARS);
-        self.request_ids.truncate(MAX_REQUESTS);
+        self.request_ids.truncate(MAX_REQUEST_IDS);
         self
     }
 

@@ -17,7 +17,7 @@ bside only looks into a Jam before you join if it goes through the relay your bs
 ## Who can do what
 
 - Everyone who listens can pause, skip, seek, play albums and playlists, queue albums and playlists, toggle shuffle and repeat, jump to songs in the queue, and add, move, remove, or clear songs. The buttons of the player in bside mean the whole room as long as you listen along.
-- The host can keep the controls to themselves: turn off **Everyone can pause and skip** behind the three dots. Then the others can still view the full queue, add songs, remove their own, and pause for themselves.
+- The host can keep the controls to themselves: turn off **Everyone can control playback** behind the three dots. Then the others can still view the full queue, add songs, remove their own, and pause for themselves.
 - Only the host can remove people, end the Jam, or play/queue their own Liked Songs.
 
 The Spotify app works too. What the host does there, everyone hears. In a friend's app:
