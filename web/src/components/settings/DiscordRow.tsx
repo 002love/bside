@@ -23,7 +23,7 @@ export interface DiscordSettings {
 interface Activity {
   details: string;
   state?: string;
-  assets?: { large_image: string };
+  assets?: { large_image: string; small_image?: string; small_text?: string };
   timestamps?: { start: number; end?: number };
   buttons?: { label: string; url: string }[];
 }
@@ -103,8 +103,10 @@ function TrackProgress({ start, end }: { start: number; end?: number }) {
 
 /** Live preview of what appears on your Discord profile, shown on the Share stage. */
 export function DiscordStage({ settings }: { settings: DiscordSettings }) {
-  const { track, isPlaying, isPaused } = usePlayerState();
+  const { track, isPlaying, isPaused, isBuffering, connected } = usePlayerState();
   const [activity, setActivity] = useState<Activity | null>(null);
+  const expectingLive =
+    settings.enabled && connected !== false && isPlaying && !isPaused && !isBuffering;
 
   useEffect(() => {
     if (!settings.enabled) {
@@ -113,20 +115,34 @@ export function DiscordStage({ settings }: { settings: DiscordSettings }) {
     }
     let current = true;
     let timer: number;
+    let misses = 0;
     async function refresh() {
       const next = await requestPlaybackJson<Activity | null>('/api/discord/preview').catch(
         () => null,
       );
       if (!current) return;
       setActivity(next);
-      timer = window.setTimeout(refresh, 4000);
+      const delay =
+        next === null && expectingLive
+          ? Math.min(250 * 2 ** misses++, 4000)
+          : ((misses = 0), 4000);
+      timer = window.setTimeout(refresh, delay);
     }
     void refresh();
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [settings, track?.uri, track?.cover_url, isPlaying, isPaused]);
+  }, [
+    settings,
+    track?.uri,
+    track?.cover_url,
+    isPlaying,
+    isPaused,
+    isBuffering,
+    connected,
+    expectingLive,
+  ]);
 
   const live = settings.enabled && isPlaying && !isPaused ? activity : null;
 
@@ -138,30 +154,32 @@ export function DiscordStage({ settings }: { settings: DiscordSettings }) {
           role="group"
           className="rounded-[14px] bg-[#111214] p-4 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]"
         >
-          <div className="mb-3 flex items-center justify-between gap-2 text-[12px] font-semibold tracking-wide text-[#b5bac1]">
-            <span>Listening to bside</span>
-            <span
-              className={
-                settings.enabled
-                  ? 'h-2 w-2 rounded-full bg-[#23a55a]'
-                  : 'h-2 w-2 rounded-full bg-white/20'
-              }
-              aria-hidden="true"
-            />
+          <div className="mb-3 text-[12px] font-semibold tracking-wide text-[#b5bac1]">
+            Listening to bside
           </div>
 
           {live ? (
             <div className="space-y-3.5">
               <div className="flex items-center gap-3.5">
                 {settings.show_cover && live.assets && (
-                  <CoverArt
-                    key={live.assets.large_image}
-                    src={live.assets.large_image}
-                    alt=""
-                    size="lg"
-                    disableCrossfade
-                    className="h-[68px] w-[68px] shrink-0 rounded-[8px]"
-                  />
+                  <div className="relative h-[68px] w-[68px] shrink-0">
+                    <CoverArt
+                      key={live.assets.large_image}
+                      src={live.assets.large_image}
+                      alt=""
+                      size="lg"
+                      disableCrossfade
+                      className="h-full w-full rounded-[8px]"
+                    />
+                    {live.assets.small_image && (
+                      <img
+                        src="/icon-maskable-512.png"
+                        alt={live.assets.small_text ?? 'bside'}
+                        title={live.assets.small_text ?? 'bside'}
+                        className="absolute -right-1 -bottom-1 h-6 w-6 rounded-full border-2 border-[#111214] object-cover"
+                      />
+                    )}
+                  </div>
                 )}
                 <div className="min-w-0 flex-1 text-[14px] leading-snug">
                   <div className="truncate font-semibold text-white">{live.details}</div>

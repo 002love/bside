@@ -29,6 +29,7 @@ use crate::spotify::PlayerSnapshot;
 use stats::{DailyStat, RemoteToday, Today};
 
 const APPLICATION_ID: &str = "1587288760847175763";
+const SMALL_IMAGE: &str = "icon-maskable-512";
 const KEY: &str = "discord_presence";
 const PATH: &str = "/discord/settings";
 
@@ -541,6 +542,8 @@ struct Button {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct Assets {
     large_image: String,
+    small_image: &'static str,
+    small_text: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -658,6 +661,8 @@ fn activity(
         .filter(|url| config.show_cover && url.query().is_none())
         .map(|url| Assets {
             large_image: url.into(),
+            small_image: SMALL_IMAGE,
+            small_text: "bside",
         });
     Some(Activity {
         kind: 2, // Listening
