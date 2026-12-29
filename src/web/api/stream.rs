@@ -44,6 +44,7 @@ pub(in crate::web) async fn api_stream(
         stream::select_all([
             live::events(&state).await,
             player::events(&state).await,
+            player::sleep_timer_events(&state),
             listen_along::events(&state).await,
             party::host_events(&state).await,
             jam::events(&state),

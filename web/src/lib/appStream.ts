@@ -10,6 +10,7 @@ export type StreamEvent =
   | 'snapshot'
   | 'history_added'
   | 'player'
+  | 'sleep_timer'
   | 'listen_along'
   | 'party'
   | 'jam'
@@ -19,6 +20,7 @@ const EVENTS: readonly StreamEvent[] = [
   'snapshot',
   'history_added',
   'player',
+  'sleep_timer',
   'listen_along',
   'party',
   'jam',
