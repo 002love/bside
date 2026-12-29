@@ -3,7 +3,7 @@
 //! The catalog never changes, so this keeps the lists that do. The public demo is one for all of
 //! its visitors: some time after the last change everything is as it was in the beginning.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,7 @@ pub struct State {
     pub liked: Vec<(usize, i64)>,
     /// Albums, artists and playlists of others that were kept or taken out here, the latest first.
     kept: Vec<(String, bool)>,
+    pub positions: HashMap<String, i64>,
     mixed: HashSet<String>,
     next_id: usize,
     changed_at: Option<Instant>,
@@ -340,6 +341,7 @@ impl State {
             lists: Vec::new(),
             liked: Vec::new(),
             kept: Vec::new(),
+            positions: HashMap::new(),
             mixed: HashSet::new(),
             next_id: 0,
             changed_at: None,
@@ -353,6 +355,7 @@ impl State {
         self.round += 1;
         self.changed_at = None;
         self.kept.clear();
+        self.positions.clear();
         self.mixed.clear();
         self.fill(cat);
     }

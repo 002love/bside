@@ -41,6 +41,7 @@ import {
   PauseIcon,
   PlayIcon,
   PreviousIcon,
+  SkipSecondsIcon,
   QueueIcon,
   RepeatIcon,
   RepeatOneIcon,
@@ -525,6 +526,11 @@ export const PlayerBar = memo(function PlayerBar({
     },
     [player.seek],
   );
+
+  const isEpisode = track?.uri.startsWith('spotify:episode:');
+  const showContext = isEpisode && effectiveContext?.uri.startsWith('spotify:show:') ? effectiveContext : null;
+  const skipSeconds = (seconds: number) =>
+    handleSeek(Math.max(0, Math.min(player.durationMs, positionMsRef.current + seconds * 1000)));
 
   const handlePrevious = useCallback(() => {
     const currentPositionMs = positionMsRef.current;
@@ -1472,14 +1478,19 @@ export const PlayerBar = memo(function PlayerBar({
                     className="w-fit max-w-full truncate text-[14px] leading-5 font-semibold text-white"
                     title={track.name}
                   >
-                    <SongTitleLink track={track} onOpen={onOpenThing} />
+                    <SongTitleLink
+                      track={showContext && !track.album?.uri.startsWith('spotify:show:')
+                        ? { ...track, album: { uri: showContext.uri, name: showContext.name ?? '' } }
+                        : track}
+                      onOpen={onOpenThing}
+                    />
                   </div>
 
                   <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[18px]">
                     <span className="truncate text-[var(--ink-secondary)]" title={track.all_artists}>
                       <ArtistLinks track={track} onOpen={onOpenThing} />
                     </span>
-                    {contextLabel && onSelectPlaylist && canOpenContext(effectiveContext) ? (
+                    {isEpisode ? null : contextLabel && onSelectPlaylist && canOpenContext(effectiveContext) ? (
                       <button
                         type="button"
                         onClick={() => onSelectPlaylist(effectiveContext!.uri)}
@@ -1578,12 +1589,12 @@ export const PlayerBar = memo(function PlayerBar({
 
             <button
               type="button"
-              onClick={handlePrevious}
-              disabled={!canSkipPrev}
-              aria-label="Previous track"
+              onClick={isEpisode ? () => skipSeconds(-15) : handlePrevious}
+              disabled={isEpisode ? !canSeek : !canSkipPrev}
+              aria-label={isEpisode ? 'Back 15 seconds' : 'Previous track'}
               className={skipButton}
             >
-              <PreviousIcon className={skipIcon} />
+              {isEpisode ? <SkipSecondsIcon className={skipIcon} /> : <PreviousIcon className={skipIcon} />}
             </button>
 
             <button
@@ -1605,12 +1616,12 @@ export const PlayerBar = memo(function PlayerBar({
 
             <button
               type="button"
-              onClick={() => void player.next()}
-              disabled={!canSkipNext}
-              aria-label="Next track"
+              onClick={isEpisode ? () => skipSeconds(15) : () => void player.next()}
+              disabled={isEpisode ? !canSeek : !canSkipNext}
+              aria-label={isEpisode ? 'Forward 15 seconds' : 'Next track'}
               className={skipButton}
             >
-              <NextIcon className={skipIcon} />
+              {isEpisode ? <SkipSecondsIcon forward className={skipIcon} /> : <NextIcon className={skipIcon} />}
             </button>
 
             {isDjContext ? (
@@ -1741,12 +1752,12 @@ export const PlayerBar = memo(function PlayerBar({
             <div className="flex shrink-0 items-center @dock/bar:hidden">
               <button
                 type="button"
-                onClick={handlePrevious}
-                disabled={!canSkipPrev}
-                aria-label="Previous track"
+                onClick={isEpisode ? () => skipSeconds(-15) : handlePrevious}
+                disabled={isEpisode ? !canSeek : !canSkipPrev}
+                aria-label={isEpisode ? 'Back 15 seconds' : 'Previous track'}
                 className={cn(transportButton, 'hidden @min-[30rem]/bar:inline-flex')}
               >
-                <PreviousIcon className="h-6 w-6" />
+                {isEpisode ? <SkipSecondsIcon className="h-6 w-6" /> : <PreviousIcon className="h-6 w-6" />}
               </button>
               <button
                 type="button"
@@ -1763,12 +1774,12 @@ export const PlayerBar = memo(function PlayerBar({
               </button>
               <button
                 type="button"
-                onClick={() => void player.next()}
-                disabled={!canSkipNext}
-                aria-label="Next track"
+                onClick={isEpisode ? () => skipSeconds(15) : () => void player.next()}
+                disabled={isEpisode ? !canSeek : !canSkipNext}
+                aria-label={isEpisode ? 'Forward 15 seconds' : 'Next track'}
                 className={cn(transportButton, 'hidden @min-[30rem]/bar:inline-flex')}
               >
-                <NextIcon className="h-6 w-6" />
+                {isEpisode ? <SkipSecondsIcon forward className="h-6 w-6" /> : <NextIcon className="h-6 w-6" />}
               </button>
             </div>
           )}

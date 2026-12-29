@@ -71,6 +71,7 @@ describe('app routes', () => {
     ['spotify:artist:5INjqkS1o8h1imAzPqGZBb', 'artist', '/artist/5INjqkS1o8h1imAzPqGZBb'],
     ['spotify:album:79dL7FLiJFOO0EoehUHQBv', 'album', '/album/79dL7FLiJFOO0EoehUHQBv'],
     ['spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', 'playlist', '/playlist/37i9dQZF1DXcBWIGoYBM5M'],
+    ['spotify:show:Talk123', 'show', '/show/Talk123'],
     ['spotify:station:track:song1', 'radio', '/radio/track/song1'],
     ['spotify:station:playlist:mix2', 'radio', '/radio/playlist/mix2'],
     [LIKED_SONGS_URI, 'playlist', '/playlist/liked'],

@@ -228,7 +228,7 @@ describe('PlayerBar', () => {
     ]);
   });
 
-  it('has no links for episodes and files, which have no pages', () => {
+  it('links episodes to their show and skips fifteen seconds within the episode', () => {
     player = {
       ...player,
       track: {
@@ -240,8 +240,16 @@ describe('PlayerBar', () => {
         all_artists: 'A host',
       },
     } as unknown as Partial<UsePlayerResult>;
-    render({ onOpenThing: () => {} });
-    expect(container.querySelector('[role="link"]')).toBeNull();
+    const onOpenThing = vi.fn();
+    const seek = vi.fn();
+    player.seek = seek;
+    render({ onOpenThing });
+    act(() => container.querySelector<HTMLElement>('[role="link"]')!.click());
+    expect(onOpenThing).toHaveBeenCalledWith('spotify:show:1');
+    click('Back 15 seconds');
+    click('Forward 15 seconds');
+    expect(seek.mock.calls.flat()).toEqual([0, 16000]);
+    expect(byLabel('Next track')).toBeNull();
     expect(container.textContent).toContain('Pier 4');
     expect(container.textContent).toContain('A host');
   });

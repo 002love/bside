@@ -31,6 +31,9 @@ pub async fn save_songs(
 
 /// Puts an album, an artist or somebody's playlist into the library, or takes it out.
 pub async fn keep(session: &Session, uri: &str, kept: bool) -> Result<(), ServiceError> {
+    if uri.starts_with("spotify:show:") || uri.starts_with("spotify:episode:") {
+        return super::podcasts::keep(session, uri, kept).await;
+    }
     if uri.starts_with("spotify:playlist:") {
         let op = match kept {
             true => added_to_library(uri),

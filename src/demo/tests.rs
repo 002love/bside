@@ -1646,3 +1646,33 @@ fn demo_lyrics_show_word_timing_breaks_and_a_countdown() {
     }
     assert!((80..=120).contains(&with_words), "{with_words} of 200");
 }
+
+#[tokio::test]
+async fn podcasts_follow_save_resume_and_seek_in_the_demo() {
+    let (dir, rt) = start_runtime("podcasts").await;
+    let app = rt.router(AllowedHosts::default());
+    let lists = "/api/library/podcasts?list=";
+    let shows = get(&app, &format!("{lists}shows")).await;
+    let uri = shows["shows"][0]["uri"].as_str().unwrap();
+    let page = format!("{lists}show&uri={uri}");
+    let show = get(&app, &page).await;
+    let ep = &show["episodes"][0];
+    assert_eq!(ep["is_saved"], true);
+    assert_eq!(show["episodes"][1]["played"], true);
+    assert_eq!(get(&app, &format!("{lists}search&q=Erykah")).await["episodes"][0], *ep);
+    for thing in [&ep["uri"], &json!(uri)] {
+        let (status, _) = post(&app, "/api/library/keep", json!({"uri":thing,"kept":false})).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let changed = get(&app, &page).await;
+    assert_eq!(changed["shows"][0]["is_saved"], false);
+    assert_eq!(changed["episodes"][0]["is_saved"], false);
+    let play = json!({"context_uri":uri,"skip_to_uri":ep["uri"],"position_ms":ep["resume_ms"]});
+    let (_, played) = post(&app, "/api/player/play", play).await;
+    assert_eq!(played["player"]["track"]["uri"], ep["uri"]);
+    assert_eq!(played["player"]["track"]["item_type"], "episode");
+    assert!(played["player"]["position_ms"].as_i64().unwrap() >= ep["resume_ms"].as_i64().unwrap());
+    let (_, seek) = post(&app, "/api/player/seek", json!({"position_ms":15000})).await;
+    assert_eq!(seek["position_ms"], 15000);
+    let _ = std::fs::remove_dir_all(dir);
+}

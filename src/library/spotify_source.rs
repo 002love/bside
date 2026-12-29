@@ -118,6 +118,12 @@ impl LibrarySource for SpotifySource {
         })
     }
 
+    fn podcasts(&self, list: super::model::PodcastList, offset: usize) -> Answer<'_, super::model::Podcasts> {
+        Box::pin(async move {
+            Ok(crate::spotify::podcasts::fetch(&self.session().await?, list, offset).await?)
+        })
+    }
+
     fn album(&self, uri: String) -> Answer<'_, AlbumDetails> {
         Box::pin(async move { Ok(catalog::album(&self.session().await?, &uri).await?) })
     }

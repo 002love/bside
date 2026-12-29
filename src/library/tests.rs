@@ -304,6 +304,10 @@ impl LibrarySource for FakeSource {
         self.answer(Page::default())
     }
 
+    fn podcasts(&self, _list: super::model::PodcastList, _offset: usize) -> Answer<'_, super::model::Podcasts> {
+        self.answer(super::model::Podcasts::default())
+    }
+
     fn album(&self, uri: String) -> Answer<'_, AlbumDetails> {
         self.answer(AlbumDetails {
             card: AlbumCard {

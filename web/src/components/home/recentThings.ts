@@ -76,7 +76,7 @@ export function recentThings(sources: RecentSources, most: number): RecentThing[
     } else {
       const kind = thingKeyOf(uri);
       const kept = inLibrary.get(uri);
-      if (!kind || kind === 'radio' || !(kept?.name || context.context_name)) continue;
+      if (!kind || kind === 'radio' || kind === 'show' || !(kept?.name || context.context_name)) continue;
       found.set(uri, {
         uri,
         kind,

@@ -29,6 +29,7 @@ const OPEN_LABELS: Record<ThingKey, string> = {
   playlist: 'Open playlist',
   album: 'Open album',
   artist: 'Open artist',
+  show: 'Open show',
   radio: 'Go to radio',
 };
 

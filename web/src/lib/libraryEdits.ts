@@ -12,6 +12,8 @@ import {
   isAlbumDetails,
   isArtistDetails,
   isLibrary,
+  isPodcasts,
+  PODCASTS_URL,
   isPlaylistDetails,
   isSaved,
   LIBRARY_URL,
@@ -23,6 +25,7 @@ import {
   changeResource,
   forgetResource,
   holdResource,
+  knownAnswers,
   putResource,
   sendChange,
   touchResources,
@@ -240,9 +243,32 @@ export const plainCard = ({ uri, name, imageUrl }: Keepable): PlaylistCard => ({
 
 /** Puts an album, an artist or a playlist of somebody into the library, or takes it out. */
 export const keepThing = (thing: Keepable, isKept: boolean): Promise<void> =>
-  thing.uri.startsWith('spotify:playlist:')
-    ? keepPlaylist(thing, isKept)
-    : keepInSaved(thing, isKept);
+  thing.uri.startsWith('spotify:show:') || thing.uri.startsWith('spotify:episode:')
+    ? keepPodcast(thing.uri, isKept)
+    : thing.uri.startsWith('spotify:playlist:')
+      ? keepPlaylist(thing, isKept)
+      : keepInSaved(thing, isKept);
+
+async function keepPodcast(uri: string, kept: boolean) {
+  function mark(is_saved: boolean) {
+    for (const { url } of knownAnswers()) {
+      if (!url.startsWith(PODCASTS_URL)) continue;
+      changeResource(url, isPodcasts, (page) => {
+        const update = <T extends { uri: string }>(item: T) => item.uri === uri ? { ...item, is_saved } : item;
+        return { ...page, shows: page.shows.map(update), episodes: page.episodes.map(update) };
+      });
+    }
+  }
+  mark(kept);
+  try {
+    await inTurn(() => sendChange('/api/library/keep', { uri, kept }));
+  } catch (error) {
+    mark(!kept);
+    throw error;
+  } finally {
+    touchResources(PODCASTS_URL);
+  }
+}
 
 async function keepPlaylist(thing: Keepable, isKept: boolean): Promise<void> {
   const { uri } = thing;

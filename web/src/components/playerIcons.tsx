@@ -42,6 +42,17 @@ function Solid({ d, soften = 1.6 }: { d: string; soften?: number }) {
   return <path d={d} stroke="currentColor" strokeWidth={soften} />;
 }
 
+export function SkipSecondsIcon({ forward, ...props }: PlayerIconProps & { forward?: boolean }) {
+  return (
+    <Glyph {...props}>
+      <g transform={forward ? 'translate(24 0) scale(-1 1)' : undefined}>
+        <Line d="M5 6.5A9 9 0 1 1 3.2 14M5 2v4.5h4.5" />
+      </g>
+      <path d="M6.9 10.6 9.2 9v7M16.5 9h-4v3h2a2 2 0 1 1-2 3" fill="none" stroke="currentColor" strokeWidth="1.7" />
+    </Glyph>
+  );
+}
+
 export function PlayIcon(props: PlayerIconProps) {
   return (
     <Glyph {...props}>

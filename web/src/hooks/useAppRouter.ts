@@ -12,6 +12,7 @@ export type NavKey =
   | 'overlap'
   | 'profiles'
   | 'activity'
+  | 'podcasts'
   | LibraryKey
   | 'search'
   | ThingKey;
@@ -20,7 +21,7 @@ export type NavKey =
 export type LibraryKey = 'library' | 'library-playlists' | 'library-albums' | 'library-artists';
 
 /** Pages about one thing. Which one is in `thingUri`. */
-export type ThingKey = 'artist' | 'album' | 'playlist' | 'radio';
+export type ThingKey = 'show' | 'artist' | 'album' | 'playlist' | 'radio';
 
 /**
  * Extracts a guest Party Queue room code from `/party/:code` (returns null for `/party` or other routes).
@@ -89,6 +90,8 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   'library-artists': '/library/artists',
   search: '/search',
   artist: '/artist',
+  podcasts: '/library/podcasts',
+  show: '/show',
   album: '/album',
   playlist: '/playlist',
   radio: '/radio',
@@ -110,6 +113,8 @@ const TAB_TITLES: Record<NavKey, string> = {
   'library-artists': 'Artists — bside',
   search: 'Search — bside',
   artist: 'Artist — bside',
+  podcasts: 'Podcasts — bside',
+  show: 'Podcast — bside',
   album: 'Album — bside',
   playlist: 'Playlist — bside',
   radio: 'Radio — bside',
@@ -132,12 +137,13 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/library': 'library',
   '/library/playlists': 'library-playlists',
   '/library/albums': 'library-albums',
+  '/library/podcasts': 'podcasts',
   '/library/artists': 'library-artists',
   '/search': 'search',
 };
 
-const THING_PATH = /^\/(artist|album|playlist)\/([A-Za-z0-9]+)$/;
-const THING_URI = /^spotify:(artist|album|playlist):([A-Za-z0-9]+)$/;
+const THING_PATH = /^\/(artist|album|playlist|show)\/([A-Za-z0-9]+)$/;
+const THING_URI = /^spotify:(artist|album|playlist|show):([A-Za-z0-9]+)$/;
 const STATION_URI = /^spotify:station:(track|playlist):([A-Za-z0-9]+)$/;
 const STATION_PATH = /^\/radio\/(track|playlist)\/([A-Za-z0-9]+)$/;
 const LIKED_SONGS_ID = 'liked';

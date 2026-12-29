@@ -38,6 +38,10 @@ flowchart LR
 
 A [Jam](jam.md) is a room of the party queue whose guests may also be other bsides. The host's Spotify leads. The host's bside sends the relay what plays, with the time by the relay's clock, and hands songs from the shared queue to Spotify shortly before they are due. A friend's bside reads the same stream as the guest page and steers its own Spotify after it (`src/jam/follow.rs`). When someone skips or pauses, their bside asks the host's bside to do it. The answer comes back to everyone the same way.
 
+## Podcasts
+
+The library asks Spotify’s Web API for followed shows, saved episodes and show pages. For search results without a show, it fills in the link from batched `EPISODE_V4` metadata. It checks saved state in batches and sends changes to `/me/library`. The library and playback-position permissions are requested at sign-in. If Spotify withholds progress, an episode starts at the beginning. An unfinished episode passes its position to the same Connect play command used for music, including on Soloist.
+
 ## HTTP API
 
 All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a comma-separated list of names or URIs) where it applies.
@@ -51,6 +55,8 @@ All endpoints live under `/api`. Read endpoints accept `days`, and `users` (a co
 | `GET /profiles`, `/changes`, `/social`, `/social/network` | Profiles, changelog, followers and following, circle graph |
 | `GET /stream` (SSE) | Everything a page needs to hear about, over one connection: friends, player, sleep timer, Listen Along, party and Jam. A browser only opens six connections to a server for all of its tabs, so the dashboard uses this and none of the streams below |
 | `GET /live`, `GET /live/stream` (SSE), `POST /live/refresh` | Live friend snapshot |
+| `GET /library/podcasts` | Choose `list=shows`, `episodes`, `show&uri=spotify:show:…` or `search&q=…`. Pass `next_offset` as `offset` for more. |
+| `POST /library/keep` | Set `kept` for a show or episode `uri` |
 | `GET /player`, `GET /player/stream` (SSE), `GET /player/devices` | Your playback state and Spotify Connect devices |
 | `POST /player/{play,pause,resume,toggle,next,previous,seek,volume,shuffle,repeat,queue,transfer}` | Playback control |
 | `GET /player/sleep-timer`, `POST /player/sleep-timer`, `DELETE /player/sleep-timer` | Server-side sleep timer (duration or end of current track) synced over `/api/stream` |

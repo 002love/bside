@@ -14,6 +14,9 @@ import {
   SearchPeople,
   SearchSection,
 } from '@/components/library/SearchParts';
+import { PodcastResults } from './Podcasts';
+import { useAnswer } from './useAnswer';
+import { isPodcasts, podcastUrl } from '@/lib/libraryApi';
 import { SongList } from '@/components/library/SongList';
 import { Tile, type TileProps } from '@/components/library/Tile';
 import { cn } from '@/lib/utils';
@@ -25,6 +28,7 @@ const VIEWS: readonly { value: SearchView; label: string }[] = [
   { value: 'artists', label: 'Artists' },
   { value: 'albums', label: 'Albums' },
   { value: 'playlists', label: 'Playlists' },
+  { value: 'podcasts', label: 'Podcasts' },
   { value: 'friends', label: 'Friends' },
 ];
 const VIEW = 'searchView';
@@ -91,7 +95,7 @@ export function SearchPage({ text }: { text: string }) {
     <div ref={top} className="@container">
       <div className="px-6 pt-2 pb-10 @xl:px-8">
         {text.trim() === '' ? (
-          <LibraryNotice>Songs, artists, albums, playlists and friends. Start typing.</LibraryNotice>
+          <LibraryNotice>Songs, artists, albums, playlists, podcasts and friends. Start typing.</LibraryNotice>
         ) : (
           <>
             <Views view={view} onChange={setView} />
@@ -147,6 +151,12 @@ function Found({
     [view, text, friends, avatarMap],
   );
 
+  const podcasts = useAnswer(
+    text && (view === 'all' || view === 'podcasts') ? podcastUrl('search', text) : null,
+    isPodcasts,
+  );
+  if (view === 'podcasts') return <PodcastResults answer={podcasts} text={text} />;
+  const foundPodcasts = podcasts.data && (podcasts.data.shows.length > 0 || podcasts.data.episodes.length > 0);
   if (view === 'friends') {
     if (people.length > 0) return <SearchPeople people={people} />;
     return text !== '' && <LibraryNotice>None of your friends is called “{text}”.</LibraryNotice>;
@@ -187,7 +197,12 @@ function Found({
       ) : !isNothing(results) ? (
         <Overview results={results} onShowAll={onShowAll} />
       ) : (
-        !(isCurrent && friendsHere) && <Nothing text={resultsText} />
+        !foundPodcasts && !podcasts.isLoading && !(isCurrent && friendsHere) && <Nothing text={resultsText} />
+      )}
+      {foundPodcasts && (
+        <SearchSection title="Podcasts" onShowAll={() => onShowAll('podcasts')}>
+          <PodcastResults answer={podcasts} text={text} preview />
+        </SearchSection>
       )}
       {!friendsFirst && friendsHere}
     </div>
