@@ -1152,6 +1152,7 @@ async fn test_player_endpoints_and_sse_contract() {
                 device_type: "computer".to_string(),
                 is_active: true,
                 is_private_session: false,
+                is_social_connect: false,
                 is_restricted: false,
                 is_offline: false,
                 volume_percent: 65,

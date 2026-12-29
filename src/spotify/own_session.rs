@@ -10,9 +10,12 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use librespot_core::session::Session;
+use tokio::sync::broadcast;
 use tokio::time::Instant;
 
+use super::own_observer::SOCIAL_CONNECT_BROADCAST_CAPACITY;
 use super::realtime::is_missing_credentials_error;
+use super::social_connect::{SocialConnectEvent, SocialConnectSession};
 use super::{OwnPlaybackObserver, connect_cached};
 
 /// How often callers should run [`OwnSession::ensure`].
@@ -63,6 +66,7 @@ pub struct OwnSession {
     cache_dir: PathBuf,
     session: Option<Session>,
     observer: Option<OwnPlaybackObserver>,
+    social_connect_tx: broadcast::Sender<SocialConnectEvent>,
     retry: RetrySchedule,
     /// Set after a loss or failed connect, so the next success is reported.
     recovering: bool,
@@ -70,10 +74,12 @@ pub struct OwnSession {
 
 impl OwnSession {
     pub fn new(cache_dir: PathBuf) -> Self {
+        let (social_connect_tx, _) = broadcast::channel(SOCIAL_CONNECT_BROADCAST_CAPACITY);
         Self {
             cache_dir,
             session: None,
             observer: None,
+            social_connect_tx,
             retry: RetrySchedule::default(),
             recovering: false,
         }
@@ -85,6 +91,29 @@ impl OwnSession {
 
     pub fn observer(&self) -> Option<&OwnPlaybackObserver> {
         self.observer.as_ref()
+    }
+
+    /// Subscribes to live `social-connect/v2` Dealer events.
+    ///
+    /// The returned receiver stays attached across [`OwnSession::ensure`] reconnects;
+    /// each fresh Dealer connection emits [`SocialConnectEvent::Reconnected`].
+    pub fn subscribe_social_connect(&self) -> broadcast::Receiver<SocialConnectEvent> {
+        self.social_connect_tx.subscribe()
+    }
+
+    /// Returns the most recent `SocialConnectSession` pushed by Dealer on the active observer.
+    pub fn latest_social_connect(&self) -> Option<SocialConnectSession> {
+        self.observer
+            .as_ref()
+            .and_then(OwnPlaybackObserver::latest_social_connect)
+    }
+
+    /// Returns the active Dealer `Spotify-Connection-Id`, if connected.
+    pub fn connection_id(&self) -> Option<String> {
+        self.session
+            .as_ref()
+            .map(Session::connection_id)
+            .filter(|id| !id.trim().is_empty())
     }
 
     /// Connects when there is no session, and rebuilds the session and observer when the
@@ -113,10 +142,11 @@ impl OwnSession {
             });
         match connected {
             Ok(session) => {
-                let observer = OwnPlaybackObserver::spawn(
+                let observer = OwnPlaybackObserver::spawn_with_social_connect(
                     session.clone(),
                     display_name.to_string(),
                     image_url.map(str::to_string),
+                    self.social_connect_tx.clone(),
                 );
                 if self.recovering {
                     eprintln!("[info] Own playback session reconnected");

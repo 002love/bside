@@ -3,14 +3,16 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { JAM_DIALOG_TITLE } from '@/components/jam/JamDialog';
+import { JamProtocolBadge } from '@/components/jam/JamProtocolBadge';
 import { joinTitle } from '@/components/jam/jamWords';
 import { JoinStage } from '@/components/jam/JoinStage';
 import { WhatPlays } from '@/components/jam/WhatPlays';
 import { ROOM_ACCENT_BUTTON, ROOM_BUTTON, ROOM_QUIET_BUTTON } from '@/components/room/buttons';
 import type { UseJamResult } from '@/hooks/useJam';
-import { relayOf } from '@/lib/jamLink';
+import { activeJamProtocol, jamProtocolLabel } from '@/lib/jamApi';
+import { jamLinkProtocol, relayOf } from '@/lib/jamLink';
 import { cn } from '@/lib/utils';
-import type { JamLook, JamState } from '@/types/jam';
+import type { JamLook, JamProtocol, JamState } from '@/types/jam';
 
 /** Whoever clicks this soon after the window came up meant something else. */
 const TOO_SOON_MS = 400;
@@ -49,6 +51,10 @@ export function JamInvitation({
   const isCalm = useReducedMotion();
   const shownAtRef = useRef(0);
   const isHost = state.role === 'host';
+  const activeProtocol = activeJamProtocol(state);
+  const inviteProtocol: JamProtocol = look?.protocol ?? jamLinkProtocol(link) ?? 'bside';
+  const isConflict = hasTried && jam.errorStatus === 409;
+  const needsReplace = state.role !== 'none' || isConflict;
   const isBusy = step !== 'asking';
 
   useEffect(() => {
@@ -76,9 +82,10 @@ export function JamInvitation({
     setHasTried(true);
     setStep('joining');
     onBusy(true);
-    // bside does not end somebody's own Jam by itself.
-    const isFree = !isHost || (await jam.leave());
-    if (isFree && (await jam.join(link))) {
+    const ok = needsReplace
+      ? await jam.join(link, { replace_active: true })
+      : await jam.join(link);
+    if (ok) {
       setStep('in');
       return;
     }
@@ -87,6 +94,15 @@ export function JamInvitation({
   };
 
   const canJoin = look?.status !== 'over' && look?.status !== 'party';
+  const activeLabel = jamProtocolLabel(activeProtocol ?? 'bside');
+  const joinButtonLabel =
+    step === 'in'
+      ? 'You are in'
+      : isHost
+        ? 'End current Jam and join'
+        : needsReplace
+          ? 'Leave current Jam and join'
+          : 'Join';
 
   return (
     <div className="px-6 pb-6 text-center sm:px-10 sm:pb-8">
@@ -97,20 +113,27 @@ export function JamInvitation({
         ownImageUrl={own.imageUrl}
         isIn={step === 'in'}
       />
+      {look?.status !== 'party' && (
+        <div className="mb-2.5 flex justify-center">
+          <JamProtocolBadge protocol={inviteProtocol} size="sm" />
+        </div>
+      )}
       <Dialog.Title className={JAM_DIALOG_TITLE}>{joinTitle(look)}</Dialog.Title>
       <Dialog.Description asChild>
         <div className="mt-3 min-h-12 text-[16px] leading-6 text-pretty text-[var(--ink-secondary)]">
-          <Description look={look} link={link} />
+          <Description look={look} link={link} protocol={inviteProtocol} />
         </div>
       </Dialog.Description>
-      {canJoin && state.role !== 'none' && step !== 'in' && (
+      {canJoin && needsReplace && step !== 'in' && (
         <p className="mt-3 text-[15px] leading-relaxed text-white">
           {isHost
-            ? 'You have a Jam of your own. It ends for everyone in it when you join this one.'
-            : 'You leave the Jam you are in now.'}
+            ? `You have a ${activeLabel} of your own. It ends for everyone in it when you join this one.`
+            : state.role === 'member'
+              ? `You are already in a ${activeLabel}. Leave it and join this one?`
+              : 'Another Jam is already active. Leave or end it and join this one?'}
         </p>
       )}
-      {hasTried && jam.error && step === 'asking' && (
+      {hasTried && jam.error && !isConflict && step === 'asking' && (
         <p role="alert" className="mt-3 text-[14px] leading-relaxed text-[var(--warning)]">
           {jam.error}
         </p>
@@ -125,7 +148,7 @@ export function JamInvitation({
             className={cn(ROOM_ACCENT_BUTTON, 'h-[50px] w-full text-[16px]')}
           >
             {step === 'joining' && <Loader2 className="h-4 w-4 animate-spin" />}
-            {step === 'in' ? 'You are in' : isHost ? 'End mine and join' : 'Join'}
+            {joinButtonLabel}
           </button>
         )}
         {look?.status === 'party' && (
@@ -169,7 +192,15 @@ export function JamInvitation({
   );
 }
 
-function Description({ look, link }: { look: JamLook | null; link: string }) {
+function Description({
+  look,
+  link,
+  protocol,
+}: {
+  look: JamLook | null;
+  link: string;
+  protocol: JamProtocol;
+}) {
   switch (look?.status) {
     case 'open':
       return <WhatPlays look={look} />;
@@ -178,6 +209,9 @@ function Description({ look, link }: { look: JamLook | null; link: string }) {
     case 'party':
       return <>You add songs to it in the browser, and they play at the party.</>;
     case 'unknown':
+      if (protocol === 'spotify') {
+        return <>You hear the same song as the others in a Spotify Jam and share one queue.</>;
+      }
       return (
         <>
           You hear the same song as the others and share one queue. The Jam goes through{' '}

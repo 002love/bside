@@ -6,6 +6,8 @@ export interface SegmentedOption<T extends string | number> {
   label: ReactNode;
   /** Accessible name when `label` is not plain text. */
   ariaLabel?: string;
+  disabled?: boolean;
+  title?: string;
 }
 
 export interface SegmentedControlProps<T extends string | number> {
@@ -51,9 +53,14 @@ export function SegmentedControl<T extends string | number>({
     if (!delta || disabled) return;
     event.preventDefault();
     const from = selectedIndex < 0 ? 0 : selectedIndex;
-    const next = (from + delta + options.length) % options.length;
-    onChange(options[next].value);
-    buttonsRef.current[next]?.focus();
+    for (let step = 1; step <= options.length; step++) {
+      const next = (from + delta * step + options.length) % options.length;
+      if (!options[next].disabled) {
+        onChange(options[next].value);
+        buttonsRef.current[next]?.focus();
+        break;
+      }
+    }
   };
 
   return (
@@ -94,7 +101,12 @@ export function SegmentedControl<T extends string | number>({
       )}
       {options.map((option, index) => {
         const active = option.value === value;
-        const focusable = active || (selectedIndex < 0 && index === 0);
+        const isOptionDisabled = disabled || Boolean(option.disabled);
+        const firstEnabled = options.findIndex((o) => !o.disabled);
+        const focusable =
+          (!isOptionDisabled && active) ||
+          ((selectedIndex < 0 || Boolean(options[selectedIndex]?.disabled)) &&
+            index === (firstEnabled < 0 ? 0 : firstEnabled));
         return (
           <button
             key={String(option.value)}
@@ -105,11 +117,14 @@ export function SegmentedControl<T extends string | number>({
             role="radio"
             aria-checked={active}
             aria-label={option.ariaLabel}
+            title={option.title}
             tabIndex={focusable ? 0 : -1}
-            disabled={disabled}
-            onClick={() => onChange(option.value)}
+            disabled={isOptionDisabled}
+            onClick={() => {
+              if (!isOptionDisabled) onChange(option.value);
+            }}
             className={cn(
-              'relative z-10 cursor-pointer select-none font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25',
+              'relative z-10 cursor-pointer select-none font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25 disabled:cursor-not-allowed disabled:opacity-40',
               isPlain
                 ? 'h-8 rounded-[8px] px-[11px] text-[14.5px] transition-[color,background-color] duration-150 ease-out max-sm:h-10'
                 : cn(

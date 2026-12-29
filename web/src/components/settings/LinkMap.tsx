@@ -3,8 +3,8 @@ import { bareAddress } from '@/lib/addresses';
 import { cn } from '@/lib/utils';
 
 export interface LinkRoute {
-  /** `direct`: people open this bside itself, at `address`. */
-  via: 'relay' | 'direct';
+  /** `direct`: people open this bside itself, at `address`. `spotify`: native Spotify Jam. */
+  via: 'relay' | 'direct' | 'spotify';
   /** What people open, `null` while there is none. */
   address: string | null;
 }
@@ -35,11 +35,13 @@ export function LinkMap({ lanes }: { lanes: readonly LinkLane[] }) {
 function Lane({ title, from, route, label, onAction }: LinkLane) {
   const address = route && (route.address ? bareAddress(route.address) : 'No address yet');
   const home = { name: 'Your bside', address: route?.via === 'direct' ? address : null };
-  const stops = [
-    { name: from, address: null },
-    ...(route?.via === 'relay' ? [{ name: 'Relay', address }] : []),
-    home,
-  ];
+  const middle =
+    route?.via === 'relay'
+      ? [{ name: 'Relay', address }]
+      : route?.via === 'spotify'
+        ? [{ name: 'Spotify', address: route.address }]
+        : [];
+  const stops = [{ name: from, address: null }, ...middle, home];
   return (
     <section>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">

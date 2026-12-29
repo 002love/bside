@@ -21,7 +21,10 @@ use super::rooms::new_guest_id;
 use super::server::GUEST_COOKIE;
 use super::wire::{self, GuestAction, MAX_HOST_MESSAGE_BYTES, Request, Wish, You};
 use crate::jam::clock::{Sample, offset_ms};
-use crate::jam::{JamAnswer, JamFace, JamLook, JamTrack, LookStatus, RoomNow, RoomQueueItem, RoomSong};
+use crate::jam::{
+    JamAnswer, JamFace, JamLook, JamProtocol, JamTrack, LookStatus, RoomNow, RoomQueueItem,
+    RoomSong,
+};
 use crate::party::jam::{HOST_PERSON, JamAct, JamPerson};
 use crate::party::{
     GuestTrackMetadataHint, PartyError, PartyErrorCode, PartyRequestStatus, is_room_code,
@@ -321,6 +324,7 @@ fn look_from(look: wire::Look, offset_ms: i64) -> JamLook {
     }
     JamLook {
         status: LookStatus::Open,
+        protocol: JamProtocol::Bside,
         name: look.name,
         people: look.people.into_iter().map(face).collect(),
         track: look.track.map(JamTrack::from),

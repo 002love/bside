@@ -1,10 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { JamDialog, JamDialogHeader } from '@/components/jam/JamDialog';
+import { JamProtocolBadge } from '@/components/jam/JamProtocolBadge';
 import { personKey, seatPeople } from '@/components/jam/rim';
 import { UserAvatar } from '@/components/UserAvatar';
 import { syncLabel } from '@/lib/jamApi';
 import { cn } from '@/lib/utils';
-import type { JamPerson } from '@/types/jam';
+import type { JamPerson, JamProtocol } from '@/types/jam';
 
 /** Everyone in the Jam, also those the record has no place for. The host can remove them here. */
 export function JamPeopleDialog({
@@ -12,6 +13,7 @@ export function JamPeopleDialog({
   people,
   ownImageUrl,
   accent,
+  protocol = 'bside',
   onRemove,
   onClose,
 }: {
@@ -19,6 +21,7 @@ export function JamPeopleDialog({
   people: JamPerson[];
   ownImageUrl: string | null;
   accent: string;
+  protocol?: JamProtocol;
   /** Only the host can remove people. */
   onRemove?: (guestId: string) => void;
   onClose: () => void;
@@ -26,11 +29,16 @@ export function JamPeopleDialog({
   const { shown } = seatPeople(people, people.length);
   return (
     <JamDialog open={open} onClose={onClose}>
-      <JamDialogHeader>In this Jam</JamDialogHeader>
+      <JamDialogHeader>
+        <span className="inline-flex items-center gap-2.5">
+          <span>In this Jam</span>
+          <JamProtocolBadge protocol={protocol} size="sm" />
+        </span>
+      </JamDialogHeader>
       <Dialog.Description className="sr-only">Everyone who is here right now</Dialog.Description>
       <ul className="px-6 pt-2 pb-5">
         {shown.map((person, index) => {
-          const label = syncLabel(person.sync);
+          const label = syncLabel(person.sync, protocol);
           const guestId = person.guest_id;
           return (
             <li key={personKey(person, index)} className="flex min-h-16 items-center gap-4 py-2">

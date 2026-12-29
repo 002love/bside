@@ -165,6 +165,7 @@ fn device(id: &str, name: &str, device_type: &str, volume: u8, active: bool) -> 
         device_type: device_type.to_string(),
         is_active: active,
         is_private_session: false,
+        is_social_connect: false,
         is_restricted: false,
         is_offline: false,
         volume_percent: volume,

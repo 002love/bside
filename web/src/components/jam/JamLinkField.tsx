@@ -49,7 +49,7 @@ export function JamLinkField({
           const { inputType } = event.nativeEvent as InputEvent;
           change(event.target.value, inputType === 'insertFromPaste');
         }}
-        placeholder="Paste it here"
+        placeholder="Paste a bside or Spotify Jam link"
         aria-invalid={isWrong}
         aria-describedby={`${id}-hint`}
         className={cn(
@@ -60,7 +60,7 @@ export function JamLinkField({
       <p id={`${id}-hint`} role="status" className="mt-2.5 min-h-5 px-5 text-[13px] leading-5">
         {isWrong && (
           <span className="text-[var(--warning)]">
-            This is not a link to a Jam. It looks like https://…/p/ABCD2345.
+            This is not a link to a Jam. Paste a bside Jam link or a Spotify Jam link.
           </span>
         )}
       </p>

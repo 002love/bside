@@ -27,6 +27,7 @@ import { PlayerSettings } from '@/components/settings/PlayerSettings';
 import { SettingsSaveContext, type SettingsSaveApi } from '@/components/settings/shared';
 import { EASE_SMOOTH_OUT, MOTION_DURATION, SPRING_SNAPPY } from '@/components/ui/motion';
 import { useListenAlongState } from '@/headless';
+import type { UseJamResult } from '@/hooks/useJam';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useUpdates } from '@/hooks/useUpdates';
 import { DESKTOP } from '@/lib/appLook';
@@ -85,6 +86,7 @@ export interface SettingsDialogProps {
   /** Friends with what they play or played last, without yourself. */
   liveFriends: readonly LiveFriendItem[];
   party: PartyHostState | null;
+  jam?: UseJamResult;
   onOpenParty: () => void;
   onOpenNotes: (version: string) => void;
   onConnectSpotify: () => void;
@@ -114,6 +116,7 @@ function SettingsDialogContent({
   friends,
   liveFriends,
   party,
+  jam,
   onOpenParty,
   onOpenNotes,
   onConnectSpotify,
@@ -264,6 +267,7 @@ function SettingsDialogContent({
       page = (
         <LinksSettings
           party={party}
+          jam={jam}
           onOpenParty={onOpenParty}
           onOpenCards={() => selectTab('embeds')}
         />

@@ -137,6 +137,7 @@ fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
         device_type: "computer".to_string(),
         is_active: true,
         is_private_session: false,
+        is_social_connect: false,
         is_restricted: false,
         is_offline: false,
         volume_percent: 50,
@@ -1640,8 +1641,8 @@ async fn a_look_shows_the_jam_and_joins_nobody() {
 /// What a look answers that shows nothing.
 fn nothing(status: &str) -> Value {
     json!({
-        "status": status, "name": "", "people": [], "track": null, "is_playing": false,
-        "position_ms": 0, "position_timestamp_ms": 0,
+        "status": status, "protocol": "bside", "name": "", "people": [], "track": null,
+        "is_playing": false, "position_ms": 0, "position_timestamp_ms": 0,
     })
 }
 

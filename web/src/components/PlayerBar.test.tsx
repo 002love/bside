@@ -327,6 +327,27 @@ describe('PlayerBar', () => {
     expect(jam.rejoin).toHaveBeenCalledOnce();
   });
 
+  it('labels Spotify Jam in the strip and hides bside step-out rejoin', () => {
+    const state = {
+      role: 'member',
+      protocol: 'spotify',
+      connection: 'online',
+      name: 'Maya’s Jam',
+      people: [],
+      queue: [],
+      track: null,
+      sync: 'stepped_out',
+      on_a_break: true,
+    } as unknown as JamState;
+    const jam = { state, isOn: true, rejoin: vi.fn() } as unknown as UseJamResult;
+    render({ jam, jamOpen: false, onOpenJam: () => {} });
+    expect(container.querySelector('[title="Open the Jam"]')!.textContent).toContain('Spotify Jam');
+    const back = [...container.querySelectorAll('button')].find((el) =>
+      el.textContent?.includes('Listen again'),
+    );
+    expect(back).toBeUndefined();
+  });
+
   it('only offers what works for somebody in a Jam', () => {
     const setShuffle = vi.fn();
     const setRepeat = vi.fn();

@@ -2,6 +2,7 @@ import type { NamedUri } from '@/types/library';
 import type { RepeatMode } from '@/types/player';
 
 export type JamRole = 'none' | 'host' | 'member';
+export type JamProtocol = 'bside' | 'spotify';
 
 /**
  * `host_away`: the host's bside is offline, and the music goes on. `unavailable`: there is no room,
@@ -79,7 +80,15 @@ export interface JamSong extends JamTrack {
 
 export interface JamState {
   role: JamRole;
-  /** Whether there is a relay to start a Jam on. */
+  /** Active Jam protocol, or `null` when not in a Jam. */
+  protocol?: JamProtocol | null;
+  /** Persisted default protocol used when starting a Jam. */
+  preferred_protocol?: JamProtocol;
+  /** Whether a bside Jam can be started right now (relay configured). */
+  can_start_bside?: boolean;
+  /** Whether a native Spotify Jam can be started right now. */
+  can_start_spotify?: boolean;
+  /** Whether the currently preferred Jam protocol can start. */
   can_start: boolean;
   connection: JamConnection;
   /** What is wrong with the connection. */
@@ -116,6 +125,8 @@ export interface JamState {
  */
 export interface JamLook {
   status: 'open' | 'over' | 'party' | 'unknown';
+  /** Which Jam protocol the link belongs to, if known. */
+  protocol?: JamProtocol;
   /** Of the Jam, such as "maya's Jam". Empty if unknown, like everything below. */
   name: string;
   /** Who listens, the host first. */
