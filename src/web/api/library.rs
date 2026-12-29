@@ -88,6 +88,48 @@ pub(in crate::web) async fn api_library_saved(
     Ok(Json((*saved).clone()))
 }
 
+pub(in crate::web) async fn api_discovery(
+    State(state): State<AppState>,
+) -> Result<Json<crate::library::Discovery>, Failed> {
+    state
+        .library
+        .discovery()
+        .await
+        .map(Json)
+        .map_err(library_error_response)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "list", rename_all = "snake_case")]
+pub(in crate::web) enum PodcastQuery {
+    Shows,
+    Episodes,
+    Show { uri: String },
+    Search { q: String },
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct PodcastRequest {
+    #[serde(default)]
+    offset: usize,
+    #[serde(flatten)]
+    query: PodcastQuery,
+}
+
+pub(in crate::web) async fn api_podcasts(
+    State(state): State<AppState>,
+    Query(query): Query<PodcastRequest>,
+) -> Result<Json<crate::library::model::Podcasts>, Failed> {
+    use crate::library::model::PodcastList;
+    let list = match query.query {
+        PodcastQuery::Shows => PodcastList::Shows,
+        PodcastQuery::Episodes => PodcastList::Episodes,
+        PodcastQuery::Show { uri } => PodcastList::Show(uri),
+        PodcastQuery::Search { q } => PodcastList::Search(q),
+    };
+    state.library.podcasts(list, query.offset).await.map(Json).map_err(library_error_response)
+}
+
 pub(in crate::web) async fn api_radio(
     State(state): State<AppState>,
     Query(query): Query<ThingQuery>,

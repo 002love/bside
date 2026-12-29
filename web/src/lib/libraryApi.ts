@@ -3,11 +3,13 @@ import type {
   AlbumCard,
   ArtistDetails,
   Blend,
+  Discovery,
   Library,
   LibraryEntry,
   LibraryErrorCode,
   ListPart,
   PlaylistDetails,
+  Podcasts,
   RadioDetails,
   LibraryPlaylist,
   ReleaseGroup,
@@ -23,6 +25,7 @@ import { DJ_URI, LIKED_SONGS_URI } from '@/types/library';
 /** Songs asked for at once. The server gives up to 500. */
 export const SONGS_PER_REQUEST = 200;
 
+export const DISCOVERY_URL = '/api/discovery';
 export const LIBRARY_URL = '/api/library';
 export const SAVED_URL = '/api/library/saved';
 /** Which of these songs are in Liked Songs. Up to 200 at once. */
@@ -61,6 +64,8 @@ function has(value: unknown, ...lists: string[]): value is Record<string, unknow
 }
 
 export const isLibrary = (value: unknown): value is Library => has(value, 'entries', 'pins');
+export const isDiscovery = (value: unknown): value is Discovery =>
+  has(value, 'made_for_you', 'new_releases');
 export const isSaved = (value: unknown): value is Saved => has(value, 'albums', 'artists');
 const hasPeople = (value: Record<string, unknown>) => has(value.people, 'friends');
 export const isRadio = (value: unknown): value is RadioDetails =>
@@ -136,3 +141,9 @@ export function libraryUri(contextUri: string, selfUri: string | null): string {
 export function samePlace(uri: string, contextUri: string, selfUri: string | null): boolean {
   return libraryUri(uri, selfUri) === libraryUri(contextUri, selfUri);
 }
+
+export const PODCASTS_URL = '/api/library/podcasts';
+export const podcastUrl = (list: 'shows' | 'episodes' | 'show' | 'search', value = '') =>
+  url(PODCASTS_URL, list === 'show' ? { list, uri: value } : list === 'search' ? { list, q: value } : { list });
+export const isPodcasts = (value: unknown): value is Podcasts =>
+  has(value, 'shows', 'episodes') && (value.next_offset === null || typeof value.next_offset === 'number');

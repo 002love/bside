@@ -326,3 +326,42 @@ pub enum SearchKind {
     Albums,
     Playlists,
 }
+
+pub enum PodcastList {
+    Shows,
+    Episodes,
+    Show(String),
+    Search(String),
+}
+
+#[derive(Debug, Serialize)]
+pub struct Show {
+    pub uri: String,
+    pub name: String,
+    pub publisher: String,
+    pub description: String,
+    pub image_url: Option<String>,
+    pub is_saved: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Episode {
+    pub uri: String,
+    pub name: String,
+    pub show: Option<NamedUri>,
+    pub description: String,
+    pub image_url: Option<String>,
+    pub release_date: String,
+    pub duration_ms: i64,
+    pub resume_ms: i64,
+    pub played: bool,
+    pub playable: bool,
+    pub is_saved: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Podcasts {
+    pub shows: Vec<Show>,
+    pub episodes: Vec<Episode>,
+    pub next_offset: Option<usize>,
+}

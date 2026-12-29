@@ -84,6 +84,12 @@ beforeEach(async () => {
         ],
         pins: [],
       });
+    if (path.startsWith('/api/library/podcasts')) {
+      const match = new URL(path, location.href).searchParams.get('q') === 'airwaves';
+      const show = { uri: 'spotify:show:abc', name: 'Airwaves' };
+      const episode = { uri: 'spotify:episode:xyz', name: 'On air', playable: true, resume_ms: 5000, show };
+      return Response.json({ shows: match ? [show] : [], episodes: match ? [episode] : [], next_offset: null });
+    }
     searches.push(new URL(path, location.href).searchParams.get('q')!);
     if (searches.at(-1) === 'music') {
       const artist = { uri: 'spotify:artist:a', name: 'Artist', image_url: null };
@@ -169,6 +175,20 @@ describe('Command palette', () => {
     await type('unanswered');
     await press('Enter');
     expect(player.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens shows and resumes episodes without confusing them with songs', async () => {
+    await type('airwaves');
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await press('ArrowUp');
+    expect(selected()?.textContent).toContain('On air');
+    await press('Enter');
+    expect(player.play).toHaveBeenCalledWith({
+      context_uri: 'spotify:show:abc', track_uri: 'spotify:episode:xyz', position_ms: 5000,
+    });
+    await press('ArrowUp');
+    await press('Enter');
+    expect(nav.open).toHaveBeenCalledWith('spotify:show:abc');
   });
 
   it('opens the best match first, then albums and playlists by their own URIs', async () => {

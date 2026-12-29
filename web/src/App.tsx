@@ -127,6 +127,7 @@ const loadFriendsTab = () => import('@/components/tabs/FriendsTab');
 const loadLibraryPage = () => import('@/components/library/LibraryPage');
 const loadActivityTab = () => import('@/components/tabs/ActivityTab');
 const loadPersonTab = () => import('@/components/tabs/PersonTab');
+const loadPodcasts = () => import('@/components/library/Podcasts');
 const loadAlbumPage = () => import('@/components/library/AlbumPage');
 const loadArtistPage = () => import('@/components/library/ArtistPage');
 const loadPlaylistPage = () => import('@/components/library/PlaylistPage');
@@ -159,6 +160,8 @@ const ROUTE_LOADERS: Partial<Record<NavKey | SectionKey, () => Promise<unknown>>
   jam: loadJamTab,
   search: loadSearchPage,
   artist: loadArtistPage,
+  podcasts: loadPodcasts,
+  show: loadPodcasts,
   album: loadAlbumPage,
   playlist: loadPlaylistPage,
   radio: loadRadioPage,
@@ -187,6 +190,8 @@ const PartyTab = lazy(() => loadPartyTab().then((m) => ({ default: m.PartyTab })
 const JamTab = lazy(() => loadJamTab().then((m) => ({ default: m.JamTab })));
 const DjPage = lazy(() => loadDjPage().then((m) => ({ default: m.DjPage })));
 const LibraryPage = lazy(() => loadLibraryPage().then((m) => ({ default: m.LibraryPage })));
+const PodcastsPage = lazy(() => loadPodcasts().then((m) => ({ default: m.PodcastsPage })));
+const ShowPage = lazy(() => loadPodcasts().then((m) => ({ default: m.ShowPage })));
 const AlbumPage = lazy(() => loadAlbumPage().then((m) => ({ default: m.AlbumPage })));
 const ArtistPage = lazy(() => loadArtistPage().then((m) => ({ default: m.ArtistPage })));
 const PlaylistPage = lazy(() => loadPlaylistPage().then((m) => ({ default: m.PlaylistPage })));
@@ -804,7 +809,7 @@ function AppShell() {
       // Only these two sections have filters, and the fullscreen view and the lyrics cover them.
       if (nowPlayingOpen || lyricsPageOpen) return;
       if (sectionKey !== 'library' && sectionKey !== 'you') return;
-      if (isLibraryKey(activeTab)) return;
+      if (isLibraryKey(activeTab) || activeTab === 'podcasts') return;
       event.preventDefault();
       setFiltersOpen((prev) => !prev);
     };
@@ -1432,7 +1437,7 @@ function AppShell() {
             )
           ) : isLibraryKey(activeTab) ? (
             <LibrarySort view={activeTab} />
-          ) : section.key === 'library' ? (
+          ) : activeTab === 'podcasts' ? null : section.key === 'library' ? (
             <LibraryFilterButton
               buttonRef={filtersButtonRef}
               open={filtersOpen}
@@ -1540,7 +1545,7 @@ function AppShell() {
       <Suspense fallback={ROUTE_FALLBACK}>
       {isDjPage && <DjPage />}
 
-      {(isLibraryKey(activeTab) || activeTab === 'search' || (thingUri !== null && !isDjPage)) && (
+      {(isLibraryKey(activeTab) || activeTab === 'podcasts' || activeTab === 'search' || (thingUri !== null && !isDjPage)) && (
         <PagePlace
           key={thingUri ?? (isLibraryKey(activeTab) ? 'library' : activeTab)}
           stepKey={stepKey}
@@ -1549,6 +1554,8 @@ function AppShell() {
           {isLibraryKey(activeTab) && <LibraryPage key={stepKey} view={activeTab} />}
           {activeTab === 'search' && <SearchPage text={shownSearch} />}
           {activeTab === 'artist' && thingUri && <ArtistPage uri={thingUri} />}
+          {activeTab === 'podcasts' && <PodcastsPage key={stepKey} />}
+          {activeTab === 'show' && thingUri && <ShowPage uri={thingUri} />}
           {activeTab === 'album' && thingUri && <AlbumPage uri={thingUri} />}
           {activeTab === 'radio' && thingUri && <RadioPage uri={thingUri} />}
           {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}

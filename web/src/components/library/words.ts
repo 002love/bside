@@ -20,17 +20,18 @@ export const queuedText = ({ added, total }: { added: number; total: number }): 
     ? `Added the first ${added.toLocaleString('en-US')} of ${songCount(total)} to the queue`
     : `Added ${songCount(added)} to the queue`;
 
-const isArtist = (uri: string) => uri.startsWith('spotify:artist:');
+const canFollow = (uri: string) => uri.startsWith('spotify:artist:') || uri.startsWith('spotify:show:');
 
 /** What a press does with an album, an artist or a playlist of somebody. */
 export function keepLabel(uri: string, isKept: boolean): string {
-  if (isArtist(uri)) return isKept ? 'Unfollow' : 'Follow';
+  if (canFollow(uri)) return isKept ? 'Unfollow' : 'Follow';
+  if (uri.startsWith('spotify:episode:')) return isKept ? 'Remove from Your episodes' : 'Save to Your episodes';
   return isKept ? 'Remove from your library' : 'Save to your library';
 }
 
 /** What it did. */
 export function keptText(uri: string, name: string, isKept: boolean): string {
-  if (isArtist(uri)) return isKept ? `You follow ${name} now` : `You no longer follow ${name}`;
+  if (canFollow(uri)) return isKept ? `You follow ${name} now` : `You no longer follow ${name}`;
   return isKept ? `Saved ${name} to your library` : `Removed ${name} from your library`;
 }
 

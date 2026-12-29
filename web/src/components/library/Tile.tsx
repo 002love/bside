@@ -18,6 +18,7 @@ import {
   useDjSpeakingStatus,
   usePlayerCommands,
 } from '@/hooks/usePlayerSelector';
+import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
 import type { NamedUri, PlaylistCard } from '@/types/library';
 
@@ -51,6 +52,7 @@ const TileBody = memo(function TileBody({
   const isDjSpeaking = useDjSpeakingStatus(kind === 'dj');
   const { play, togglePlay } = usePlayerCommands();
   const isPlayingThis = contextStatus === 'playing';
+  const { accent } = useCoverAccent(isPlayingThis ? imageUrl : null, uri);
   const isFromThis = contextStatus !== 'none';
   const isRound = kind === 'artist';
 
@@ -78,7 +80,7 @@ const TileBody = memo(function TileBody({
           <TileShade className={isRound ? 'rounded-full' : undefined} />
           {!playlist?.is_blend && <TileFaces uri={uri} />}
         </span>
-        <TileCaption name={name} detail={detail} isPlaying={isPlayingThis} />
+        <TileCaption name={name} detail={detail} isPlaying={isPlayingThis} accent={accent} />
       </button>
       <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
         <TilePlay name={name} isPlaying={isPlayingThis} onPlay={handlePlay} />

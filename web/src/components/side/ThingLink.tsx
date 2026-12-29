@@ -49,7 +49,7 @@ export function ThingLink({
   );
 }
 
-/** Episodes and files from the computer name things that have no page. */
+/** Only link to things with an address bside can open. */
 const withPage = (thing: PlayerNamedUri | null) =>
   thing && thingKeyOf(thing.uri) ? thing.uri : null;
 

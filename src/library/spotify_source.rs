@@ -53,6 +53,14 @@ impl LibrarySource for SpotifySource {
         Box::pin(async { Ok(catalog::saved(&self.session().await?).await?) })
     }
 
+    fn made_for_you(&self) -> Answer<'_, Vec<PlaylistCard>> {
+        Box::pin(async { Ok(catalog::made_for_you(&self.session().await?).await?) })
+    }
+
+    fn new_releases(&self) -> Answer<'_, Vec<AlbumCard>> {
+        Box::pin(async { Ok(catalog::new_releases(&self.session().await?).await?) })
+    }
+
     fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>> {
         Box::pin(async move {
             Ok(crate::spotify::radio::tracks(&self.session().await?, &station).await?)
@@ -107,6 +115,12 @@ impl LibrarySource for SpotifySource {
         Box::pin(async move {
             let session = self.session().await?;
             Ok(catalog::releases(&session, &artist_uri, group, offset, limit).await?)
+        })
+    }
+
+    fn podcasts(&self, list: super::model::PodcastList, offset: usize) -> Answer<'_, super::model::Podcasts> {
+        Box::pin(async move {
+            Ok(crate::spotify::podcasts::fetch(&self.session().await?, list, offset).await?)
         })
     }
 

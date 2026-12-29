@@ -17,6 +17,7 @@ mod play_history;
 mod playback_settings;
 pub mod player;
 pub mod playlists;
+pub(crate) mod podcasts;
 mod premium;
 mod profile;
 pub(crate) mod radio;

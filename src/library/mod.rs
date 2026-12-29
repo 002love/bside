@@ -97,6 +97,8 @@ pub trait LibrarySource: Send + Sync {
     /// What `entries` do not know. The library is shown without it if it does not come.
     fn looks(&self) -> Answer<'_, PlaylistLooks>;
     fn saved(&self) -> Answer<'_, Saved>;
+    fn made_for_you(&self) -> Answer<'_, Vec<PlaylistCard>>;
+    fn new_releases(&self) -> Answer<'_, Vec<AlbumCard>>;
     fn radio_tracks(&self, station: String) -> Answer<'_, Vec<String>>;
     fn playlist(&self, uri: String) -> Answer<'_, PlaylistDetails>;
     /// All rows of a playlist, or of Liked Songs with the latest first.
@@ -119,6 +121,7 @@ pub trait LibrarySource: Send + Sync {
         offset: usize,
         limit: usize,
     ) -> Answer<'_, Page<AlbumCard>>;
+    fn podcasts(&self, list: model::PodcastList, offset: usize) -> Answer<'_, model::Podcasts>;
     fn album(&self, uri: String) -> Answer<'_, AlbumDetails>;
     fn search(
         &self,
@@ -180,6 +183,12 @@ pub struct LibraryView {
     pub is_current: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct Discovery {
+    pub made_for_you: Vec<PlaylistCard>,
+    pub new_releases: Vec<AlbumCard>,
+}
+
 #[derive(Default)]
 struct KnownTunings {
     of: HashMap<String, Tuning>,
@@ -206,6 +215,8 @@ pub struct LibraryHub {
     pause_until: Mutex<Option<Instant>>,
     library: Remembered<(), FetchedLibrary>,
     saved: Remembered<(), Saved>,
+    made_for_you: Remembered<(), Vec<PlaylistCard>>,
+    new_releases: Remembered<(), Vec<AlbumCard>>,
     playlists: Remembered<String, PlaylistDetails>,
     rows: Remembered<String, Vec<Row>>,
     blends: Remembered<String, Blend>,
@@ -233,6 +244,8 @@ impl LibraryHub {
             pause_until: Mutex::new(None),
             library: Remembered::new(|_| 2 * MINUTE, 1),
             saved: Remembered::new(|_| 5 * MINUTE, 1),
+            made_for_you: Remembered::new(|items| discovery_ttl(items), 1),
+            new_releases: Remembered::new(|items| discovery_ttl(items), 1),
             playlists: Remembered::new(playlist_is_good_for, 200),
             rows: Remembered::new(|rows| rows_are_good_for(rows.len()), 20),
             // The stories may only have been late.
@@ -338,6 +351,30 @@ impl LibraryHub {
         self.connected().await?;
         let saved = self.saved.get((), || self.ask(self.source.saved())).await?;
         Ok(saved.value)
+    }
+
+    pub async fn discovery(&self) -> Result<Discovery, LibraryError> {
+        self.connected().await?;
+        let (made_for_you, new_releases) = tokio::join!(
+            self.made_for_you
+                .get((), || self.discover(self.source.made_for_you())),
+            self.new_releases
+                .get((), || self.discover(self.source.new_releases())),
+        );
+        Ok(Discovery {
+            made_for_you: (*made_for_you?.value).clone(),
+            new_releases: (*new_releases?.value).clone(),
+        })
+    }
+
+    // One slow or unavailable shelf shouldn't cost the other. Remember a miss briefly too,
+    // so refreshing Home doesn't keep asking Spotify for something it can't give us.
+    async fn discover<T>(&self, request: Answer<'_, Vec<T>>) -> Result<Vec<T>, LibraryError> {
+        match tokio::time::timeout(Duration::from_secs(4), self.ask(request)).await {
+            Ok(Ok(items)) => Ok(items),
+            Ok(Err(LibraryError::NotConnected)) => Err(LibraryError::NotConnected),
+            Ok(Err(_)) | Err(_) => Ok(Vec::new()),
+        }
     }
 
     pub async fn playlist(&self, uri: &str) -> Result<PlaylistDetails, LibraryError> {
@@ -503,6 +540,22 @@ impl LibraryHub {
         self.keep_page(&account, uri, album).await
     }
 
+    pub async fn podcasts(
+        &self,
+        list: model::PodcastList,
+        offset: usize,
+    ) -> Result<model::Podcasts, LibraryError> {
+        match &list {
+            model::PodcastList::Show(uri) => check_uri(uri, "show")?,
+            model::PodcastList::Search(text) if text.trim().is_empty() || offset >= 1000 => {
+                return Ok(model::Podcasts::default());
+            }
+            _ => {}
+        }
+        self.connected().await?;
+        self.ask(self.source.podcasts(list, offset)).await
+    }
+
     pub async fn search(
         &self,
         text: &str,
@@ -541,6 +594,8 @@ impl LibraryHub {
     fn forget(&self) {
         self.library.clear();
         self.saved.clear();
+        self.made_for_you.clear();
+        self.new_releases.clear();
         self.playlists.clear();
         self.rows.clear();
         self.blends.clear();
@@ -910,6 +965,10 @@ fn check_uri(uri: &str, kind: &str) -> Result<(), LibraryError> {
         Some(id) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) => Ok(()),
         _ => Err(LibraryError::InvalidInput("This is not a Spotify address")),
     }
+}
+
+fn discovery_ttl<T>(items: &[T]) -> Duration {
+    if items.is_empty() { 5 * MINUTE } else { HOUR }
 }
 
 fn rows_are_good_for(rows: usize) -> Duration {

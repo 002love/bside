@@ -19,6 +19,9 @@ const SPOTIFY_TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const OAUTH_SCOPES: &[&str] = &[
     "streaming",
     "user-read-currently-playing",
+    "user-library-read",
+    "user-library-modify",
+    "user-read-playback-position",
     "user-read-playback-state",
     "user-read-recently-played",
     "user-modify-playback-state",

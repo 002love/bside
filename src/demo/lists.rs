@@ -3,14 +3,15 @@
 //! The catalog never changes, so this keeps the lists that do. The public demo is one for all of
 //! its visitors: some time after the last change everything is as it was in the beginning.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::blend::DemoBlend;
 use super::dataset::{Catalog, HISTORY_DAYS, OWNER, SHARED_PLAYLIST};
 use super::rng::{Rng, fnv1a};
-use crate::spotify::ServiceError;
+use crate::library::model::PlaylistCard;
+use crate::spotify::{NamedUri, ServiceError};
 
 const STARTS_OVER_AFTER: Duration = Duration::from_secs(30 * 60);
 const MAX_LISTS: usize = 60;
@@ -43,6 +44,7 @@ pub struct State {
     pub liked: Vec<(usize, i64)>,
     /// Albums, artists and playlists of others that were kept or taken out here, the latest first.
     kept: Vec<(String, bool)>,
+    pub positions: HashMap<String, i64>,
     mixed: HashSet<String>,
     next_id: usize,
     changed_at: Option<Instant>,
@@ -50,10 +52,61 @@ pub struct State {
     pub round: usize,
 }
 
+/// A visitor can keep and play these, but cannot edit their songs.
+pub struct DemoMix {
+    pub card: PlaylistCard,
+    pub tracks: Vec<usize>,
+}
+
+fn discovery_mixes(cat: &Catalog) -> Vec<DemoMix> {
+    let mut rng = Rng::derive(cat.seed, "discovery");
+    let mut newest: Vec<_> = (0..cat.albums.len()).collect();
+    newest.sort_by_key(|&i| std::cmp::Reverse(cat.albums[i].release_date));
+    let radar = newest
+        .iter()
+        .filter_map(|&i| cat.albums[i].tracks.first().copied())
+        .take(30);
+    let weekly = super::dataset::weighted_sample(&cat.owner().affinity, 30, &mut rng);
+    let mut lists = vec![
+        ("Discover Weekly".into(), weekly),
+        ("Release Radar".into(), radar.collect()),
+    ];
+    for genre in 0..6 {
+        let mut tracks: Vec<_> = (0..cat.tracks.len())
+            .filter(|&i| cat.artists[cat.tracks[i].artist].genre == genre)
+            .collect();
+        rng.shuffle(&mut tracks);
+        tracks.truncate(30);
+        lists.push((format!("Daily Mix {}", genre + 1), tracks));
+    }
+    lists
+        .into_iter()
+        .filter(|(_, tracks)| !tracks.is_empty())
+        .map(|(name, tracks)| {
+            let card = PlaylistCard {
+                uri: format!("spotify:playlist:{}", rng.base62_id(22)),
+                name,
+                image_url: Some(cat.track_cover_url(tracks[0])),
+                owner: Some(NamedUri {
+                    uri: "spotify:user:spotify".into(),
+                    name: "Spotify".into(),
+                }),
+                total_songs: Some(tracks.len() as i64),
+                is_own: false,
+                can_edit: false,
+                added_at_ms: None,
+                is_blend: false,
+            };
+            DemoMix { card, tracks }
+        })
+        .collect()
+}
+
 pub struct OwnLists {
     cat: Arc<Catalog>,
     /// Nobody can change these, but they are in the library and can be played like the others.
     pub blends: Vec<DemoBlend>,
+    pub mixes: Vec<DemoMix>,
     state: Mutex<State>,
 }
 
@@ -61,7 +114,17 @@ impl OwnLists {
     pub fn new(cat: Arc<Catalog>) -> Arc<Self> {
         let state = Mutex::new(State::new(&cat));
         let blends = DemoBlend::all(&cat);
-        Arc::new(Self { cat, blends, state })
+        let mixes = discovery_mixes(&cat);
+        Arc::new(Self {
+            cat,
+            blends,
+            mixes,
+            state,
+        })
+    }
+
+    pub fn discovery_mix(&self, uri: &str) -> Option<&DemoMix> {
+        self.mixes.iter().find(|mix| mix.card.uri == uri)
     }
 
     pub fn blend(&self, uri: &str) -> Option<&DemoBlend> {
@@ -90,8 +153,11 @@ impl OwnLists {
         drop(self.change());
     }
 
-    /// The songs of an own playlist or a blend, in their order.
+    /// The songs of an own playlist, mix or blend, in their order.
     pub fn tracks(&self, uri: &str) -> Option<Vec<usize>> {
+        if let Some(mix) = self.discovery_mix(uri) {
+            return Some(mix.tracks.clone());
+        }
         if let Some(blend) = self.blend(uri) {
             return Some(blend.songs.iter().map(|song| song.track).collect());
         }
@@ -275,6 +341,7 @@ impl State {
             lists: Vec::new(),
             liked: Vec::new(),
             kept: Vec::new(),
+            positions: HashMap::new(),
             mixed: HashSet::new(),
             next_id: 0,
             changed_at: None,
@@ -288,6 +355,7 @@ impl State {
         self.round += 1;
         self.changed_at = None;
         self.kept.clear();
+        self.positions.clear();
         self.mixed.clear();
         self.fill(cat);
     }

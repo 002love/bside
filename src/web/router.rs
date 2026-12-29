@@ -24,7 +24,8 @@ use super::api::jam::{
     api_jam_state, api_jam_stream, load_jam_protocol, player_commands_for_the_room,
 };
 use super::api::library::{
-    api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
+    api_album, api_artist, api_artist_releases, api_discovery, api_friends_songs, api_library,
+    api_library_saved, api_playlist, api_podcasts,
     api_playlist_blend, api_playlist_songs, api_radio, api_search,
 };
 use super::api::library_edits::{
@@ -418,6 +419,8 @@ pub fn build_router_with_options(
         .route("/social/network", get(api_social_network))
         .route("/library", get(api_library))
         .route("/library/saved", get(api_library_saved))
+        .route("/discovery", get(api_discovery))
+        .route("/library/podcasts", get(api_podcasts))
         .route("/library/liked", get(api_liked).post(api_save_songs))
         .route("/library/held", get(api_held))
         .route("/library/keep", post(api_keep))
