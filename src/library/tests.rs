@@ -8,7 +8,11 @@ use super::*;
 struct FakeSource {
     account: Mutex<Option<String>>,
     failure: Mutex<Option<ServiceError>>,
+    podcast_failure: Mutex<Option<ServiceError>>,
+    discovery_failure: Mutex<Option<ServiceError>>,
+    search_podcasts: Mutex<super::model::Podcasts>,
     asked: AtomicUsize,
+    podcasts_asked: AtomicUsize,
     slow: AtomicBool,
     /// Spotify wants a pause when it is asked for the covers of the playlists.
     plain: AtomicBool,
@@ -171,10 +175,16 @@ impl LibrarySource for FakeSource {
     }
 
     fn made_for_you(&self) -> Answer<'_, Vec<PlaylistCard>> {
+        if let Some(err) = self.discovery_failure.lock().expect("discovery").clone() {
+            return Box::pin(std::future::ready(Err(err.into())));
+        }
         self.answer(vec![playlist("weekly")])
     }
 
     fn new_releases(&self) -> Answer<'_, Vec<AlbumCard>> {
+        if let Some(err) = self.discovery_failure.lock().expect("discovery").clone() {
+            return Box::pin(std::future::ready(Err(err.into())));
+        }
         self.answer(vec![])
     }
 
@@ -304,8 +314,15 @@ impl LibrarySource for FakeSource {
         self.answer(Page::default())
     }
 
-    fn podcasts(&self, _list: super::model::PodcastList, _offset: usize) -> Answer<'_, super::model::Podcasts> {
-        self.answer(super::model::Podcasts::default())
+    fn podcasts(&self, list: super::model::PodcastList, _offset: usize) -> Answer<'_, super::model::Podcasts> {
+        self.podcasts_asked.fetch_add(1, Ordering::SeqCst);
+        if !matches!(list, super::model::PodcastList::Search(_))
+            && let Some(err) = self.podcast_failure.lock().expect("podcast").clone()
+        {
+            return Box::pin(std::future::ready(Err(err.into())));
+        }
+        let found = self.search_podcasts.lock().expect("search_podcasts").clone();
+        self.answer(found)
     }
 
     fn album(&self, uri: String) -> Answer<'_, AlbumDetails> {
@@ -339,11 +356,19 @@ impl LibrarySource for FakeSource {
     fn search(
         &self,
         _text: String,
-        _kind: SearchKind,
+        kind: SearchKind,
         _offset: usize,
         _limit: usize,
     ) -> Answer<'_, SearchResults> {
-        self.answer(SearchResults::default())
+        let podcasts = if kind == SearchKind::All {
+            self.search_podcasts.lock().expect("search_podcasts").clone()
+        } else {
+            super::model::Podcasts::default()
+        };
+        self.answer(SearchResults {
+            podcasts,
+            ..SearchResults::default()
+        })
     }
 
     fn person_name(&self, user_uri: String) -> BoxFuture<'_, Option<String>> {
@@ -1524,4 +1549,91 @@ async fn a_playlist_that_spotify_does_not_show_is_pinned_as_it_is_known() {
         assert_eq!(shown(picture).await, None, "{picture}");
     }
     assert!(hub.unpin(uri).await.expect("unpinned").pins.is_empty());
+}
+
+#[tokio::test]
+async fn podcast_and_discovery_rate_limits_never_poison_music_search() {
+    let setup = Setup::new("rate-limit-isolation");
+    let hub = setup.hub();
+
+    // A 429 on podcasts (e.g. Web API) must not pause primary Pathfinder search or library calls.
+    *setup.source.podcast_failure.lock().expect("podcast") =
+        Some(ServiceError::Busy(Duration::from_secs(42)));
+    let err = hub
+        .podcasts(model::PodcastList::Shows, 0)
+        .await
+        .expect_err("podcasts rate limited");
+    assert!(matches!(
+        err,
+        LibraryError::Spotify(ServiceError::Busy(_))
+    ));
+    // Primary music search, podcast search (Pathfinder), and artist lookup still work immediately.
+    hub.search("daft punk", SearchKind::All, 0, 10)
+        .await
+        .expect("music search unaffected by podcast 429");
+    hub.podcasts(model::PodcastList::Search("daft punk".into()), 0)
+        .await
+        .expect("podcast search unaffected by Web API 429");
+    hub.artist("spotify:artist:abc")
+        .await
+        .expect("artist unaffected by podcast 429");
+
+    // A 429 on secondary Home discovery shelves also must not pause primary search.
+    *setup.source.discovery_failure.lock().expect("discovery") =
+        Some(ServiceError::Busy(Duration::from_secs(42)));
+    let discovery = hub.discovery().await.expect("discovery degrades cleanly");
+    assert!(discovery.made_for_you.is_empty() && discovery.new_releases.is_empty());
+    hub.search("radiohead", SearchKind::All, 0, 10)
+        .await
+        .expect("music search unaffected by discovery 429");
+}
+
+#[tokio::test]
+async fn podcast_search_is_cached_and_reuses_all_search_results() {
+    let setup = Setup::new("podcast-search-cache");
+    *setup.source.search_podcasts.lock().expect("podcasts") = model::Podcasts {
+        shows: vec![model::Show {
+            uri: "spotify:show:abc".into(),
+            name: "Airwaves".into(),
+            publisher: "FM".into(),
+            description: String::new(),
+            image_url: None,
+            is_saved: false,
+        }],
+        episodes: Vec::new(),
+        next_offset: Some(10),
+    };
+    let hub = setup.hub();
+
+    // Unified All search returns podcasts directly.
+    let all = hub
+        .search("Airwaves", SearchKind::All, 0, 10)
+        .await
+        .expect("all search");
+    assert_eq!(all.podcasts.shows.len(), 1);
+    assert_eq!(setup.source.podcasts_asked.load(Ordering::SeqCst), 0);
+
+    // Switching to the Podcasts tab for page 0 reuses the cached All search without another call.
+    let page0 = hub
+        .podcasts(model::PodcastList::Search("  airwaves  ".into()), 0)
+        .await
+        .expect("reused page 0");
+    assert_eq!(page0.shows[0].name, "Airwaves");
+    assert_eq!(setup.source.podcasts_asked.load(Ordering::SeqCst), 0);
+
+    // A direct podcast search (or page 2) hits the source once and caches subsequent calls.
+    hub.podcasts(model::PodcastList::Search("airwaves".into()), 10)
+        .await
+        .expect("page 1");
+    hub.podcasts(model::PodcastList::Search("AIRWAVES".into()), 10)
+        .await
+        .expect("cached page 1");
+    assert_eq!(setup.source.podcasts_asked.load(Ordering::SeqCst), 1);
+
+    // Saving a podcast clears the podcast caches so state refreshes.
+    hub.keep("spotify:show:abc", true).await.expect("follow");
+    hub.podcasts(model::PodcastList::Search("airwaves".into()), 10)
+        .await
+        .expect("refetched after keep");
+    assert_eq!(setup.source.podcasts_asked.load(Ordering::SeqCst), 2);
 }

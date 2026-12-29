@@ -224,14 +224,16 @@ export function PodcastsPage() {
 export function PodcastResults({
   text,
   answer,
+  page: inlinePage,
   preview,
 }: {
   text: string;
-  answer: Answer<Podcasts>;
+  answer?: Answer<Podcasts>;
+  page?: Podcasts;
   preview?: boolean;
 }) {
-  const page = answer.data;
-  if (!page) return <Waiting answer={answer} />;
+  const page = inlinePage ?? answer?.data ?? null;
+  if (!page) return answer ? <Waiting answer={answer} /> : null;
   if (!page.shows.length && !page.episodes.length && !page.next_offset)
     return <LibraryNotice>No podcasts found for “{text}”.</LibraryNotice>;
   const shown = preview
