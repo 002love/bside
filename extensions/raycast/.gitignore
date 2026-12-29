@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.raycast/
+*.tsbuildinfo
+.DS_Store
