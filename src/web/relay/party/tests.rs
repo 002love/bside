@@ -1088,7 +1088,7 @@ fn what_guests_see_is_cut_to_size() {
         .unwrap()
         .checked();
     assert_eq!(room.requests.len(), 30);
-    assert_eq!(room.player.queue_next.len(), 20);
+    assert_eq!(room.player.queue_next.len(), 50);
     assert_eq!(room.player.queue_next[0].cover_url, None);
     assert_eq!(room.requests[0].cover_url.as_deref(), Some(COVER));
     let state = |room, guests| {

@@ -21,12 +21,13 @@ use super::rooms::new_guest_id;
 use super::server::GUEST_COOKIE;
 use super::wire::{self, GuestAction, MAX_HOST_MESSAGE_BYTES, Request, Wish, You};
 use crate::jam::clock::{Sample, offset_ms};
-use crate::jam::{JamAnswer, JamFace, JamLook, JamTrack, LookStatus, RoomNow, RoomSong};
+use crate::jam::{JamAnswer, JamFace, JamLook, JamTrack, LookStatus, RoomNow, RoomQueueItem, RoomSong};
 use crate::party::jam::{HOST_PERSON, JamAct, JamPerson};
 use crate::party::{
     GuestTrackMetadataHint, PartyError, PartyErrorCode, PartyRequestStatus, is_room_code,
     normalize_room_code,
 };
+use crate::spotify::PlayerContext;
 use crate::web::relay::client::relay_base_url;
 use crate::web::relay::read_capped;
 
@@ -97,6 +98,10 @@ pub struct RoomClient {
 struct WithYou {
     #[serde(default)]
     you: Option<You>,
+    #[serde(default)]
+    added: Option<usize>,
+    #[serde(default)]
+    total: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -202,6 +207,22 @@ impl RoomClient {
         let body = serde_json::to_string(&GuestAction::from(act)).unwrap_or_default();
         let answer: WithYou = self.post("act", body).await?;
         Ok(answer.you.map(JamAnswer::from))
+    }
+
+    pub async fn queue_all(
+        &self,
+        uri: &str,
+    ) -> Result<(Option<JamAnswer>, usize, usize), PartyError> {
+        let action = GuestAction::QueueAll {
+            uri: uri.to_string(),
+        };
+        let body = serde_json::to_string(&action).unwrap_or_default();
+        let answer: WithYou = self.post("act", body).await?;
+        Ok((
+            answer.you.map(JamAnswer::from),
+            answer.added.unwrap_or(0),
+            answer.total.unwrap_or(0),
+        ))
     }
 
     pub async fn queue(
@@ -367,8 +388,34 @@ impl From<wire::QueuedTrack> for JamTrack {
             uri: track.uri,
             name: track.name,
             artist_name: track.artist_name,
+            artists: track.artists,
+            album_name: track.album_name,
+            album_uri: track.album_uri,
             cover_url: track.cover_url,
-            duration_ms: None,
+            duration_ms: track.duration_ms,
+        }
+    }
+}
+
+impl From<wire::QueuedTrack> for RoomQueueItem {
+    fn from(track: wire::QueuedTrack) -> Self {
+        Self {
+            id: track.id,
+            is_queued: track.is_queued,
+            added_by: track.added_by,
+            queue_id: track.queue_id,
+            context_uid: track.context_uid,
+            is_pick: track.is_pick,
+            track: JamTrack {
+                uri: track.uri,
+                name: track.name,
+                artist_name: track.artist_name,
+                artists: track.artists,
+                album_name: track.album_name,
+                album_uri: track.album_uri,
+                cover_url: track.cover_url,
+                duration_ms: track.duration_ms,
+            },
         }
     }
 }
@@ -379,6 +426,9 @@ impl From<wire::Track> for JamTrack {
             uri: track.uri,
             name: track.name,
             artist_name: track.all_artists,
+            artists: track.artists,
+            album_name: track.album_name,
+            album_uri: track.album_uri,
             cover_url: track.cover_url,
             duration_ms: Some(track.duration_ms).filter(|ms| *ms > 0),
         }
@@ -395,6 +445,9 @@ impl From<Request> for RoomSong {
                 uri: song.track_uri,
                 name: song.track_name,
                 artist_name: song.artist_name,
+                artists: Vec::new(),
+                album_name: None,
+                album_uri: None,
                 cover_url: song.cover_url,
                 duration_ms: song.duration_ms,
             },
@@ -406,15 +459,44 @@ impl From<wire::Room> for RoomNow {
     fn from(room: wire::Room) -> Self {
         let player = room.player;
         let is_jam = room.jam.is_some();
-        let (everyone_controls, people, next) = match room.jam {
-            Some(jam) => (jam.everyone_controls, jam.people, jam.next),
-            None => (false, Vec::new(), None),
+        let (everyone_controls, people, next, playing_added_by, has_full_queue) = match room.jam {
+            Some(jam) => (
+                jam.everyone_controls,
+                jam.people,
+                jam.next,
+                jam.playing_added_by,
+                jam.has_full_queue,
+            ),
+            None => (false, Vec::new(), None, None, false),
         };
         let person = |person: wire::Person| JamPerson {
             id: person.id,
             name: person.name,
             image_url: person.image_url,
             sync: person.sync,
+        };
+        let songs: Vec<RoomSong> = room.requests.into_iter().map(RoomSong::from).collect();
+        let queue: Vec<RoomQueueItem> = if has_full_queue {
+            player
+                .queue_next
+                .into_iter()
+                .map(RoomQueueItem::from)
+                .collect()
+        } else {
+            // Backwards compatibility with older hosts that only populate `requests`.
+            songs
+                .iter()
+                .filter(|song| !song.is_playing)
+                .map(|song| RoomQueueItem {
+                    id: Some(song.id),
+                    is_queued: true,
+                    added_by: Some(song.added_by.clone()),
+                    queue_id: None,
+                    context_uid: None,
+                    is_pick: false,
+                    track: song.track.clone(),
+                })
+                .collect()
         };
         Self {
             is_jam,
@@ -425,9 +507,26 @@ impl From<wire::Room> for RoomNow {
             is_normal_speed: (player.playback_speed - 1.0).abs() < 0.01,
             position_ms: player.position_ms,
             at_ms: player.position_timestamp_ms,
+            context: player.context.map(|ctx| PlayerContext {
+                uri: ctx.uri,
+                name: ctx.name,
+                context_type: ctx.context_type,
+                image_url: ctx.image_url,
+            }),
+            shuffle: player.shuffle,
+            smart_shuffle: player.smart_shuffle,
+            can_smart_shuffle: player.can_smart_shuffle,
+            repeat_mode: player.repeat_mode,
             track: player.track.map(JamTrack::from),
             next: next.map(JamTrack::from),
-            songs: room.requests.into_iter().map(RoomSong::from).collect(),
+            playing_added_by: playing_added_by.or_else(|| {
+                songs
+                    .iter()
+                    .find(|song| song.is_playing)
+                    .map(|song| song.added_by.clone())
+            }),
+            queue,
+            songs,
         }
     }
 }

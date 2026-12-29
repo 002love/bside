@@ -24,20 +24,67 @@ const request = (id: number, song: string, guest: string, more: Partial<PartyQue
     ...more,
   }) as PartyQueueEntry;
 
-const jamSong = (id: number, addedBy: string, isMine = false) =>
-  ({ ...item(`jam${id}`), id, added_by: addedBy, is_mine: isMine }) as unknown as JamSong;
+const jamSong = (
+  id: number | null,
+  addedBy: string | null,
+  more: Partial<JamSong> = {},
+): JamSong =>
+  ({
+    ...item(id !== null ? `jam${id}` : `ctx${more.context_uid ?? '1'}`),
+    id,
+    is_queued: id !== null,
+    added_by: addedBy,
+    is_mine: false,
+    ...more,
+  }) as unknown as JamSong;
 
 const JAM = {
   role: 'member',
   sync: 'in_sync',
   on_a_break: false,
   can_control: false,
+  context: {
+    uri: 'spotify:playlist:gold',
+    name: 'golden hour',
+    context_type: 'playlist',
+    image_url: null,
+  },
+  shuffle: false,
+  smart_shuffle: false,
+  repeat_mode: 'off',
   people: [
     { id: 0, name: 'Maya', image_url: 'maya.jpg', sync: 'in_sync', is_host: true, is_you: false },
     { id: 1, name: 'Robin', image_url: null, sync: 'in_sync', is_host: false, is_you: true },
     { id: null, name: 'Sam', sync: null, is_host: false, is_you: false },
   ],
-  queue: [jamSong(1, 'Maya'), jamSong(2, 'Robin', true), jamSong(3, 'Sam'), jamSong(4, 'Gone')],
+  queue: [
+    jamSong(1, 'Maya', {
+      queue_id: 'q1',
+      artists: [{ uri: 'spotify:artist:a', name: 'Artist A' }],
+      album_uri: 'spotify:album:al',
+      album_name: 'Album A',
+    }),
+    jamSong(2, 'Robin', { is_mine: true, queue_id: 'q2' }),
+    jamSong(null, null, {
+      is_queued: true,
+      queue_id: 'q-host',
+      name: 'hostApp',
+      uri: 'spotify:track:hostApp',
+    }),
+    jamSong(null, null, {
+      is_queued: false,
+      context_uid: 'c1',
+      name: 'upcoming1',
+      uri: 'spotify:track:up',
+      is_pick: true,
+    }),
+    jamSong(null, null, {
+      is_queued: false,
+      context_uid: null,
+      name: 'upcomingDup',
+      uri: 'spotify:track:up',
+    }),
+  ],
 } as unknown as JamState;
 
 const NOTHING = {
@@ -105,25 +152,39 @@ describe('the queue', () => {
     const avatarMap = { [SELF]: { imageUrl: 'me.jpg' } } as unknown as AvatarMap;
     const shared = queueParts({ ...NOTHING, jam: JAM, avatarMap });
     expect(shared.isShared).toBe(true);
-    expect(names(shared.songs)).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
+    expect(names(shared.songs)).toEqual(['jam1', 'jam2', 'hostApp', 'upcoming1', 'upcomingDup']);
+    expect(shared.songs.map((song) => song.isQueued)).toEqual([true, true, true, false, false]);
+    expect(shared.songs.map((song) => song.isPick)).toEqual([false, false, false, true, false]);
+    expect(shared.songs[0].artists).toEqual([{ uri: 'spotify:artist:a', name: 'Artist A' }]);
+    expect(shared.songs[0].album).toEqual({ uri: 'spotify:album:al', name: 'Album A' });
+    expect(shared.songs.map((song) => song.uid)).toEqual(['q1', 'q2', 'q-host', 'c1', undefined]);
+    expect(new Set(shared.songs.map((song) => song.key)).size).toBe(5);
     expect(shared.songs.map((song) => song.addedBy)).toEqual([
       { name: 'Maya', imageUrl: 'maya.jpg' },
       { name: 'Robin', imageUrl: 'me.jpg' },
-      { name: 'Sam', imageUrl: null },
-      { name: 'Gone', imageUrl: null },
+      null,
+      null,
+      null,
     ]);
 
-    // Everybody takes out their own songs, and whoever has the say takes out any.
+    // Everybody takes out their own manual songs, and whoever has control takes out any manual song
+    // (including unattributed host-Spotify-app additions), never upcoming context tracks.
     const canGo = (jam: JamState) =>
       queueParts({ ...NOTHING, jam }).songs.filter((song) => song.removal).map((song) => song.name);
     expect(canGo(JAM)).toEqual(['jam2']);
-    expect(canGo({ ...JAM, can_control: true })).toHaveLength(4);
+    expect(canGo({ ...JAM, can_control: true })).toEqual(['jam1', 'jam2', 'hostApp']);
 
-    // Only whoever has the say can reorder the Jam queue.
+    // Only whoever has control can reorder the Jam queue (manual + upcoming context tracks).
     const canMove = (jam: JamState) =>
       queueParts({ ...NOTHING, jam }).songs.filter((song) => song.move).map((song) => song.name);
     expect(canMove(JAM)).toEqual([]);
-    expect(canMove({ ...JAM, can_control: true })).toEqual(['jam1', 'jam2', 'jam3', 'jam4']);
+    expect(canMove({ ...JAM, can_control: true })).toEqual([
+      'jam1',
+      'jam2',
+      'hostApp',
+      'upcoming1',
+      'upcomingDup',
+    ]);
 
     const left = queueParts({ ...NOTHING, jam: { ...JAM, sync: 'stepped_out' } });
     expect(left.isShared).toBe(false);

@@ -22,7 +22,7 @@ use crate::jam::{Effect, JamLook, JamManager, JamState};
 use crate::listen_along::StopListenAlongRequest;
 use crate::party::jam::JamAct;
 use crate::party::{GuestTrackMetadataHint, PartyError, PartyErrorCode};
-use crate::spotify::{PlayerSnapshot, SearchTrackItem};
+use crate::spotify::{PlayerSnapshot, QueueMove, QueueTarget, SearchTrackItem};
 use crate::web::error::{ApiError, party_error_response};
 use crate::web::player_hub::PlayerHub;
 use crate::web::relay::party::member::RoomLink;
@@ -252,31 +252,113 @@ pub(in crate::web) async fn api_jam_queue(
 }
 
 #[derive(Deserialize)]
+pub(in crate::web) struct PlayQueueItemBody {
+    index: usize,
+    uri: String,
+    #[serde(default)]
+    uid: Option<String>,
+}
+
+pub(in crate::web) async fn api_jam_play_queue_item(
+    State(state): State<AppState>,
+    Json(body): Json<PlayQueueItemBody>,
+) -> Answer {
+    let target = QueueTarget {
+        index: body.index,
+        uri: body.uri,
+        uid: body.uid,
+    };
+    let result = state.jam.act(JamAct::PlayQueueItem(target)).await;
+    done(&state, result).await
+}
+
+#[derive(Deserialize)]
 pub(in crate::web) struct MoveSongBody {
-    id: u64,
-    /// The song it should come before. At the end without one.
+    /// Legacy attribution ID move.
+    #[serde(default)]
+    id: Option<u64>,
+    /// Legacy target attribution ID (`None` = end of queued section).
     #[serde(default)]
     before: Option<u64>,
+    /// Full-queue move (supports both manually queued and upcoming context items).
+    #[serde(default)]
+    queue_id: Option<String>,
+    #[serde(default)]
+    track_uri: Option<String>,
+    #[serde(default)]
+    from_index: Option<usize>,
+    #[serde(default)]
+    before_queue_id: Option<String>,
+    #[serde(default)]
+    before_track_uri: Option<String>,
+    #[serde(default)]
+    to_index: Option<usize>,
 }
 
 pub(in crate::web) async fn api_jam_move_song(
     State(state): State<AppState>,
-    Json(MoveSongBody { id, before }): Json<MoveSongBody>,
+    Json(body): Json<MoveSongBody>,
 ) -> Answer {
-    let result = state.jam.act(JamAct::Move { id, before }).await;
+    let act = match (body.from_index, body.to_index) {
+        (Some(from_index), Some(to_index)) => {
+            let Some(track_uri) = body
+                .track_uri
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            else {
+                return Err(invalid("track_uri must not be empty"));
+            };
+            JamAct::MoveItem(QueueMove {
+                queue_id: body.queue_id,
+                track_uri,
+                from_index,
+                before_queue_id: body.before_queue_id,
+                before_track_uri: body.before_track_uri,
+                to_index,
+            })
+        }
+        (None, None) => {
+            let Some(id) = body.id else {
+                return Err(invalid("Provide from_index/to_index with track_uri, or id"));
+            };
+            JamAct::Move {
+                id,
+                before: body.before,
+            }
+        }
+        _ => return Err(invalid("from_index and to_index must be provided together")),
+    };
+    let result = state.jam.act(act).await;
     done(&state, result).await
 }
 
 #[derive(Deserialize)]
 pub(in crate::web) struct RemoveSongBody {
-    id: u64,
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    queue_id: Option<String>,
+    #[serde(default)]
+    track_uri: Option<String>,
 }
 
 pub(in crate::web) async fn api_jam_remove_song(
     State(state): State<AppState>,
     Json(body): Json<RemoveSongBody>,
 ) -> Answer {
-    let result = state.jam.act(JamAct::Remove(body.id)).await;
+    let result = state
+        .jam
+        .act(JamAct::Remove {
+            id: body.id,
+            queue_id: body.queue_id,
+            track_uri: body.track_uri,
+        })
+        .await;
+    done(&state, result).await
+}
+
+pub(in crate::web) async fn api_jam_clear_queue(State(state): State<AppState>) -> Answer {
+    let result = state.jam.act(JamAct::ClearQueue).await;
     done(&state, result).await
 }
 
@@ -335,11 +417,20 @@ pub(crate) async fn player_commands_for_the_room(
         Some(Err(err)) => party_error_response(err).into_response(),
         Some(Ok(effect)) => {
             let player = commands.player_after(effect).await;
-            let answer = json!({
-                "ok": true,
-                "device_id": player.active_device_id.clone().unwrap_or_default(),
-                "player": player,
-            });
+            let answer = match effect {
+                Effect::QueuedAll { added, total } => json!({
+                    "ok": true,
+                    "device_id": player.active_device_id.clone().unwrap_or_default(),
+                    "player": player,
+                    "added": added,
+                    "total": total,
+                }),
+                _ => json!({
+                    "ok": true,
+                    "device_id": player.active_device_id.clone().unwrap_or_default(),
+                    "player": player,
+                }),
+            };
             Json(answer).into_response()
         }
     }
@@ -352,7 +443,7 @@ impl JamCommands {
         let wants_music = match effect {
             Effect::Silence => false,
             Effect::Music => true,
-            Effect::Other => return self.player.snapshot().await,
+            Effect::QueuedAll { .. } | Effect::Other => return self.player.snapshot().await,
         };
         let mut changes = self.player.subscribe();
         let effect = async {

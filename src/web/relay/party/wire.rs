@@ -13,12 +13,15 @@ use std::net::IpAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::jam::follow::Sync;
-use crate::party::jam::{JamAct, JamPerson, JamRoom};
+use crate::party::jam::{JamAct, JamPerson, JamQueueItem, JamRoom};
 use crate::party::{
     GuestTrackMetadataHint, PartyGuestRoomSnapshot, PartyGuestView, PartyRequestStatus,
     PartyStatus, PlayerCommand, PublicPartyRequestItem,
 };
-use crate::spotify::{SearchTrackItem, TrackLyrics, parse_spotify_track_uri};
+use crate::spotify::{
+    NamedUri, PlayerContext, PlayerQueueItem, QueueMove, QueueTarget, RepeatMode, SearchTrackItem,
+    TrackLyrics, parse_spotify_track_uri,
+};
 use crate::web::relay::covers::spotify_cover_url;
 use crate::web::relay::wire::cut;
 
@@ -30,13 +33,16 @@ pub const MAX_GUEST_BODY_BYTES: usize = 4 * 1024;
 
 pub const MAX_FOUND: usize = 20;
 /// Guests per [`State`] message; the others follow in the next one.
-pub const MAX_GUESTS_PER_STATE: usize = 100;
+pub const MAX_GUESTS_PER_STATE: usize = 80;
 
 const MAX_TEXT_CHARS: usize = 120;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_URI_CHARS: usize = 200;
-const MAX_QUEUE: usize = 20;
+const MAX_QUEUE: usize = 50;
+const MAX_ARTISTS: usize = 10;
 const MAX_REQUESTS: usize = 30;
+/// Owned attribution IDs sent per guest in `You.request_ids` (matches `MAX_QUEUE`).
+const MAX_REQUEST_IDS: usize = MAX_QUEUE;
 /// People in a Jam that others get to see.
 const MAX_PEOPLE: usize = 50;
 
@@ -112,16 +118,66 @@ pub enum GuestAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track_uri: Option<String>,
     },
-    /// Puts a song of a Jam's queue before another one, or at the end.
+    /// Play a playlist, album, or other context on the host's Spotify.
+    PlayContext {
+        context_uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skip_to_uri: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skip_to_index: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position_ms: Option<i64>,
+    },
+    /// Jump to a specific item in the host's upcoming queue.
+    PlayQueueItem {
+        index: usize,
+        uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        uid: Option<String>,
+    },
+    /// Queue an entire album or playlist onto the host's Spotify.
+    QueueAll {
+        uri: String,
+    },
+    /// Toggle shuffle (and optionally Smart Shuffle) on the host's Spotify.
+    Shuffle {
+        enabled: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        smart: bool,
+    },
+    /// Change repeat mode on the host's Spotify.
+    Repeat {
+        mode: RepeatMode,
+    },
+    /// Puts a song of a Jam's queue before another one, or at the end (legacy ID-based).
     Move {
         id: u64,
         #[serde(default)]
         before: Option<u64>,
     },
-    /// Takes a song out of a Jam's queue.
-    Remove {
-        id: u64,
+    /// Moves any upcoming item (queued or context) in the host's Spotify queue.
+    MoveItem {
+        track_uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queue_id: Option<String>,
+        from_index: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_queue_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_track_uri: Option<String>,
+        to_index: usize,
     },
+    /// Takes a manually queued song out of a Jam's queue.
+    Remove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queue_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track_uri: Option<String>,
+    },
+    /// Clears all manually queued tracks on the host's Spotify.
+    ClearQueue,
     /// Somebody who hears the music tells now and then that they still do.
     Listening {
         sync: Sync,
@@ -145,6 +201,10 @@ pub enum Control {
 
 fn is_false(flag: &bool) -> bool {
     !flag
+}
+
+fn is_repeat_off(mode: &RepeatMode) -> bool {
+    *mode == RepeatMode::Off
 }
 
 /// A track a guest wants to hear. The host looks it up; the rest is for when that fails.
@@ -203,9 +263,90 @@ impl GuestAction {
                 position_ms: track_ms(position_ms),
                 track_uri: track_uri.map(|uri| cut(&uri, MAX_URI_CHARS)),
             },
+            Self::PlayContext {
+                context_uri,
+                skip_to_uri,
+                skip_to_index,
+                position_ms,
+            } => {
+                let context_uri = cut(context_uri.trim(), MAX_URI_CHARS);
+                if !context_uri.starts_with("spotify:") {
+                    return Err("Enter a valid Spotify playlist or album URI");
+                }
+                Self::PlayContext {
+                    context_uri,
+                    skip_to_uri: skip_to_uri
+                        .map(|u| cut(u.trim(), MAX_URI_CHARS))
+                        .filter(|u| !u.is_empty()),
+                    skip_to_index,
+                    position_ms: position_ms.map(track_ms),
+                }
+            }
+            Self::PlayQueueItem { index, uri, uid } => {
+                let uri = cut(uri.trim(), MAX_URI_CHARS);
+                if uri.is_empty() {
+                    return Err("track_uri must not be empty");
+                }
+                Self::PlayQueueItem {
+                    index,
+                    uri,
+                    uid: uid
+                        .map(|u| cut(u.trim(), MAX_URI_CHARS))
+                        .filter(|u| !u.is_empty()),
+                }
+            }
+            Self::QueueAll { uri } => {
+                let uri = cut(uri.trim(), MAX_URI_CHARS);
+                if !uri.starts_with("spotify:") {
+                    return Err("Enter a valid Spotify playlist or album URI");
+                }
+                Self::QueueAll { uri }
+            }
+            Self::MoveItem {
+                track_uri,
+                queue_id,
+                from_index,
+                before_queue_id,
+                before_track_uri,
+                to_index,
+            } => {
+                let track_uri = cut(track_uri.trim(), MAX_URI_CHARS);
+                if track_uri.is_empty() {
+                    return Err("track_uri must not be empty");
+                }
+                Self::MoveItem {
+                    track_uri,
+                    queue_id: queue_id
+                        .map(|s| cut(s.trim(), MAX_URI_CHARS))
+                        .filter(|s| !s.is_empty()),
+                    from_index,
+                    before_queue_id: before_queue_id
+                        .map(|s| cut(s.trim(), MAX_URI_CHARS))
+                        .filter(|s| !s.is_empty()),
+                    before_track_uri: before_track_uri
+                        .map(|s| cut(s.trim(), MAX_URI_CHARS))
+                        .filter(|s| !s.is_empty()),
+                    to_index,
+                }
+            }
+            Self::Remove {
+                id,
+                queue_id,
+                track_uri,
+            } => Self::Remove {
+                id,
+                queue_id: queue_id
+                    .map(|s| cut(s.trim(), MAX_URI_CHARS))
+                    .filter(|s| !s.is_empty()),
+                track_uri: track_uri
+                    .map(|s| cut(s.trim(), MAX_URI_CHARS))
+                    .filter(|s| !s.is_empty()),
+            },
             Self::Lyrics
+            | Self::Shuffle { .. }
+            | Self::Repeat { .. }
             | Self::Move { .. }
-            | Self::Remove { .. }
+            | Self::ClearQueue
             | Self::Listening { .. }
             | Self::Leave => self,
             Self::Unknown => return Err("This bside is too old for that"),
@@ -225,11 +366,57 @@ impl GuestAction {
                 Control::Seek => JamAct::Seek(*position_ms),
                 Control::Unknown => return None,
             },
+            Self::PlayContext {
+                context_uri,
+                skip_to_uri,
+                skip_to_index,
+                position_ms,
+            } => JamAct::PlayContext {
+                context_uri: context_uri.clone(),
+                skip_to_uri: skip_to_uri.clone(),
+                skip_to_index: *skip_to_index,
+                position_ms: *position_ms,
+            },
+            Self::PlayQueueItem { index, uri, uid } => JamAct::PlayQueueItem(QueueTarget {
+                index: *index,
+                uri: uri.clone(),
+                uid: uid.clone(),
+            }),
+            Self::QueueAll { uri } => JamAct::QueueAll { uri: uri.clone() },
+            Self::Shuffle { enabled, smart } => JamAct::Shuffle {
+                enabled: *enabled,
+                smart: *smart,
+            },
+            Self::Repeat { mode } => JamAct::Repeat(*mode),
             Self::Move { id, before } => JamAct::Move {
                 id: *id,
                 before: *before,
             },
-            Self::Remove { id } => JamAct::Remove(*id),
+            Self::MoveItem {
+                track_uri,
+                queue_id,
+                from_index,
+                before_queue_id,
+                before_track_uri,
+                to_index,
+            } => JamAct::MoveItem(QueueMove {
+                queue_id: queue_id.clone(),
+                track_uri: track_uri.clone(),
+                from_index: *from_index,
+                before_queue_id: before_queue_id.clone(),
+                before_track_uri: before_track_uri.clone(),
+                to_index: *to_index,
+            }),
+            Self::Remove {
+                id,
+                queue_id,
+                track_uri,
+            } => JamAct::Remove {
+                id: *id,
+                queue_id: queue_id.clone(),
+                track_uri: track_uri.clone(),
+            },
+            Self::ClearQueue => JamAct::ClearQueue,
             Self::Listening { sync } => JamAct::Listening(*sync),
             Self::Leave => JamAct::Leave,
             Self::Join { .. }
@@ -274,8 +461,44 @@ impl From<JamAct> for GuestAction {
                 position_ms,
                 track_uri: None,
             },
+            JamAct::PlayContext {
+                context_uri,
+                skip_to_uri,
+                skip_to_index,
+                position_ms,
+            } => Self::PlayContext {
+                context_uri,
+                skip_to_uri,
+                skip_to_index,
+                position_ms,
+            },
+            JamAct::PlayQueueItem(target) => Self::PlayQueueItem {
+                index: target.index,
+                uri: target.uri,
+                uid: target.uid,
+            },
+            JamAct::QueueAll { uri } => Self::QueueAll { uri },
+            JamAct::Shuffle { enabled, smart } => Self::Shuffle { enabled, smart },
+            JamAct::Repeat(mode) => Self::Repeat { mode },
             JamAct::Move { id, before } => Self::Move { id, before },
-            JamAct::Remove(id) => Self::Remove { id },
+            JamAct::MoveItem(mv) => Self::MoveItem {
+                track_uri: mv.track_uri,
+                queue_id: mv.queue_id,
+                from_index: mv.from_index,
+                before_queue_id: mv.before_queue_id,
+                before_track_uri: mv.before_track_uri,
+                to_index: mv.to_index,
+            },
+            JamAct::Remove {
+                id,
+                queue_id,
+                track_uri,
+            } => Self::Remove {
+                id,
+                queue_id,
+                track_uri,
+            },
+            JamAct::ClearQueue => Self::ClearQueue,
             JamAct::Listening(sync) => Self::Listening { sync },
             JamAct::Leave => Self::Leave,
         }
@@ -352,6 +575,10 @@ pub enum Answer {
         /// Missing for those who just left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         you: Option<You>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        added: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total: Option<usize>,
     },
     Refused(Refusal),
 }
@@ -396,6 +623,12 @@ pub struct Jam {
     /// The song after this one, as soon as that is certain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<QueuedTrack>,
+    /// Who added the currently playing track, if it came from the queue or `play_now`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playing_added_by: Option<String>,
+    /// True when `player.queue_next` carries the full attributed Jam queue (queued + context).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_full_queue: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -467,6 +700,16 @@ impl Look {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Context {
+    pub uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub context_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     pub is_playing: bool,
@@ -478,6 +721,16 @@ pub struct Player {
     pub duration_ms: i64,
     pub track: Option<Track>,
     pub queue_next: Vec<QueuedTrack>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shuffle: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub smart_shuffle: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub can_smart_shuffle: bool,
+    #[serde(default, skip_serializing_if = "is_repeat_off")]
+    pub repeat_mode: RepeatMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -487,6 +740,12 @@ pub struct Track {
     pub all_artists: String,
     pub cover_url: Option<String>,
     pub duration_ms: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<NamedUri>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_uri: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -495,6 +754,26 @@ pub struct QueuedTrack {
     pub name: String,
     pub artist_name: String,
     pub cover_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<NamedUri>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_uri: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_queued: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_pick: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -548,9 +827,64 @@ fn text(text: &str) -> String {
     cut(text, MAX_TEXT_CHARS)
 }
 
+fn queued_from_player_item(track: PlayerQueueItem) -> QueuedTrack {
+    QueuedTrack {
+        uri: track.uri,
+        name: track.name,
+        artist_name: track.artist_name,
+        cover_url: track.cover_url,
+        duration_ms: track.duration_ms,
+        artists: track.artists,
+        album_name: track.album_name,
+        album_uri: track.album_uri,
+        is_queued: track.is_queued,
+        queue_id: track.queue_id,
+        context_uid: track.context_uid,
+        is_pick: track.is_pick,
+        id: None,
+        added_by: None,
+    }
+}
+
+fn queued_from_jam_item(entry: JamQueueItem) -> QueuedTrack {
+    QueuedTrack {
+        id: entry.id,
+        added_by: entry.added_by,
+        ..queued_from_player_item(entry.item)
+    }
+}
+
+impl From<PlayerContext> for Context {
+    fn from(ctx: PlayerContext) -> Self {
+        Self {
+            uri: ctx.uri,
+            name: ctx.name,
+            context_type: ctx.context_type,
+            image_url: ctx.image_url,
+        }
+    }
+}
+
 impl From<PartyGuestRoomSnapshot> for Room {
     fn from(room: PartyGuestRoomSnapshot) -> Self {
         let player = room.player;
+        let (jam, queue_next) = match room.jam {
+            Some(mut jam_room) => {
+                let queue_next = std::mem::take(&mut jam_room.queue)
+                    .into_iter()
+                    .map(queued_from_jam_item)
+                    .collect();
+                (Some(Jam::from(jam_room)), queue_next)
+            }
+            None => (
+                None,
+                player
+                    .queue_next
+                    .into_iter()
+                    .map(queued_from_player_item)
+                    .collect(),
+            ),
+        };
         Self {
             status: room.status,
             room_name: room.room_name,
@@ -573,20 +907,22 @@ impl From<PartyGuestRoomSnapshot> for Room {
                     all_artists: track.all_artists,
                     cover_url: track.cover_url,
                     duration_ms: track.duration_ms,
+                    artists: track.artists,
+                    album_name: track.album.as_ref().map(|a| a.name.clone()),
+                    album_uri: track
+                        .album
+                        .map(|a| a.uri)
+                        .filter(|u| !u.is_empty()),
                 }),
-                queue_next: player
-                    .queue_next
-                    .into_iter()
-                    .map(|track| QueuedTrack {
-                        uri: track.uri,
-                        name: track.name,
-                        artist_name: track.artist_name,
-                        cover_url: track.cover_url,
-                    })
-                    .collect(),
+                queue_next,
+                shuffle: player.shuffle,
+                smart_shuffle: player.smart_shuffle,
+                can_smart_shuffle: player.can_smart_shuffle,
+                repeat_mode: player.repeat_mode,
+                context: player.context.map(Context::from),
             },
             requests: room.requests.into_iter().map(Request::from).collect(),
-            jam: room.jam.map(Jam::from),
+            jam,
         }
         .checked()
     }
@@ -603,12 +939,9 @@ impl From<JamRoom> for Jam {
         Self {
             everyone_controls: jam.everyone_controls,
             people: jam.people.into_iter().map(person).collect(),
-            next: jam.next.map(|track| QueuedTrack {
-                uri: track.uri,
-                name: track.name,
-                artist_name: track.artist_name,
-                cover_url: track.cover_url,
-            }),
+            next: jam.next.map(queued_from_player_item),
+            playing_added_by: jam.playing_added_by,
+            has_full_queue: true,
         }
     }
 }
@@ -619,6 +952,9 @@ impl Jam {
         Self {
             people: people.map(Person::checked).collect(),
             next: self.next.map(QueuedTrack::checked),
+            playing_added_by: self
+                .playing_added_by
+                .map(|name| cut(&name, MAX_NAME_CHARS)),
             ..self
         }
     }
@@ -634,6 +970,28 @@ impl Person {
     }
 }
 
+fn check_artists(artists: Vec<NamedUri>) -> Vec<NamedUri> {
+    artists
+        .into_iter()
+        .take(MAX_ARTISTS)
+        .map(|a| NamedUri {
+            uri: cut(&a.uri, MAX_URI_CHARS),
+            name: text(&a.name),
+        })
+        .collect()
+}
+
+impl Context {
+    fn checked(self) -> Self {
+        Self {
+            uri: cut(&self.uri, MAX_URI_CHARS),
+            name: self.name.map(|n| text(&n)),
+            context_type: cut(&self.context_type, 32),
+            image_url: spotify_image(self.image_url),
+        }
+    }
+}
+
 impl Track {
     fn checked(self) -> Self {
         Self {
@@ -642,6 +1000,9 @@ impl Track {
             all_artists: text(&self.all_artists),
             cover_url: spotify_image(self.cover_url),
             duration_ms: track_ms(self.duration_ms),
+            artists: check_artists(self.artists),
+            album_name: self.album_name.map(|n| text(&n)),
+            album_uri: self.album_uri.map(|u| cut(&u, MAX_URI_CHARS)),
         }
     }
 }
@@ -653,6 +1014,16 @@ impl QueuedTrack {
             name: text(&self.name),
             artist_name: text(&self.artist_name),
             cover_url: spotify_image(self.cover_url),
+            duration_ms: self.duration_ms.map(track_ms),
+            artists: check_artists(self.artists),
+            album_name: self.album_name.map(|n| text(&n)),
+            album_uri: self.album_uri.map(|u| cut(&u, MAX_URI_CHARS)),
+            is_queued: self.is_queued,
+            queue_id: self.queue_id.map(|id| cut(&id, MAX_URI_CHARS)),
+            context_uid: self.context_uid.map(|id| cut(&id, MAX_URI_CHARS)),
+            is_pick: self.is_pick,
+            id: self.id,
+            added_by: self.added_by.map(|name| cut(&name, MAX_NAME_CHARS)),
         }
     }
 }
@@ -677,6 +1048,7 @@ impl Room {
                     .take(MAX_QUEUE)
                     .map(QueuedTrack::checked)
                     .collect(),
+                context: player.context.map(Context::checked),
                 ..player
             },
             requests: self
@@ -766,7 +1138,7 @@ impl From<PartyGuestView> for You {
 impl You {
     pub fn checked(mut self) -> Self {
         self.name = cut(&self.name, MAX_NAME_CHARS);
-        self.request_ids.truncate(MAX_REQUESTS);
+        self.request_ids.truncate(MAX_REQUEST_IDS);
         self
     }
 
@@ -824,8 +1196,10 @@ impl Answer {
                 entry: entry.checked(),
                 you: you.checked(),
             },
-            Self::Done { you } => Self::Done {
+            Self::Done { you, added, total } => Self::Done {
                 you: you.map(You::checked),
+                added,
+                total,
             },
             Self::Refused(refusal) => Self::Refused(Refusal {
                 message: cut(&refusal.message, 200),

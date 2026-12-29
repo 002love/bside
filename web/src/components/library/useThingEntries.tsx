@@ -79,7 +79,7 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
   const { uri, name, artists, isPage = false } = thing;
   const { open, showRebuilt } = useLibraryNav();
   const { queueAll } = usePlayerState();
-  const { isFrom, isPlaying, playThing } = usePlay();
+  const { canControl, isJamMember, isFrom, isPlaying, playThing } = usePlay();
   const { canKeep, isKept, card } = useKept(thing);
   const playlistActions = usePlaylistActions();
 
@@ -97,6 +97,7 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
       id: 'play-pause',
       label: isOn ? 'Pause' : 'Play',
       icon: isOn ? <Pause className="fill-current" /> : <Play className="fill-current" />,
+      disabled: (!canControl && !isFrom(uri)) || (isJamMember && isLiked),
       onSelect: () => playThing(uri),
     });
   }
@@ -106,6 +107,7 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
       id: 'add-to-queue',
       label: 'Add to queue',
       icon: <ListVideo />,
+      disabled: !canControl || (isJamMember && isLiked),
       onSelect: () => {
         void queueAll(uri).then((done) => done && tell(queuedText(done)));
       },

@@ -449,6 +449,10 @@ async fn queue(
 #[derive(Serialize)]
 struct Done {
     you: Option<You>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<usize>,
 }
 
 async fn act(
@@ -462,7 +466,7 @@ async fn act(
         return Err(Failure::invalid("This relay does not know how to do that"));
     }
     match state.act(&code, peer, &headers, action).await? {
-        Answer::Done { you } => Ok(fresh(Done { you })),
+        Answer::Done { you, added, total } => Ok(fresh(Done { you, added, total })),
         _ => Err(Failure::nonsense()),
     }
 }

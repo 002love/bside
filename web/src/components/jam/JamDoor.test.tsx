@@ -51,6 +51,10 @@ const NO_JAM: JamState = {
   can_control: false,
   people: [],
   track: null,
+  context: null,
+  shuffle: false,
+  smart_shuffle: false,
+  repeat_mode: 'off',
   added_by: null,
   is_playing: false,
   position_ms: 0,
@@ -105,8 +109,10 @@ beforeEach(() => {
     setEveryoneControls: done(),
     removePerson: done(),
     addSong: done(),
+    playQueueItem: done(),
     moveSong: done(),
     removeSong: done(),
+    clearQueue: done(),
   };
   props = {
     jam,

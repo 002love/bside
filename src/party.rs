@@ -25,10 +25,12 @@ use tokio::sync::{Mutex, broadcast};
 use url::Url;
 
 use self::jam::{Jam, JamRoom};
+use crate::library::LibraryHub;
 use crate::listen_along::BoxFuture;
 use crate::spotify::{
-    PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, SearchTrackItem, TrackLyrics,
-    parse_spotify_track_uri, spotify_track_web_url,
+    PlayerContext, PlayerError, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueMove,
+    QueueTarget, RepeatMode, SearchTrackItem, TrackLyrics, parse_spotify_track_uri,
+    spotify_track_web_url,
 };
 use crate::update::Distribution;
 
@@ -86,18 +88,56 @@ pub trait PartyPlayerAdapter: Send + Sync {
     fn command(&self, _command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
         Box::pin(async { Err(PlayerError::command_failed("This player takes no commands")) })
     }
+
+    /// Queues an entire album, playlist, or Liked Songs onto the host's Spotify.
+    /// Returns `(queued_track_uris, total_playable_tracks)`.
+    fn queue_all(&self, _uri: String) -> BoxFuture<'_, Result<(Vec<String>, usize), PlayerError>> {
+        Box::pin(async {
+            Err(PlayerError::command_failed(
+                "This player cannot queue albums or playlists",
+            ))
+        })
+    }
+
+    /// Optional hook to attach the host's library so `queue_all` can resolve albums/playlists.
+    fn attach_library(&self, _library: Arc<LibraryHub>) {}
 }
 
 /// What a Jam or the guests of a party do with the host's Spotify.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlayerCommand {
     Play(String),
+    /// Play a single track immediately while keeping the current context and queue behind it.
+    PlayNow(String),
+    PlayContext {
+        context_uri: String,
+        skip_to_uri: Option<String>,
+        skip_to_index: Option<u32>,
+        position_ms: Option<i64>,
+    },
+    PlayQueueItem(QueueTarget),
     Pause,
     Resume,
     Next,
     Previous,
     Seek(i64),
     StopRepeatingTrack,
+    Shuffle {
+        enabled: bool,
+        smart: bool,
+    },
+    Repeat(RepeatMode),
+    RemoveFromQueue {
+        queue_id: String,
+        track_uri: String,
+    },
+    MoveQueueItem(QueueMove),
+    MoveInQueue {
+        queue_id: String,
+        track_uri: String,
+        before: Option<(String, String)>,
+    },
+    ClearQueue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -443,6 +483,16 @@ pub struct GuestPlayerSummary {
     pub position_ms: i64,
     pub position_timestamp_ms: i64,
     pub duration_ms: i64,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub smart_shuffle: bool,
+    #[serde(default)]
+    pub can_smart_shuffle: bool,
+    #[serde(default)]
+    pub repeat_mode: RepeatMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<PlayerContext>,
     pub track: Option<PlayerTrack>,
     pub queue_next: Vec<PlayerQueueItem>,
 }
@@ -458,6 +508,11 @@ impl From<&PlayerSnapshot> for GuestPlayerSummary {
             position_ms: snap.position_ms,
             position_timestamp_ms: snap.position_timestamp_ms,
             duration_ms: snap.duration_ms,
+            shuffle: snap.shuffle,
+            smart_shuffle: snap.smart_shuffle,
+            can_smart_shuffle: snap.restrictions.can_smart_shuffle,
+            repeat_mode: snap.repeat_mode,
+            context: snap.context.clone(),
             track: snap.track.clone(),
             queue_next: snap.queue_next.clone(),
         }
@@ -757,9 +812,8 @@ impl PartyInner {
     }
 
     fn sync_requests_with_player(&mut self, snap: &PlayerSnapshot, now_ms: i64) -> bool {
-        if let Some(jam) = &mut self.jam {
-            let mut has_changed = jam.follow(&mut self.requests, snap, now_ms);
-            has_changed |= self.take_from_app_queue(snap, now_ms);
+        if self.jam.is_some() {
+            let has_changed = self.follow_jam(snap, now_ms);
             if has_changed {
                 self.updated_at_ms = now_ms;
             }
@@ -991,11 +1045,8 @@ impl PartyInner {
             .collect();
         let guest_count = self.guests.values().filter(|g| !g.blocked).count() as u32;
         let you = guest_id.map(|gid| self.guest_self_status(gid, remote_ip, now_ms));
-        let jam = self.jam_room(player);
-        let mut summary = GuestPlayerSummary::from(player);
-        if jam.is_some() {
-            summary.queue_next = self.jam_upcoming(player);
-        }
+        let jam = self.jam_room(player, guest_id);
+        let summary = GuestPlayerSummary::from(player);
 
         Some(PartyGuestRoomSnapshot {
             code,
@@ -1065,6 +1116,10 @@ impl PartyManager {
             jam_turn: Mutex::default(),
             lyrics_turn: Mutex::default(),
         }
+    }
+
+    pub fn attach_library(&self, library: Arc<LibraryHub>) {
+        self.adapter.attach_library(library);
     }
 
     pub fn with_guests_via(mut self, guests_via: GuestsVia) -> Self {
@@ -1394,7 +1449,7 @@ impl PartyManager {
             self.publish_locked(&inner);
         }
         Some(PartyRoomView {
-            is_changing: inner.jam.as_ref().is_some_and(|jam| jam.holds(now_ms)),
+            is_changing: false,
             room: inner.guest_room_snapshot(&player, None, None, now_ms)?,
             guests: inner
                 .guests

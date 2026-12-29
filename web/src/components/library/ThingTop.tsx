@@ -10,6 +10,7 @@ import { usePlay } from '@/components/library/usePlay';
 import type { Thing } from '@/components/library/useThingEntries';
 import { nameWidth } from '@/components/library/words';
 import { cn } from '@/lib/utils';
+import { LIKED_SONGS_URI } from '@/types/library';
 
 /** Next to each other, or under each other where the page is narrow. */
 const HEADER =
@@ -156,8 +157,9 @@ function About({
   isOn,
 }: ThingTopProps & { isOn: boolean }) {
   const { uri, name } = thing;
-  const { playThing } = usePlay();
+  const { canControl, isJamMember, isFrom, playThing } = usePlay();
   const Icon = isOn ? PauseIcon : PlayIcon;
+  const playDisabled = (!canControl && !isFrom(uri)) || (isJamMember && uri === LIKED_SONGS_URI);
   // The plus and the menu would only say it wrong, or ask for all that is kept.
   const hasMenu = !isGlimpse || thing.playlist !== undefined || thing.isKept !== undefined;
   return (
@@ -182,8 +184,16 @@ function About({
         {canPlay && (
           <button
             type="button"
+            disabled={playDisabled}
+            title={
+              playDisabled
+                ? isJamMember && uri === LIKED_SONGS_URI
+                  ? 'Liked Songs can’t be played for a Jam'
+                  : 'Only the Jam host can change what plays'
+                : undefined
+            }
             onClick={() => playThing(uri)}
-            className="tactile-press inline-flex h-10 min-w-[107px] cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 text-[14px] font-semibold text-black hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none"
+            className="tactile-press inline-flex h-10 min-w-[107px] cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 text-[14px] font-semibold text-black hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
           >
             <Icon className="h-4 w-4" />
             {isOn ? 'Pause' : 'Play'}

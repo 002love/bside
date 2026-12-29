@@ -231,7 +231,7 @@ function JamRoom({
             checked={state.everyone_controls}
             onChange={(everyone) => void jam.setEveryoneControls(everyone)}
           >
-            Everyone can pause and skip
+            Everyone can control playback
           </RoomMenuSwitch>
         )}
         {state.link && (
@@ -299,6 +299,7 @@ function JamRoom({
           <JamQueue
             jam={jam}
             songs={state.queue}
+            context={state.context ?? null}
             people={people}
             ownImageUrl={ownImageUrl}
             canControl={state.can_control}

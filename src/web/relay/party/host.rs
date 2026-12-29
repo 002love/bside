@@ -581,6 +581,18 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
                 .await?;
             Ok(Answer::Done {
                 you: you().await.ok(),
+                added: None,
+                total: None,
+            })
+        }
+        GuestAction::QueueAll { uri } if party.is_jam() => {
+            let (added, total) = party
+                .jam_queue_all(code, By::Guest(guest), &uri)
+                .await?;
+            Ok(Answer::Done {
+                you: you().await.ok(),
+                added: Some(added),
+                total: Some(total),
             })
         }
         action => {
@@ -589,6 +601,8 @@ pub(super) async fn act(party: &PartyManager, code: &str, ask: &Ask) -> Result<A
             party.jam_act(code, By::Guest(guest), act).await?;
             Ok(Answer::Done {
                 you: you().await.ok(),
+                added: None,
+                total: None,
             })
         }
     }

@@ -23,6 +23,27 @@ function post(action: string, body: unknown = {}): Promise<JamState> {
   });
 }
 
+export interface JamPlayQueueItemPayload {
+  index: number;
+  uri: string;
+  uid?: string | null;
+}
+
+export interface JamMoveSongPayload {
+  track_uri: string;
+  queue_id?: string | null;
+  from_index: number;
+  before_queue_id?: string | null;
+  before_track_uri?: string | null;
+  to_index: number;
+}
+
+export interface JamRemoveSongPayload {
+  id?: number | null;
+  queue_id?: string | null;
+  track_uri?: string | null;
+}
+
 export const startJam = () => post('start');
 export const joinJam = (link: string) => post('join', { link });
 export const leaveJam = () => post('leave');
@@ -30,8 +51,10 @@ export const rejoinJam = () => post('rejoin');
 export const setEveryoneControls = (everyone_controls: boolean) =>
   post('settings', { everyone_controls });
 export const removePerson = (guest_id: string) => post('people/remove', { guest_id });
-export const moveSong = (id: number, before: number | null) => post('queue/move', { id, before });
-export const removeSong = (id: number) => post('queue/remove', { id });
+export const playQueueItem = (item: JamPlayQueueItemPayload) => post('queue/play', item);
+export const moveSong = (move: JamMoveSongPayload) => post('queue/move', move);
+export const removeSong = (song: JamRemoveSongPayload) => post('queue/remove', song);
+export const clearQueue = () => post('queue/clear');
 
 /** Who is in the Jam behind a link and what plays there. Nobody notices that you look. */
 export function lookIntoJam(link: string, signal?: AbortSignal): Promise<JamLook> {
@@ -161,7 +184,7 @@ export function jamButtons(jam: JamState | null): JamButtons {
   return {
     areForEveryone: jam?.role === 'host' || isFollowing,
     canMove: !isFollowing || jam.can_control,
-    canChangeModes: !isFollowing,
+    canChangeModes: !isFollowing || jam.can_control,
   };
 }
 
