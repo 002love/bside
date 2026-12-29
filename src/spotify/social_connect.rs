@@ -489,7 +489,7 @@ impl SocialConnectUpdate {
 /// Live events emitted from Spotify's Dealer WebSocket on the `social-connect/v2` prefix.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SocialConnectEvent {
-    SessionUpdate(SocialConnectUpdate),
+    SessionUpdate(Box<SocialConnectUpdate>),
     BroadcastStatusUpdate(Value),
     DevicesExposure(Value),
     /// Emitted when `OwnSession` establishes a fresh Dealer connection so subscribers can resync.
@@ -517,7 +517,7 @@ pub fn parse_dealer_event(uri: &str, payload: &[u8]) -> Result<SocialConnectEven
     {
         let mut update = parse_session_update_payload(payload)?;
         update.normalize();
-        return Ok(SocialConnectEvent::SessionUpdate(update));
+        return Ok(SocialConnectEvent::SessionUpdate(Box::new(update)));
     }
 
     let json_val = if payload.is_empty() {

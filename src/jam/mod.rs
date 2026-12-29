@@ -1796,7 +1796,7 @@ impl JamManager {
                 event = social_rx.recv() => {
                     match event {
                         Ok(SocialConnectEvent::SessionUpdate(update)) => {
-                            self.apply_social_connect_update(update);
+                            self.apply_social_connect_update(*update);
                         }
                         Ok(SocialConnectEvent::Reconnected)
                         | Err(broadcast::error::RecvError::Lagged(_)) => {
