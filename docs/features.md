@@ -148,7 +148,7 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 | View | What's there |
 | --- | --- |
-| **Home** | What you played last, to go on with, the friends who are playing right now, and the songs all of them play this week. **Start a Jam** and **Start a party** are here too. |
+| **Home** | What you played last, to go on with, the friends who are playing right now, and the songs all of them play this week. **Made for you** opens Spotify picks like Daily Mixes, Discover Weekly and Release Radar. **New releases** has albums and singles from artists you follow. Each row appears when Spotify has music for you. **Start a Jam** and **Start a party** are here too. |
 | **Friends** | Everyone at once: a record for every friend who is playing, with track, progress and Listen along, then what the others played last, and streaks, repeats, new favorites and shared tracks. Updates arrive over SSE. |
 | **Friends: Activity** | What changed on their profiles, and who follows whom among them |
 | **A friend's page** | What they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |

@@ -62,6 +62,14 @@ const PLAYLIST: Question = (
     "fetchPlaylist",
     "5c94045b048151be305a86df3e5c339309cbe07082e2f7975dbf14b055b06e6b",
 );
+const BROWSE: Question = (
+    "browsePage",
+    "b59fec47e2f28e739e0932e3213132c4feea2d7b0c931872d7d636e83f9d4796",
+);
+const WHATS_NEW: Question = (
+    "queryWhatsNewFeed",
+    "d889c8c936ab192af8ced595427f5ba2acdf63478fdc0a181c8d477f8322630e",
+);
 const LIBRARY: Question = (
     "libraryV3",
     "83c39c86ce0bd2f045ba068154ef1bf7a75483951fa1c7f1bf28a77b9540f38c",
@@ -226,6 +234,66 @@ pub async fn playlist(session: &Session, uri: &str) -> Result<PlaylistDetails, S
         }
     }
     Ok(playlist)
+}
+
+/// The Made for You page, including playlists the listener has never saved.
+pub async fn made_for_you(session: &Session) -> Result<Vec<PlaylistCard>, ServiceError> {
+    let data = ask(
+        session,
+        BROWSE,
+        json!({
+            "uri": "spotify:page:0JQ5DAt0tbjZptfcdMSKl3",
+            "pagePagination": { "offset": 0, "limit": 10 },
+            "sectionPagination": { "offset": 0, "limit": 10 },
+            "browseEndUserIntegration": "INTEGRATION_WEB_PLAYER",
+            "includeEpisodeContentRatingsV2": false,
+        }),
+    )
+    .await?;
+    Ok(parse_mixes(&data, &session.username()))
+}
+
+fn parse_mixes(data: &Value, username: &str) -> Vec<PlaylistCard> {
+    let mut seen = HashSet::new();
+    let mut mixes: Vec<_> = items(data, "/browse/sections/items")
+        .iter()
+        .flat_map(|section| items(section, "/sectionItems/items"))
+        .filter_map(|item| playlist_card(at(item, "/content/data"), username))
+        .filter(|card| !card.is_blend && !card.uri.ends_with(SPOTIFY_DJ_PLAYLIST_ID))
+        .filter(|card| seen.insert(card.uri.clone()))
+        .collect();
+    // Keep Spotify's order within each group. The weekly lists can come after many genre mixes.
+    mixes.sort_by_key(|card| match card.name.as_str() {
+        "Discover Weekly" | "Release Radar" => 0,
+        name if name.starts_with("Daily Mix ") => 1,
+        _ => 2,
+    });
+    mixes.truncate(12);
+    mixes
+}
+
+/// Music from followed artists, newest first. Reading the feed never marks anything as seen.
+pub async fn new_releases(session: &Session) -> Result<Vec<AlbumCard>, ServiceError> {
+    let data = ask(
+        session,
+        WHATS_NEW,
+        json!({
+            "offset": 0, "limit": 20, "onlyUnPlayedItems": false,
+            "includedContentTypes": ["ALBUM"], "includeEpisodeContentRatingsV2": false,
+        }),
+    )
+    .await?;
+    Ok(parse_new_releases(&data))
+}
+
+fn parse_new_releases(data: &Value) -> Vec<AlbumCard> {
+    let mut seen = HashSet::new();
+    items(data, "/whatsNewFeedItems/items")
+        .iter()
+        .filter_map(|item| album_card(at(item, "/content/data")))
+        .filter(|card| seen.insert(card.uri.clone()))
+        .take(12)
+        .collect()
 }
 
 /// The albums and artists the account keeps.
@@ -874,6 +942,61 @@ mod tests {
 
     fn sample(text: &str) -> Value {
         answer_data(text.as_bytes()).expect("an answer")
+    }
+
+    #[test]
+    fn discovery_keeps_weekly_and_daily_mixes_ahead_of_other_hub_playlists() {
+        let mix = |id: &str, name: &str| {
+            json!({"content": {"data": {
+                "uri": format!("spotify:playlist:{id}"), "name": name,
+                "images": {"items": [{"sources": [{"url": "cover"}]}]}
+            }}})
+        };
+        let daily = mix("one", "Daily Mix 1");
+        let data = json!({"browse": {"sections": {"items": [
+            {"sectionItems": {"items": [
+                mix("jazz", "Jazz Mix"), daily, mix(SPOTIFY_DJ_PLAYLIST_ID, "DJ"),
+                {"content": {"data": {"uri": "spotify:artist:a", "name": "Artist"}}}
+            ]}},
+            {"sectionItems": {"items": [
+                null, daily, mix("weekly", "Discover Weekly"), mix("radar", "Release Radar")
+            ]}}
+        ]}}});
+        let mixes = parse_mixes(&data, "sam");
+        assert_eq!(
+            mixes
+                .iter()
+                .map(|card| card.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Discover Weekly",
+                "Release Radar",
+                "Daily Mix 1",
+                "Jazz Mix"
+            ]
+        );
+        assert_eq!(mixes[0].image_url.as_deref(), Some("cover"));
+        assert!(parse_mixes(&Value::Null, "sam").is_empty());
+    }
+
+    #[test]
+    fn new_releases_keep_the_feed_order_and_skip_unavailable_or_repeated_albums() {
+        let single = json!({"content": {"data": {
+            "uri": "spotify:album:a", "name": "First", "type": "SINGLE",
+            "artists": {"items": [{"uri": "spotify:artist:p", "profile": {"name": "Pat"}}]},
+            "coverArt": {"sources": [{"url": "art"}]}
+        }}});
+        let data = json!({"whatsNewFeedItems": {"items": [
+            single, {"content": null}, single,
+            {"content": {"data": {"uri": "spotify:episode:b", "name": "Show"}}},
+            {"content": {"data": {"uri": "spotify:album:c", "name": "Last"}}}
+        ]}});
+        let albums = parse_new_releases(&data);
+        assert_eq!(albums.len(), 2);
+        assert_eq!(albums[0].kind, AlbumKind::Single);
+        assert_eq!(albums[0].artists[0].name, "Pat");
+        assert_eq!(albums[0].cover_url.as_deref(), Some("art"));
+        assert_eq!(albums[1].name, "Last");
     }
 
     #[test]

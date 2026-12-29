@@ -88,6 +88,17 @@ pub(in crate::web) async fn api_library_saved(
     Ok(Json((*saved).clone()))
 }
 
+pub(in crate::web) async fn api_discovery(
+    State(state): State<AppState>,
+) -> Result<Json<crate::library::Discovery>, Failed> {
+    state
+        .library
+        .discovery()
+        .await
+        .map(Json)
+        .map_err(library_error_response)
+}
+
 pub(in crate::web) async fn api_radio(
     State(state): State<AppState>,
     Query(query): Query<ThingQuery>,

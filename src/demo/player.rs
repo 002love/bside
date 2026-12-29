@@ -531,11 +531,16 @@ impl DemoPlayer {
             },
             PlaysFrom::New(uri) => {
                 let blend = self.lists.blend(uri);
+                let mix = self.lists.discovery_mix(uri);
                 PlayerContext {
-                    name: name_now(uri).or_else(|| Some(blend?.name.clone())),
+                    name: name_now(uri)
+                        .or_else(|| Some(blend?.name.clone()))
+                        .or_else(|| Some(mix?.card.name.clone())),
                     uri: uri.clone(),
                     context_type: "playlist".to_string(),
-                    image_url: blend.and_then(|blend| blend.cover_url(&self.cat)),
+                    image_url: blend
+                        .and_then(|blend| blend.cover_url(&self.cat))
+                        .or_else(|| mix?.card.image_url.clone()),
                 }
             }
         }

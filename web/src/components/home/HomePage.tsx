@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { LiveNoticeStrip } from '@/components/friends/LiveNoticeStrip';
+import { DiscoveryShelves } from '@/components/home/DiscoveryShelves';
 import { FriendsRow } from '@/components/home/FriendsRow';
 import { recentThings, type RecentThing } from '@/components/home/recentThings';
 import { askAhead } from '@/components/library/askAhead';
@@ -37,7 +38,7 @@ export interface HomePageProps {
   onConnectSpotify: () => void;
 }
 
-/** The first page: one's own music to go on with, the friends who play, and their songs of the week. */
+/** Music to go on with, friends playing now and new music to try. */
 export function HomePage({
   live,
   summaries,
@@ -62,6 +63,7 @@ export function HomePage({
           summaries={summaries}
           onOpenAll={onOpenFriends}
         />
+        <DiscoveryShelves />
         <SongsOfTheWeek />
         {!hasFriends && snapshot?.status === 'live' && (
           <Section title="Your friends">
