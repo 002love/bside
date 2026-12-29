@@ -33,6 +33,7 @@ mod fullscreen;
 mod hotkeys;
 mod links;
 mod media;
+mod mini;
 mod update;
 mod webkit;
 
@@ -105,6 +106,7 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 840.0)
         .min_inner_size(920.0, 620.0)
         .background_color(Color(9, 9, 11, 255))
+        .initialization_script("window.__bsideWindow = 'main';")
         .initialization_script(include_str!("autoscroll.js"))
         .on_navigation(|nav_url| {
             if is_external_http_url(nav_url) {
@@ -200,6 +202,9 @@ async fn stop_server(app: &AppHandle) {
 }
 
 fn shutdown_server(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("mini") {
+        mini::remember(&window);
+    }
     media::clear_for_exit();
     tauri::async_runtime::block_on(stop_server(app));
 }
@@ -251,7 +256,10 @@ fn setup_tray(
     autostart: Option<Arc<Autostart>>,
 ) -> tauri::Result<()> {
     let item = |id, title| MenuItem::with_id(app, id, title, true, None::<&str>);
-    let menu = Menu::with_items(app, &[&item("open", "Open bside")?])?;
+    let menu = Menu::with_items(
+        app,
+        &[&item("open", "Open bside")?, &item("mini", "Mini player")?],
+    )?;
     if let Some(autostart) = &autostart {
         let title = "Launch at Login";
         let item = CheckMenuItem::with_id(app, "autostart", title, true, false, None::<&str>)?;
@@ -277,6 +285,7 @@ fn setup_tray(
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show_main_window(app),
+            "mini" => mini::toggle(app),
             "autostart" => {
                 if let Some(autostart) = &autostart {
                     autostart::toggle(Arc::clone(autostart));
@@ -325,11 +334,24 @@ fn main() {
 
     let builder = tauri::Builder::default();
     let hotkey_dispatch = Arc::new(hotkeys::HotkeyDispatch::new());
-    let builder = builder.manage(Arc::clone(&hotkey_dispatch));
+    let builder = builder
+        .manage(Arc::clone(&hotkey_dispatch))
+        .manage(mini::MiniWindow::default());
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        mini::open_mini,
+        mini::mini_layout,
+        mini::mini_action
+    ]);
     #[cfg(target_os = "macos")]
     let builder = builder
         .manage(fullscreen::PageFullscreen::default())
-        .invoke_handler(tauri::generate_handler![fullscreen::page_fullscreen]);
+        .invoke_handler(tauri::generate_handler![
+            fullscreen::page_fullscreen,
+            mini::open_mini,
+            mini::mini_layout,
+            mini::mini_action
+        ]);
     let app = builder
         .plugin(
             tauri_plugin_single_instance::Builder::new()
@@ -353,6 +375,19 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
+                if window.label() == "mini" {
+                    if let Some(mini) = window.get_webview_window("mini") {
+                        mini::remember(&mini);
+                    }
+                    if !state.quitting.load(Ordering::SeqCst)
+                        && !window
+                            .get_webview_window("main")
+                            .is_some_and(|w| w.is_visible().unwrap_or(false))
+                    {
+                        show_main_window(window.app_handle());
+                    }
+                    return;
+                }
                 if !state.quitting.load(Ordering::SeqCst)
                     && state.has_tray.load(Ordering::SeqCst)
                 {

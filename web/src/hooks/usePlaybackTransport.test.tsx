@@ -131,3 +131,35 @@ describe('usePlaybackTransport', () => {
     expect(res.canPlayPause).toBe(true);
   });
 });
+
+function Rim({ canMove }: { canMove: boolean }) {
+  const { seekTrackRef, seekHandlers } = usePlaybackTransport({ canMove, circular: true });
+  return <div ref={seekTrackRef} {...seekHandlers} />;
+}
+
+it('seeks clockwise from twelve and drops a scrub if Jam controls change', () => {
+  mockPlayer = makeMockPlayer();
+  act(() => root.render(<Rim canMove />));
+  const rim = container.querySelector('div')!;
+  rim.setPointerCapture = vi.fn();
+  rim.getBoundingClientRect = () => new DOMRect(10, 20, 200, 200);
+  const point = (type: string, clientX: number, clientY: number) => {
+    act(() => {
+      rim.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, clientY }));
+    });
+  };
+  for (const [x, y] of [
+    [110, 20],
+    [210, 120],
+    [110, 220],
+    [10, 120],
+  ]) {
+    point('pointerdown', x, y);
+    point('pointerup', x, y);
+  }
+  expect(vi.mocked(mockPlayer.seek).mock.calls).toEqual([[0], [45000], [90000], [135000]]);
+  point('pointerdown', 110, 20);
+  act(() => root.render(<Rim canMove={false} />));
+  point('pointerup', 210, 120);
+  expect(mockPlayer.seek).toHaveBeenCalledTimes(4);
+});

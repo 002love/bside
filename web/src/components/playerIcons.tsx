@@ -218,6 +218,15 @@ export function VolumeIcon({ level, ...props }: PlayerIconProps & { level: 0 | 1
   );
 }
 
+export function MiniIcon(props: PlayerIconProps) {
+  return (
+    <Glyph {...props}>
+      <rect x="2.5" y="4.5" width="19" height="15" rx="2" fill="none" stroke="currentColor" />
+      <rect x="11" y="11" width="8" height="6" rx="1" />
+    </Glyph>
+  );
+}
+
 export function ExpandIcon(props: PlayerIconProps) {
   return (
     <Glyph {...props}>

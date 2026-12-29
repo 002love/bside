@@ -227,6 +227,23 @@ describe('Command palette', () => {
     expect(nav.open.mock.calls).toEqual([['spotify:artist:a'], ['spotify:album:a'], ['spotify:playlist:p']]);
   });
 
+  it('only offers the mini player in the main desktop window', async () => {
+    await type('mini player');
+    expect(selected()?.textContent).not.toContain('Open mini player');
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    try {
+      window.__bsideWindow = 'main';
+      window.__TAURI_INTERNALS__ = { invoke };
+      await type('open mini');
+      expect(selected()?.textContent).toContain('Open mini player');
+      await press('Enter');
+      expect(invoke).toHaveBeenCalledWith('open_mini');
+    } finally {
+      delete window.__bsideWindow;
+      delete window.__TAURI_INTERNALS__;
+    }
+  });
+
   it('routes transport and room actions without sending a search for each key', async () => {
     for (const [text, run] of [
       ['pause', player.togglePlay],

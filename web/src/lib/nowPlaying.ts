@@ -19,6 +19,10 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
 }
 
+export function isMiniHotkey(event: HotkeyEvent): boolean {
+  return event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && letterOf(event) === 'm';
+}
+
 /** Shift+F toggles the fullscreen now-playing view (plain F opens the filters). */
 export function isNowPlayingHotkey(event: HotkeyEvent): boolean {
   if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;

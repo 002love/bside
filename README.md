@@ -70,6 +70,14 @@ The light behind the words follows the drums, the chords and the drops, in the c
 
 <img src="docs/assets/screenshots/lyrics.jpg" alt="The fullscreen player with the cover on the left and the lyrics on the right. The line that is being sung fills up with white." />
 
+## Mini player
+
+In the desktop app, press **Shift+M** or choose **Open mini player** in the command palette. Hover over the window to pin it, change its size or switch between Sleeve, Vinyl, Compact, Cover and Lyrics. Drag the artwork to move the window, scroll to change the volume, or drag around the edge of Vinyl to seek. Press **Shift+M** again to return.
+
+**Settings → Look** lets you choose a preset and keep the main window open. The mini player remembers the last preset and each preset’s size and position. On Wayland, use your window manager to keep the player above other windows and control placement.
+
+<img src="docs/assets/screenshots/mini-player.png" alt="The Sleeve mini player with a vinyl record, track details and playback controls." />
+
 ## Play without the Spotify app
 
 The desktop app can play music by itself, up to lossless. It uses Soloist, Spotify's own player for Macs with an Apple chip, Windows and Linux. bside gets it from Spotify and shows you where to find the key it needs. Without it, bside controls the Spotify you have open. [More about it](docs/features.md#music-from-bside-itself)
