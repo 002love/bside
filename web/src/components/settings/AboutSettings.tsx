@@ -117,7 +117,7 @@ export function AboutSettings({
               <span className="flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-[var(--ink-secondary)]">
                 {[
                   ['Space', 'pause'],
-                  [searchShortcutLabel(), 'search'],
+                  [searchShortcutLabel(), 'command palette'],
                   ['L', 'lyrics'],
                   ['Shift F', 'fullscreen'],
                   ['T', 'text only, in fullscreen'],

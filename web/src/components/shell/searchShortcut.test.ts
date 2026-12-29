@@ -5,7 +5,7 @@ const press = (over: Partial<Parameters<typeof isSearchShortcut>[0]>) => ({
   key: 'k', code: 'KeyK', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over,
 });
 
-describe('the shortcut of the search field', () => {
+describe('the shortcut of the command palette', () => {
   it('is Cmd+K on a Mac and Ctrl+K elsewhere', () => {
     expect(isSearchShortcut(press({ metaKey: true }), true)).toBe(true);
     expect(isSearchShortcut(press({ ctrlKey: true }), false)).toBe(true);
