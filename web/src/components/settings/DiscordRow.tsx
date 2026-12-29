@@ -1,8 +1,10 @@
+import { ExternalLink, Music2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CoverArt } from '@/components/CoverArt';
 import { SettingsHint, SettingsRow, SettingsSwitchRow } from '@/components/settings/primitives';
-import { TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
+import { settingsButtonClass, TEXT_LINK_CLASS, useSettingsSave } from '@/components/settings/shared';
 import { SegmentedControl } from '@/components/ui/segmented';
+import { usePlayerState } from '@/headless';
 import { requestPlaybackJson } from '@/lib/playerApi';
 import { formatDuration } from '@/lib/utils';
 
@@ -15,18 +17,15 @@ interface DiscordSettings {
   show_context: boolean;
   daily_stat: 'off' | 'plays' | 'minutes' | 'artists';
   spotify_button: boolean;
-  stats_button: boolean;
+  bside_button: boolean;
 }
 
-interface Preview {
-  stats_available: boolean;
-  activity: {
-    details: string;
-    state?: string;
-    assets?: { large_image: string };
-    timestamps?: { start: number; end?: number };
-    buttons?: { label: string; url: string }[];
-  } | null;
+interface Activity {
+  details: string;
+  state?: string;
+  assets?: { large_image: string };
+  timestamps?: { start: number; end?: number };
+  buttons?: { label: string; url: string }[];
 }
 
 function TrackProgress({ start, end }: { start: number; end?: number }) {
@@ -52,13 +51,34 @@ function TrackProgress({ start, end }: { start: number; end?: number }) {
   );
 }
 
-function ActivityPreview({ activity }: Pick<Preview, 'activity'>) {
-  if (!activity) return <SettingsHint>Play a song to see a preview.</SettingsHint>;
+function ActivityPreview({ settings }: { settings: DiscordSettings }) {
+  const { track, isPlaying, isPaused } = usePlayerState();
+  const [activity, setActivity] = useState<Activity | null>(null);
+  useEffect(() => {
+    let current = true;
+    let timer: number;
+    async function refresh() {
+      const next = await requestPlaybackJson<Activity | null>('/api/discord/preview').catch(() => null);
+      if (!current) return;
+      setActivity(next);
+      timer = window.setTimeout(refresh, 4000);
+    }
+    void refresh();
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [settings, track?.uri, track?.cover_url, isPlaying, isPaused]);
+
+
+  if (!activity || !isPlaying || isPaused) return <SettingsHint>Play a song to see a preview.</SettingsHint>;
   const { assets, details, state, timestamps, buttons } = activity;
   return (
-    <div aria-label="Discord preview" role="group" className="space-y-2 py-2">
+    <div aria-label="Discord preview" role="group" className="mb-3 space-y-3 rounded-xl bg-[var(--bg-inset)] p-3">
       <div className="flex items-center gap-3">
-        {assets && <CoverArt src={assets.large_image} alt="" size="lg" />}
+        {settings.show_cover && assets && (
+          <CoverArt key={assets.large_image} src={assets.large_image} alt="" size="lg" disableCrossfade />
+        )}
         <div className="min-w-0 flex-1 text-sm">
           <div className="text-xs text-[var(--ink-secondary)]">Listening to bside</div>
           <div className="truncate font-medium text-white">{details}</div>
@@ -67,9 +87,20 @@ function ActivityPreview({ activity }: Pick<Preview, 'activity'>) {
         </div>
       </div>
       {buttons && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <div className="flex flex-wrap gap-2">
           {buttons.map(({ label, url }) => (
-            <a key={label} className={TEXT_LINK_CLASS} href={url} target="_blank" rel="noreferrer">{label}</a>
+            <a
+              key={label}
+              className={settingsButtonClass('default', 'flex-1 gap-2 rounded-lg bg-white/10 px-3 hover:bg-white/15')}
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {url.startsWith('https://open.spotify.com/')
+                ? <Music2 size={16} aria-hidden="true" />
+                : <ExternalLink size={16} aria-hidden="true" />}
+              {label}
+            </a>
           ))}
         </div>
       )}
@@ -82,26 +113,9 @@ function DiscordOptions({ settings, busy, save }: {
   busy: boolean;
   save: (patch: Partial<DiscordSettings>) => void;
 }) {
-  const [preview, setPreview] = useState<Preview | null>(null);
-  useEffect(() => {
-    let current = true;
-    let timer: number;
-    async function refresh() {
-      const next = await requestPlaybackJson<Preview>('/api/discord/preview').catch(() => null);
-      if (!current) return;
-      setPreview(next);
-      timer = window.setTimeout(refresh, 4000);
-    }
-    void refresh();
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [settings]);
-
   return (
     <div className="mt-2">
-      {settings.enabled && preview && <ActivityPreview activity={preview.activity} />}
+      {settings.enabled && <ActivityPreview settings={settings} />}
       <SettingsSwitchRow label="Album cover" checked={settings.show_cover} disabled={busy}
         onCheckedChange={(show_cover) => save({ show_cover })} />
       <SettingsSwitchRow label="Playback progress" checked={settings.show_progress} disabled={busy}
@@ -125,12 +139,10 @@ function DiscordOptions({ settings, busy, save }: {
       } />
       <SettingsSwitchRow label="Listen on Spotify" description="Let people open the current track on Spotify."
         checked={settings.spotify_button} disabled={busy} onCheckedChange={(spotify_button) => save({ spotify_button })} />
-      <SettingsSwitchRow label="My music stats"
-        description={preview?.stats_available
-          ? 'Anyone who sees the link can open your public stats card.'
-          : 'To add this link, publish a stats card over HTTPS in Settings → Cards.'}
-        checked={settings.stats_button} disabled={busy || (!preview?.stats_available && !settings.stats_button)}
-        onCheckedChange={(stats_button) => save({ stats_button })} />
+      <SettingsSwitchRow label="Open bside"
+        description="Let people launch their own bside or try the web demo."
+        checked={settings.bside_button} disabled={busy}
+        onCheckedChange={(bside_button) => save({ bside_button })} />
     </div>
   );
 }

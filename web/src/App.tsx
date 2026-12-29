@@ -86,7 +86,7 @@ import { compareVersions } from '@/lib/releaseNotes';
 import { useWarmPages } from '@/hooks/useWarmPages';
 import { DESKTOP, useAppLook } from '@/lib/appLook';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
-import { isDownloadLink } from '@/lib/download';
+import { detectSystem, isDownloadLink } from '@/lib/download';
 import {
   activeJamProtocol,
   canStartProtocol,
@@ -327,7 +327,8 @@ function AppShell() {
   const autoPromptedAuthRef = useRef(false);
   const [startSettled, setStartSettled] = useState(hasConnectedBefore);
   const publicDemo = usePublicDemo();
-  const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(hasSeenDemoWelcome);
+  const [openFromLink] = useState(() => window.location.hash === '#open-bside' && detectSystem() !== 'phone');
+  const [demoWelcomeSeen, setDemoWelcomeSeen] = useState(() => !openFromLink && hasSeenDemoWelcome());
   const demoWelcomeOpen = publicDemo === true && !demoWelcomeSeen;
   const [downloadOpen, setDownloadOpen] = useState(isDownloadLink);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -1885,6 +1886,7 @@ function AppShell() {
             <Suspense fallback={demoWelcomeOpen ? START_FALLBACK : null}>
               <DemoWelcome
                 open={demoWelcomeOpen}
+                openFromLink={openFromLink}
                 onClose={handleDemoWelcomeClosed}
                 onGet={handleGetBside}
               />

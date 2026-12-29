@@ -1,12 +1,11 @@
-//! Optional daily totals stay local. Linking to a published card is a separate choice.
+//! Only the selected daily total is included in the activity.
 use std::time::Duration;
 
 use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, timeout};
-use url::Url;
 
-use super::{AppState, EmbedHub};
+use super::AppState;
 use crate::db::ListenActivity;
 use crate::web::api::query::run_db_read;
 use crate::web::embed::resolve_own_user_uri;
@@ -76,54 +75,4 @@ impl DailyStat {
         let plural = if count == 1 { "" } else { "s" };
         Some(format!("{count} {unit}{plural} today"))
     }
-}
-
-/// Use the same card as Settings → Cards. Never publish a dashboard address as a fallback.
-pub(super) fn stats_url(hub: &EmbedHub) -> Option<String> {
-    let settings = hub.settings();
-    if !settings.show_stats {
-        return None;
-    }
-    let base = if settings.relay_enabled {
-        let relay = hub.wanted_relay()?;
-        let status = hub.relay().status();
-        let base = status.card_base_url?;
-        if status.last_update_ms.is_none() || !base.starts_with(&format!("{relay}/cards/")) {
-            return None;
-        }
-        base
-    } else if settings.enabled {
-        format!("{}/embed", settings.public_base_url?)
-    } else {
-        return None;
-    };
-    let url = Url::parse(&format!(
-        "{base}/stats.svg?days={}",
-        settings.default_stats_days
-    ))
-    .ok()?;
-    // Reject IP literals, single-label names and common private suffixes without a DNS lookup.
-    let domain = url.domain()?.trim_end_matches('.');
-    let suffix = domain.rsplit_once('.')?.1;
-    if url.scheme() != "https"
-        || url.as_str().len() > 512
-        || domain.ends_with(".ts.net")
-        || matches!(
-            suffix,
-            "local"
-                | "localhost"
-                | "lan"
-                | "home"
-                | "internal"
-                | "localdomain"
-                | "intranet"
-                | "corp"
-                | "box"
-                | "arpa"
-                | "test"
-        )
-    {
-        return None;
-    }
-    Some(url.into())
 }

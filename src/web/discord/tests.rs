@@ -16,10 +16,10 @@ fn activity(
         now,
         Settings {
             enabled: true,
+            bside_button: false,
             ..Default::default()
         },
         None,
-        || None,
     )
 }
 
@@ -175,6 +175,7 @@ fn legacy_settings_keep_consent_but_cannot_override_the_shared_id() {
             Settings {
                 enabled,
                 spotify_button: false,
+                bside_button: false,
                 ..Default::default()
             }
         );
@@ -194,12 +195,12 @@ fn customization_only_exposes_selected_fields_and_keeps_local_expiry() {
             100_000,
             config,
             Some("12 plays today"),
-            || Some("https://cards.example.org/embed/stats.svg".into()),
         )
     };
     assert!(song(Settings::default()).is_none());
     let mut config = Settings {
         enabled: true,
+        bside_button: false,
         show_cover: false,
         show_progress: false,
         show_context: false,
@@ -214,7 +215,7 @@ fn customization_only_exposes_selected_fields_and_keeps_local_expiry() {
             "buttons":[{"label":"Listen on Spotify","url":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"}],
         })
     );
-    config.stats_button = true;
+    config.bside_button = true;
     let linked = song(config).unwrap();
     assert!(!first.same_play(&linked));
     assert_eq!(linked.buttons.len(), 2);
@@ -227,7 +228,11 @@ fn customization_only_exposes_selected_fields_and_keeps_local_expiry() {
         "Artist A, Artist B · In a Jam · 12 plays today"
     );
     assert_eq!(updated.buttons.len(), 1);
-    assert_eq!(updated.buttons[0].label, "My music stats");
+    assert_eq!(updated.buttons[0].label, "Open bside");
+    assert_eq!(
+        updated.buttons[0].url,
+        "https://bside.dentry.rocks/#open-bside"
+    );
 }
 
 #[test]
@@ -249,42 +254,4 @@ fn daily_statistics_are_one_aggregate_without_artist_names() {
     assert_eq!(DailyStat::Artists.label(&today).unwrap(), "1 artist today");
     assert_eq!(DailyStat::Plays.label(&today).unwrap(), "2 plays today");
     assert_eq!(DailyStat::Minutes.label(&today).unwrap(), "2 minutes today");
-}
-
-#[test]
-fn stats_button_requires_an_explicitly_published_https_card() {
-    let mut settings = crate::web::EmbedSettings {
-        enabled: true,
-        default_stats_days: 7,
-        ..Default::default()
-    };
-    let hub = EmbedHub::new(settings.clone());
-    assert!(stats_url(&hub).is_none());
-    for base in [
-        "http://cards.example.org",
-        "https://127.0.0.1",
-        "https://my.lan",
-        "https://pc.tail.ts.net",
-        "https://token@cards.example.org",
-    ] {
-        settings.public_base_url = Some(base.into());
-        hub.set_settings(settings.clone());
-        assert!(stats_url(&hub).is_none());
-    }
-    settings.public_base_url = Some("https://cards.example.org/".into());
-    hub.set_settings(settings.clone());
-    assert_eq!(
-        stats_url(&hub).unwrap(),
-        "https://cards.example.org/embed/stats.svg?days=7"
-    );
-    settings.show_stats = false;
-    hub.set_settings(settings.clone());
-    assert!(stats_url(&hub).is_none());
-    settings.show_stats = true;
-    settings.enabled = false;
-    hub.set_settings(settings.clone());
-    assert!(stats_url(&hub).is_none());
-    settings.relay_enabled = true;
-    hub.set_settings(settings);
-    assert!(stats_url(&hub).is_none());
 }

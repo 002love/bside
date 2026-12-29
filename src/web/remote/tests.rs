@@ -751,15 +751,12 @@ async fn discord_presence_requires_opt_in_and_persists_only_on_the_desktop() {
     assert_eq!(settings["enabled"], false);
     assert!(settings.get("application_id").is_none());
     assert_eq!(settings["daily_stat"], "off");
-    assert_eq!(settings["stats_button"], false);
+    assert_eq!(settings["bside_button"], true);
     assert_eq!(settings["spotify_button"], true);
     settings["daily_stat"] = json!("minutes");
     settings["show_context"] = json!(false);
-    settings["stats_button"] = json!(true);
-    assert_eq!(
-        app.get("/api/discord/preview").await.1,
-        json!({"activity": null, "stats_available": false})
-    );
+    settings["bside_button"] = json!(false);
+    assert_eq!(app.get("/api/discord/preview").await.1, Value::Null);
     for enabled in [true, false] {
         settings["enabled"] = json!(enabled);
         assert_eq!(

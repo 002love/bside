@@ -16,7 +16,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, watch};
 
-use super::embed::{EmbedHub, link::has_spotify_page};
+use super::embed::link::has_spotify_page;
 use super::error::{ApiError, internal_error};
 use super::router::AppState;
 use crate::db::Database;
@@ -24,7 +24,7 @@ use crate::format::spotify_uri_to_url;
 use crate::listen_along::{ListenAlongState, ListenAlongStatus};
 use crate::pictures::picture_url;
 use crate::spotify::PlayerSnapshot;
-use stats::{DailyStat, Today, stats_url};
+use stats::{DailyStat, Today};
 
 const APPLICATION_ID: &str = "1587288760847175763";
 const KEY: &str = "discord_presence";
@@ -46,7 +46,7 @@ struct Settings {
     #[serde(default)]
     spotify_button: bool,
     #[serde(default)]
-    stats_button: bool,
+    bside_button: bool,
 }
 
 fn yes() -> bool {
@@ -62,7 +62,7 @@ impl Default for Settings {
             show_context: true,
             daily_stat: DailyStat::Off,
             spotify_button: true,
-            stats_button: false,
+            bside_button: true,
         }
     }
 }
@@ -72,7 +72,6 @@ struct Store {
     settings: watch::Sender<Settings>,
     writing: Arc<Mutex<()>>,
     preview: watch::Receiver<Option<Activity>>,
-    embeds: Arc<EmbedHub>,
 }
 
 pub(super) fn routes(app: &AppState, shutdown: Option<watch::Receiver<bool>>) -> Router<AppState> {
@@ -91,7 +90,6 @@ pub(super) fn routes(app: &AppState, shutdown: Option<watch::Receiver<bool>>) ->
         settings,
         writing: Arc::default(),
         preview: preview.clone(),
-        embeds: app.embeds.clone(),
     });
     let app = app.clone();
     tokio::spawn(async move {
@@ -111,17 +109,8 @@ pub(super) fn routes(app: &AppState, shutdown: Option<watch::Receiver<bool>>) ->
         .with_state(store)
 }
 
-#[derive(Serialize)]
-struct Preview {
-    activity: Option<Activity>,
-    stats_available: bool,
-}
-
-async fn preview_activity(State(store): State<Arc<Store>>) -> Json<Preview> {
-    Json(Preview {
-        activity: store.preview.borrow().clone(),
-        stats_available: stats_url(&store.embeds).is_some(),
-    })
+async fn preview_activity(State(store): State<Arc<Store>>) -> Json<Option<Activity>> {
+    Json(store.preview.borrow().clone())
 }
 
 async fn current(State(store): State<Arc<Store>>) -> Json<Settings> {
@@ -174,8 +163,6 @@ async fn listen(
     let mut along = app.listen_along.subscribe();
     let mut jam = app.jam.subscribe();
     let mut host = app.party.subscribe_guest_updates();
-    let mut cards = app.embeds.relay().subscribe_wakes();
-    let mut relay = app.embeds.relay().subscribe_status();
     let mut today = Today::default();
     loop {
         let config = *settings.borrow_and_update();
@@ -208,7 +195,6 @@ async fn listen(
             now,
             config,
             stat.as_deref(),
-            || stats_url(&app.embeds),
         );
         let expires = next
             .as_ref()
@@ -227,8 +213,6 @@ async fn listen(
         // never leave the last song on the profile indefinitely.
         tokio::select! {
             changed = settings.changed() => { if changed.is_err() { return; } }
-            _ = cards.changed(), if config.stats_button => {}
-            _ = relay.changed(), if config.stats_button => {}
             _ = tokio::time::sleep(today.until_refresh()), if refresh => {}
             _ = player.recv() => {}
             _ = along.recv() => {}
@@ -314,7 +298,6 @@ fn activity(
     now: i64,
     config: Settings,
     stat: Option<&str>,
-    card_url: impl FnOnce() -> Option<String>,
 ) -> Option<Activity> {
     let track = player.track.as_ref()?;
     if !config.enabled || !playing(player) || track.name.trim().is_empty() {
@@ -373,12 +356,10 @@ fn activity(
             url: spotify_uri_to_url(&track.uri),
         });
     }
-    if config.stats_button
-        && let Some(url) = card_url()
-    {
+    if config.bside_button {
         buttons.push(Button {
-            label: "My music stats",
-            url,
+            label: "Open bside",
+            url: "https://bside.dentry.rocks/#open-bside".into(),
         });
     }
     let assets = track
