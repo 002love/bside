@@ -3,6 +3,26 @@ use crate::spotify::PlayerTrack;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 
+fn activity(
+    player: &PlayerSnapshot,
+    jam: bool,
+    along: &ListenAlongState,
+    now: i64,
+) -> Option<Activity> {
+    super::activity(
+        player,
+        jam,
+        along,
+        now,
+        Settings {
+            enabled: true,
+            ..Default::default()
+        },
+        None,
+        || None,
+    )
+}
+
 fn playing() -> PlayerSnapshot {
     PlayerSnapshot {
         connected: true,
@@ -29,7 +49,7 @@ fn sends_only_the_song_artists_spotify_cover_and_playback_clock() {
     assert_eq!(
         json!(song(&player)),
         json!({
-            "type": 2, "details": "First song", "state": "Artist A, Artist B",
+            "type": 2, "name": "bside", "details": "First song", "state": "Artist A, Artist B",
             "assets": {"large_image": "https://i.scdn.co/image/abc"},
             "timestamps": {"start": 89, "end": 269}
         })
@@ -109,7 +129,7 @@ async fn retries_reconnects_and_clears_on_pause_and_disable() {
     let (tx, rx) = watch::channel(song.clone());
     let (peers, mut incoming) = tokio::sync::mpsc::unbounded_channel();
     let start = tokio::time::Instant::now();
-    let task = tokio::spawn(ipc::run("123", rx, move || {
+    let task = tokio::spawn(ipc::run(rx, move || {
         let (client, peer) = duplex(4096);
         peers.send(peer).unwrap();
         async move { Ok(client) }
@@ -119,7 +139,10 @@ async fn retries_reconnects_and_clears_on_pause_and_disable() {
     for step in 0..3 {
         let mut peer = incoming.recv().await.unwrap();
         assert!(start.elapsed() >= Duration::from_secs(1));
-        assert_eq!(frame(&mut peer, 0).await, json!({"v":1, "client_id":"123"}));
+        assert_eq!(
+            frame(&mut peer, 0).await,
+            json!({"v":1, "client_id":"1587288760847175763"})
+        );
         answer(&mut peer, 1, json!({"evt":"READY"})).await;
         assert_eq!(command(&mut peer).await, json!(song));
         answer(&mut peer, 3, json!({"nonce":"ping"})).await;
@@ -138,4 +161,130 @@ async fn retries_reconnects_and_clears_on_pause_and_disable() {
         }
     }
     task.await.unwrap();
+}
+
+#[test]
+fn legacy_settings_keep_consent_but_cannot_override_the_shared_id() {
+    for enabled in [true, false] {
+        let config: Settings = serde_json::from_value(json!({
+            "enabled": enabled, "application_id": "1234567890123456789"
+        }))
+        .unwrap();
+        assert_eq!(
+            config,
+            Settings {
+                enabled,
+                spotify_button: false,
+                ..Default::default()
+            }
+        );
+        assert!(json!(config).get("application_id").is_none());
+    }
+}
+
+#[test]
+fn customization_only_exposes_selected_fields_and_keeps_local_expiry() {
+    let mut player = playing();
+    player.track.as_mut().unwrap().uri = "spotify:track:4uLU6hMCjMI75M1A2tKUQC".into();
+    let song = |config| {
+        super::activity(
+            &player,
+            true,
+            &ListenAlongState::default(),
+            100_000,
+            config,
+            Some("12 plays today"),
+            || Some("https://cards.example.org/embed/stats.svg".into()),
+        )
+    };
+    assert!(song(Settings::default()).is_none());
+    let mut config = Settings {
+        enabled: true,
+        show_cover: false,
+        show_progress: false,
+        show_context: false,
+        ..Default::default()
+    };
+    let first = song(config).unwrap();
+    assert_eq!(first.expires, Some(269));
+    assert_eq!(
+        json!(first),
+        json!({
+            "name":"bside", "type":2, "details":"First song", "state":"Artist A, Artist B",
+            "buttons":[{"label":"Listen on Spotify","url":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"}],
+        })
+    );
+    config.stats_button = true;
+    let linked = song(config).unwrap();
+    assert!(!first.same_play(&linked));
+    assert_eq!(linked.buttons.len(), 2);
+    config.spotify_button = false;
+    config.daily_stat = DailyStat::Plays;
+    config.show_context = true;
+    let updated = song(config).unwrap();
+    assert_eq!(
+        updated.state,
+        "Artist A, Artist B · In a Jam · 12 plays today"
+    );
+    assert_eq!(updated.buttons.len(), 1);
+    assert_eq!(updated.buttons[0].label, "My music stats");
+}
+
+#[test]
+fn daily_statistics_are_one_aggregate_without_artist_names() {
+    use crate::db::{ActivityTotals, ArtistActivity, ListenActivity};
+    let mut today = ListenActivity::empty(chrono::Local::now().date_naive(), 1, 1);
+    assert_eq!(DailyStat::Off.label(&today), None);
+    assert_eq!(DailyStat::Plays.label(&today).unwrap(), "0 plays today");
+    today.artists.push(ArtistActivity {
+        name: "Artist A".into(),
+        cover_url: None,
+        totals: ActivityTotals {
+            plays: 2,
+            listened_ms: 125_000,
+            tracks: 1,
+        },
+        buckets: vec![],
+    });
+    assert_eq!(DailyStat::Artists.label(&today).unwrap(), "1 artist today");
+    assert_eq!(DailyStat::Plays.label(&today).unwrap(), "2 plays today");
+    assert_eq!(DailyStat::Minutes.label(&today).unwrap(), "2 minutes today");
+}
+
+#[test]
+fn stats_button_requires_an_explicitly_published_https_card() {
+    let mut settings = crate::web::EmbedSettings {
+        enabled: true,
+        default_stats_days: 7,
+        ..Default::default()
+    };
+    let hub = EmbedHub::new(settings.clone());
+    assert!(stats_url(&hub).is_none());
+    for base in [
+        "http://cards.example.org",
+        "https://127.0.0.1",
+        "https://my.lan",
+        "https://pc.tail.ts.net",
+        "https://token@cards.example.org",
+    ] {
+        settings.public_base_url = Some(base.into());
+        hub.set_settings(settings.clone());
+        assert!(stats_url(&hub).is_none());
+    }
+    settings.public_base_url = Some("https://cards.example.org/".into());
+    hub.set_settings(settings.clone());
+    assert_eq!(
+        stats_url(&hub).unwrap(),
+        "https://cards.example.org/embed/stats.svg?days=7"
+    );
+    settings.show_stats = false;
+    hub.set_settings(settings.clone());
+    assert!(stats_url(&hub).is_none());
+    settings.show_stats = true;
+    settings.enabled = false;
+    hub.set_settings(settings.clone());
+    assert!(stats_url(&hub).is_none());
+    settings.relay_enabled = true;
+    hub.set_settings(settings);
+    assert!(stats_url(&hub).is_none());
 }

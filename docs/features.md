@@ -41,11 +41,16 @@ Start a room, send the link, and everyone hears the same song at the same time i
 
 In the desktop app, open **Settings → bside → Discord Rich Presence** to show what you play on your Discord profile. Sharing starts off. Run the Discord desktop app on the same computer and allow activity sharing in Discord.
 
-If bside asks for an Application ID, create an application named **bside** in the [Discord Developer Portal](https://discord.com/developers/applications). Copy the public **Application ID** from **General Information**, paste it into Settings and turn on the switch. No bot or secret is needed. Builds can supply the public ID at compile time with `BSIDE_DISCORD_APPLICATION_ID`.
+Turn on **Discord Rich Presence** to use bside’s shared Discord application. You don’t need a developer account, bot or token. The status follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
 
-Discord shows the song, artists, Spotify cover and playback progress when available. It can also say **In a Jam** or **Listening along with a friend**. This follows your Spotify account even when the music plays on another device. Pause, stop, sign out, turn off sharing or quit bside to clear it. If Discord opens later or restarts, bside reconnects automatically.
+Open **Customize presence** to choose what friends see. You can set these options before turning on sharing. While sharing, the preview shows what bside prepares for Discord, even if Discord is closed. Discord controls the final layout.
 
-This works when the desktop app runs bside on this computer. It stays off in the CLI, Docker, the demo and the desktop app connected to a separate server. The local desktop API reads and saves `enabled` and `application_id` (a string) with `GET` and `PUT` at `/api/discord/settings`.
+- The title and artists appear with optional album artwork, playback progress and **In a Jam** or **Listening along with a friend**.
+- **Today’s listening** adds one total for the current local day. Choose plays, minutes or distinct artists. This starts off and uses the signed-in listener’s local history.
+- **Listen on Spotify** links to the current track or episode. It starts on for new setups. Upgrading keeps existing sharing preferences and leaves new links off.
+- **My music stats** links to an existing public HTTPS stats card from **Settings → Cards**. This starts off. Anyone with the link can view the card. Hiding the card removes the button.
+
+This works when the desktop app runs bside on this computer. It stays off in the CLI, Docker, the demo and the desktop app connected to a separate server. The local desktop API reads and replaces the preferences with `GET` and `PUT` at `/api/discord/settings`. The fields are `enabled`, `show_cover`, `show_progress`, `show_context`, `daily_stat` (`off`, `plays`, `minutes` or `artists`), `spotify_button` and `stats_button`. `GET /api/discord/preview` returns the current activity and whether a stats link is available.
 
 ## Lyrics
 

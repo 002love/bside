@@ -29,9 +29,11 @@ There is no telemetry and no analytics. bside talks to Spotify (OAuth, the acces
 
 ### Discord Rich Presence
 
-[Discord Rich Presence](features.md#discord-rich-presence) is off by default. The switch and public Discord application ID are saved in `history.db` on this computer. When enabled, bside sends the application ID, its process ID and your current listening activity to the local Discord desktop app over IPC (a Unix socket or Windows named pipe). The activity includes the song title, artists, Spotify cover URL and playback start and end times when known. A short label can say you are in a Jam or listening along. It contains no friend names, room links, Spotify credentials, playlist names or listening history.
+[Discord Rich Presence](features.md#discord-rich-presence) is off by default. Preferences are saved in `history.db` on this computer. When enabled, bside sends its shared public application ID, process ID, song title and artists to the local Discord desktop app over IPC (a Unix socket or Windows named pipe). You can independently hide the Spotify cover URL, playback timestamps and Jam or Listen Along label. No friend names, room links, Spotify credentials or playlist names are sent.
 
-Discord can fetch the cover and share the activity according to your Discord privacy settings. bside makes no direct requests to Discord's servers. Pausing, stopping, signing out, quitting bside or switching this off clears the activity. The setting stays on across sign-ins until you turn it off.
+**Today’s listening** is optional. It sends one daily total from your local history, such as “12 plays today”. The individual history entries stay on your computer. The Spotify button includes a public track or episode URL. A separate **My music stats** switch can share your existing HTTPS stats card URL. Anyone with that link can view the published card. Turning off the button removes the link from your activity. To stop publishing the card itself, use **Settings → Cards**. Enabling Discord never turns on card publishing.
+
+Discord can fetch the cover and share the activity according to your Discord privacy settings. bside makes no direct requests to Discord’s servers for this feature. Pausing, stopping, signing out, quitting bside or switching this off clears the activity. The setting stays on across sign-ins until you turn it off.
 
 ### Your Spotify history
 
