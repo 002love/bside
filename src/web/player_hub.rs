@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -9,6 +9,7 @@ use tokio::sync::{Notify, RwLock, broadcast};
 
 use super::live::LiveFriendItem;
 use super::play_order::{PlayOrder, Step};
+use crate::library::LibraryHub;
 use crate::library::model::LIKED_SONGS_URI;
 use crate::listen_along::{
     BoxFuture, ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand,
@@ -17,6 +18,7 @@ use crate::listen_along::{
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
 use crate::soloist::protocol::{NoAnswer, SoloistPlaybackSnapshot};
 use crate::soloist::{SoloistManager, SoloistStateSnapshot};
+use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::{
     Crossfade, HandOver, LyricsCache, LyricsQuery, PlayRequest, PlayerContext, PlayerError,
     PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueueMove,
@@ -1373,6 +1375,25 @@ impl PlayerHub {
         }
     }
 
+    /// Plays `track_uri` right away while keeping the current playlist/context and queue intact.
+    pub async fn play_now(&self, track_uri: &str) -> Result<PlayerSnapshot, PlayerError> {
+        let uri = track_uri.trim();
+        if uri.is_empty() {
+            return Err(PlayerError::invalid_input("track_uri must not be empty"));
+        }
+        let (session, target_device_id) = self.resolve_session_and_device(None).await?;
+        let mut changed = self.queue_changed.lock().await;
+        if let Some(at) = changed.at {
+            tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
+        }
+        self.cancel_clear_queue();
+        self.changes_song_by_hand();
+        spotify_player::play_now_preserving_queue(&session, &target_device_id, uri).await?;
+        changed.at = Some(Instant::now());
+        self.clear_move_plan();
+        Ok(self.snapshot().await)
+    }
+
     /// Puts several songs into the queue at once, behind what is there already.
     pub async fn queue_songs(&self, uris: &[String]) -> Result<PlayerSnapshot, PlayerError> {
         let session = self.resolve_session_only().await?;
@@ -2030,15 +2051,23 @@ impl ListenAlongPlayerAdapter for HubPlayerAdapter {
 
 pub(super) struct HubPartyAdapter {
     player: Arc<PlayerHub>,
+    library: OnceLock<Arc<LibraryHub>>,
 }
 
 impl HubPartyAdapter {
     pub(super) fn new(player: Arc<PlayerHub>) -> Self {
-        Self { player }
+        Self {
+            player,
+            library: OnceLock::new(),
+        }
     }
 }
 
 impl PartyPlayerAdapter for HubPartyAdapter {
+    fn attach_library(&self, library: Arc<LibraryHub>) {
+        let _ = self.library.set(library);
+    }
+
     fn lyrics(&self, track: PlayerTrack) -> BoxFuture<'_, Result<TrackLyrics, PlayerError>> {
         Box::pin(async move {
             let query = LyricsQuery::for_track(&track);
@@ -2060,6 +2089,25 @@ impl PartyPlayerAdapter for HubPartyAdapter {
                 .add_to_queue(&track_uri, device_id.as_deref())
                 .await?;
             Ok((uri, snap))
+        })
+    }
+
+    fn queue_all(&self, uri: String) -> BoxFuture<'_, Result<(Vec<String>, usize), PlayerError>> {
+        Box::pin(async move {
+            let Some(library) = self.library.get() else {
+                return Err(PlayerError::command_failed(
+                    "Library is not available to resolve this playlist or album",
+                ));
+            };
+            let (songs, total) = library
+                .playable_songs(uri.trim(), MAX_QUEUED_AT_ONCE)
+                .await
+                .map_err(|err| PlayerError::command_failed(err.to_string()))?;
+            if songs.is_empty() {
+                return Err(PlayerError::invalid_input("There is nothing to play in it"));
+            }
+            self.player.queue_songs(&songs).await?;
+            Ok((songs, total))
         })
     }
 
@@ -2104,6 +2152,30 @@ impl PartyPlayerAdapter for HubPartyAdapter {
                     };
                     player.play(request).await.map(drop)
                 }
+                PlayerCommand::PlayNow(track_uri) => player.play_now(&track_uri).await.map(drop),
+                PlayerCommand::PlayContext {
+                    context_uri,
+                    skip_to_uri,
+                    skip_to_index,
+                    position_ms,
+                } => {
+                    let request = PlayRequest {
+                        context_uri: Some(context_uri),
+                        skip_to_uri,
+                        skip_to_index,
+                        position_ms,
+                        initially_paused: Some(false),
+                        ..Default::default()
+                    };
+                    player.play(request).await.map(drop)
+                }
+                PlayerCommand::PlayQueueItem(target) => {
+                    let request = PlayRequest {
+                        queue_item: Some(target),
+                        ..Default::default()
+                    };
+                    player.play(request).await.map(drop)
+                }
                 PlayerCommand::Pause => player.pause(None).await.map(drop),
                 PlayerCommand::Resume => player.resume(None).await.map(drop),
                 PlayerCommand::Next => player.next(None).await.map(drop),
@@ -2114,6 +2186,28 @@ impl PartyPlayerAdapter for HubPartyAdapter {
                 PlayerCommand::StopRepeatingTrack => {
                     player.set_repeat(RepeatMode::Off, None).await.map(drop)
                 }
+                PlayerCommand::Shuffle { enabled, smart } => {
+                    let mode = ShuffleMode::new(enabled, smart);
+                    player.set_shuffle(mode, None).await.map(drop)
+                }
+                PlayerCommand::Repeat(mode) => player.set_repeat(mode, None).await.map(drop),
+                PlayerCommand::RemoveFromQueue {
+                    queue_id,
+                    track_uri,
+                } => player
+                    .remove_from_queue(&queue_id, &track_uri)
+                    .await
+                    .map(drop),
+                PlayerCommand::MoveQueueItem(mv) => player.move_queue_item(mv).await.map(drop),
+                PlayerCommand::MoveInQueue {
+                    queue_id,
+                    track_uri,
+                    before,
+                } => player
+                    .move_in_queue((queue_id, track_uri), before)
+                    .await
+                    .map(drop),
+                PlayerCommand::ClearQueue => player.clear_queue().await.map(drop),
             }
         })
     }

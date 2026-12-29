@@ -16,9 +16,9 @@ bside only looks into a Jam before you join if it goes through the relay your bs
 
 ## Who can do what
 
-- Everyone who listens can pause, skip, seek, and add, move and remove songs. The buttons of the player in bside mean the whole room as long as you listen along.
-- The host can keep the controls to themselves: turn off **Everyone can pause and skip** behind the three dots. Then the others can add songs, remove their own, and pause for themselves.
-- Only the host can remove people, end the Jam, play whole playlists, and change shuffle and repeat.
+- Everyone who listens can pause, skip, seek, play albums and playlists, queue albums and playlists, toggle shuffle and repeat, jump to songs in the queue, and add, move, remove, or clear songs. The buttons of the player in bside mean the whole room as long as you listen along.
+- The host can keep the controls to themselves: turn off **Everyone can pause and skip** behind the three dots. Then the others can still view the full queue, add songs, remove their own, and pause for themselves.
+- Only the host can remove people, end the Jam, or play/queue their own Liked Songs.
 
 The Spotify app works too. What the host does there, everyone hears. In a friend's app:
 
@@ -28,13 +28,13 @@ The Spotify app works too. What the host does there, everyone hears. In a friend
 | Add a song to the queue | for everyone |
 | Pause | only for you, so that nobody has to stop because you take a call |
 
-If you start a playlist or an album, everyone hears the song you started with. After it, the shared queue and the host's playlist go on. Podcasts and local files stay in your own Spotify. The pause button in bside stops the music for everyone.
+If you start a single song in your Spotify app, everyone hears it, and the shared queue and the host's playlist go on after it. Starting a playlist or album in bside switches the room to that playlist or album when controls are shared. Podcasts and local files stay in your own Spotify. The pause button in bside stops the music for everyone.
 
 ## The queue
 
-There is one queue, and everyone sees the same. Songs in it play before the rest of the host's playlist, which goes on after them. The host's bside gives them to Spotify one at a time, about fifteen seconds before they are due.
+There is one queue — the host's real Spotify queue — and everyone sees the same full list: manually queued songs (showing who added each one) followed by the upcoming songs from the host's current playlist or album.
 
-Songs that somebody adds to the queue of their Spotify app show up there as well, where everyone can move or remove them. What a friend had queued before they joined stays theirs. If you move or remove songs that the host queued in the Spotify app, the host may hear the start of the wrong song for a moment before bside skips it, because Spotify's own queue cannot be reordered from outside.
+Songs added in bside or in any listener's Spotify app go straight into the host's Spotify queue. Reordering, removing, clearing, or clicking to jump to an item updates the host's Spotify queue directly, and edits the host makes in the Spotify app show up for everyone right away. What a friend had queued in their own Spotify app before they joined stays theirs.
 
 ## On a phone, or without bside
 

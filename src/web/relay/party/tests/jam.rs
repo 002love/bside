@@ -10,7 +10,7 @@ use crate::jam::follow::{Command, Own, Song};
 use crate::jam::sim::{Delays, SimSpotify};
 use crate::listen_along::{ListenAlongError, ListenAlongPlayCommand, ListenAlongPlayerAdapter};
 use crate::party::{PartyPlayerAdapter, PlayerCommand};
-use crate::spotify::{PlayerDevice, TrackSource};
+use crate::spotify::{PlayerContext, PlayerDevice, RepeatMode, ShuffleMode, TrackSource};
 use crate::web::live::AccountProfile;
 use crate::web::player_hub::player_error_to_listen_along_error;
 
@@ -89,7 +89,17 @@ impl Spotify {
 
     /// What the playlist goes on with.
     fn plans(&self, songs: &[usize]) {
-        self.sim.lock().unwrap().upcoming = songs.iter().map(|n| uri(*n)).collect();
+        let mut sim = self.sim.lock().unwrap();
+        sim.upcoming = songs.iter().map(|n| uri(*n)).collect();
+        sim.queue_ids = songs.iter().map(|_| None).collect();
+        sim.queued = 0;
+        sim.context = Some(PlayerContext {
+            uri: "spotify:playlist:hostplan".to_string(),
+            name: Some("Host Playlist".to_string()),
+            context_type: "playlist".to_string(),
+            image_url: None,
+        });
+        sim.tell(now_ms());
     }
 
     fn play(&self, n: usize) {
@@ -160,21 +170,36 @@ fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
             true => TrackSource::Autoplay,
             false => TrackSource::Context,
         },
+        shuffle: sim.shuffle.is_on(),
+        smart_shuffle: sim.shuffle == ShuffleMode::Smart,
+        repeat_mode: sim.repeat_mode,
+        context: sim.context.clone(),
         queued: sim.queued,
         queue_next: sim
             .upcoming
             .iter()
             .enumerate()
-            .map(|(index, uri)| PlayerQueueItem {
-                is_queued: index < sim.queued,
-                uri: uri.clone(),
-                name: format!("Song {}", number(uri)),
-                artist_name: "Someone".to_string(),
-                album_name: None,
-                cover_url: Some(COVER.to_string()),
-                duration_ms: Some(SONG_MS),
-                item_type: "track".to_string(),
-                ..Default::default()
+            .map(|(index, uri)| {
+                let qid = sim.queue_ids.get(index).cloned().flatten();
+                let is_queued = if sim.queue_ids.len() == sim.upcoming.len() {
+                    qid.is_some()
+                } else {
+                    index < sim.queued
+                };
+                PlayerQueueItem {
+                    is_queued,
+                    queue_id: qid,
+                    context_uid: (!is_queued).then(|| format!("ctx_{index}")),
+                    uri: uri.clone(),
+                    name: format!("Song {}", number(uri)),
+                    artist_name: "Someone".to_string(),
+                    album_name: Some("Test Album".to_string()),
+                    album_uri: Some("spotify:album:testalbum".to_string()),
+                    cover_url: Some(COVER.to_string()),
+                    duration_ms: Some(SONG_MS),
+                    item_type: "track".to_string(),
+                    ..Default::default()
+                }
             })
             .collect(),
         ..Default::default()
@@ -183,6 +208,14 @@ fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
 
 struct Remote(Arc<Spotify>);
 
+fn context_tracks_for(uri_str: &str) -> Vec<String> {
+    match uri_str {
+        "spotify:album:4aawyAB9vmqN3uQ7FjRGTy" => vec![uri(12), uri(13), uri(14)],
+        "spotify:playlist:guestmix" => vec![uri(16), uri(17), uri(18)],
+        _ => vec![uri(11), uri(12)],
+    }
+}
+
 impl PartyPlayerAdapter for Remote {
     fn add_to_queue(
         &self,
@@ -190,10 +223,22 @@ impl PartyPlayerAdapter for Remote {
         _device_id: Option<String>,
     ) -> BoxFuture<'_, Result<(String, PlayerSnapshot), PlayerError>> {
         Box::pin(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
             let mut sim = self.0.sim.lock().unwrap();
             sim.add_to_queue(track_uri.clone(), now_ms());
             Ok((track_uri, PlayerSnapshot::default()))
+        })
+    }
+
+    fn queue_all(&self, ctx_uri: String) -> BoxFuture<'_, Result<(Vec<String>, usize), PlayerError>> {
+        Box::pin(async move {
+            let tracks = context_tracks_for(&ctx_uri);
+            let total = tracks.len();
+            let mut sim = self.0.sim.lock().unwrap();
+            for track in &tracks {
+                sim.add_to_queue(track.clone(), now_ms());
+            }
+            Ok((tracks, total))
         })
     }
 
@@ -218,22 +263,131 @@ impl PartyPlayerAdapter for Remote {
     }
 
     fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
-        let command = match command {
-            PlayerCommand::Play(uri) => Command::Play {
-                uri,
-                position_ms: 0,
-            },
-            PlayerCommand::Pause => Command::Pause,
-            PlayerCommand::Resume => Command::Resume,
-            PlayerCommand::Seek(position_ms) => Command::Seek { position_ms },
+        match command {
+            PlayerCommand::Play(uri) => Box::pin(async move {
+                self.0.send(Command::Play {
+                    uri,
+                    position_ms: 0,
+                })
+            }),
+            PlayerCommand::PlayNow(uri) => {
+                self.0.sim.lock().unwrap().play_now(uri, now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::PlayContext {
+                context_uri,
+                skip_to_uri,
+                skip_to_index,
+                position_ms,
+            } => {
+                let tracks = context_tracks_for(&context_uri);
+                let ctx = PlayerContext {
+                    uri: context_uri.clone(),
+                    name: Some("Guest Mix".to_string()),
+                    context_type: if context_uri.starts_with("spotify:album:") {
+                        "album".to_string()
+                    } else {
+                        "playlist".to_string()
+                    },
+                    image_url: None,
+                };
+                self.0.sim.lock().unwrap().play_context(
+                    ctx,
+                    tracks,
+                    skip_to_uri.as_deref(),
+                    skip_to_index,
+                    position_ms,
+                    now_ms(),
+                );
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::PlayQueueItem(target) => {
+                let ok = self.0.sim.lock().unwrap().play_queue_item(&target, now_ms());
+                Box::pin(async move {
+                    match ok {
+                        true => Ok(()),
+                        false => Err(PlayerError::command_failed("Queue item not found")),
+                    }
+                })
+            }
+            PlayerCommand::Pause => Box::pin(async move { self.0.send(Command::Pause) }),
+            PlayerCommand::Resume => Box::pin(async move { self.0.send(Command::Resume) }),
+            PlayerCommand::Seek(position_ms) => {
+                Box::pin(async move { self.0.send(Command::Seek { position_ms }) })
+            }
             PlayerCommand::Next => {
                 self.0.sim.lock().unwrap().skip(now_ms());
-                return Box::pin(async { Ok(()) });
+                Box::pin(async { Ok(()) })
             }
-            PlayerCommand::Previous => Command::Seek { position_ms: 0 },
-            PlayerCommand::StopRepeatingTrack => return Box::pin(async { Ok(()) }),
-        };
-        Box::pin(async move { self.0.send(command) })
+            PlayerCommand::Previous => {
+                Box::pin(async move { self.0.send(Command::Seek { position_ms: 0 }) })
+            }
+            PlayerCommand::StopRepeatingTrack => {
+                self.0.sim.lock().unwrap().set_repeat(RepeatMode::Off, now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::Shuffle { enabled, smart } => {
+                self.0
+                    .sim
+                    .lock()
+                    .unwrap()
+                    .set_shuffle(ShuffleMode::new(enabled, smart), now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::Repeat(mode) => {
+                self.0.sim.lock().unwrap().set_repeat(mode, now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::RemoveFromQueue {
+                queue_id,
+                track_uri,
+            } => {
+                self.0
+                    .sim
+                    .lock()
+                    .unwrap()
+                    .remove_from_queue(&queue_id, &track_uri, now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::MoveQueueItem(mv) => {
+                self.0.sim.lock().unwrap().move_queue_item(&mv, now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::MoveInQueue {
+                queue_id,
+                track_uri,
+                before,
+            } => {
+                let mut sim = self.0.sim.lock().unwrap();
+                let from = sim
+                    .queue_ids
+                    .iter()
+                    .position(|q| q.as_deref() == Some(queue_id.as_str()))
+                    .unwrap_or(0);
+                let to = match &before {
+                    Some((bid, _)) => sim
+                        .queue_ids
+                        .iter()
+                        .position(|q| q.as_deref() == Some(bid.as_str()))
+                        .unwrap_or(sim.queued),
+                    None => sim.queued,
+                };
+                let mv = crate::spotify::QueueMove {
+                    queue_id: Some(queue_id),
+                    track_uri,
+                    from_index: from,
+                    before_queue_id: before.as_ref().map(|(id, _)| id.clone()),
+                    before_track_uri: before.map(|(_, u)| u),
+                    to_index: to,
+                };
+                sim.move_queue_item(&mv, now_ms());
+                Box::pin(async { Ok(()) })
+            }
+            PlayerCommand::ClearQueue => {
+                self.0.sim.lock().unwrap().clear_queue(now_ms());
+                Box::pin(async { Ok(()) })
+            }
+        }
     }
 }
 
@@ -518,15 +672,19 @@ async fn the_spotify_app_of_a_friend_moves_everyone() {
 #[tokio::test]
 async fn a_song_queued_in_any_spotify_app_is_in_everyones_queue() {
     let (_relay, [host, friend]) = two_people(91).await;
-    friend.spotify.queue_by_hand(6);
-    let jam = host.sees("the song of the friend", |jam| {
-        names(jam, "queue") == ["Song 6"]
-    });
-    assert_eq!(jam.await["queue"][0]["added_by"], "Sam");
     host.spotify.plans(&[15]);
+    friend.spotify.queue_by_hand(6);
+    let jam = host.sees("the song of the friend and context", |jam| {
+        names(jam, "queue") == ["Song 6", "Song 15"]
+    });
+    let jam = jam.await;
+    assert_eq!(jam["queue"][0]["added_by"], "Sam");
+    assert_eq!(jam["queue"][0]["is_queued"], true);
+    assert_eq!(jam["queue"][1]["is_queued"], false);
+    assert_eq!(jam["queue"][1]["added_by"], Value::Null);
     host.spotify.queue_by_hand(7);
     host.spotify.queue_by_hand(8);
-    let all = ["Song 6", "Song 7", "Song 8"];
+    let all = ["Song 6", "Song 7", "Song 8", "Song 15"];
     let jam = friend.sees("the songs of the host", |jam| names(jam, "queue") == all);
     let jam = jam.await;
     assert_eq!(jam["queue"][1]["added_by"], "Host");
@@ -636,16 +794,339 @@ async fn a_break_is_not_the_end_of_the_jam() {
     let song = json!({ "track_uri": uri(10) });
     friend.post("/api/player/queue", song).await;
     friend.spotify.queue_by_hand(11);
-    let both = |jam: &Value| names(jam, "queue") == ["Song 10", "Song 11"];
+    let both = |jam: &Value| {
+        let queued: Vec<_> = jam["queue"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["is_queued"] == true)
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        queued == ["Song 10", "Song 11"]
+    };
     host.sees("both songs", both).await;
     assert!(on_a_break(&friend.jam().await));
-    // Whole albums would drown the songs of the others.
+    // Whole albums can be queued by anyone with controls, even while on a break.
     let album = json!({ "uri": "spotify:album:4aawyAB9vmqN3uQ7FjRGTy" });
-    for person in [&host, &friend] {
-        let path = "/api/player/queue/all";
-        let (status, answer) = person.call(Method::POST, path, album.clone()).await;
-        assert_eq!((status, &answer["code"]), (StatusCode::BAD_REQUEST, &json!("invalid_input")));
+    let queued = friend.post("/api/player/queue/all", album).await;
+    assert_eq!(queued["added"], 3);
+    assert_eq!(queued["total"], 3);
+    host.sees("album queued", |jam| {
+        names(jam, "queue").contains(&"Song 12".to_string())
+            && names(jam, "queue").contains(&"Song 14".to_string())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn guests_with_control_can_play_contexts_toggle_modes_and_manage_full_queue() {
+    let (_relay, [host, friend]) = two_people(171).await;
+    // Play a playlist context starting at Song 17.
+    friend
+        .post(
+            "/api/player/play",
+            json!({
+                "context_uri": "spotify:playlist:guestmix",
+                "skip_to_uri": uri(17)
+            }),
+        )
+        .await;
+    let jam = friend
+        .sees("context playing", |jam| {
+            jam["track"]["uri"] == uri(17)
+                && jam["context"]["uri"] == "spotify:playlist:guestmix"
+                && names(jam, "queue") == ["Song 18"]
+        })
+        .await;
+    assert_eq!(jam["queue"][0]["is_queued"], false);
+    assert_eq!(jam["queue"][0]["added_by"], Value::Null);
+    together(&host, &friend).await;
+
+    // Toggle shuffle and repeat.
+    friend
+        .post("/api/player/shuffle", json!({ "enabled": true }))
+        .await;
+    friend
+        .post("/api/player/repeat", json!({ "mode": "context" }))
+        .await;
+    friend
+        .sees("modes synced", |jam| {
+            jam["shuffle"] == true && jam["repeat_mode"] == "context"
+        })
+        .await;
+
+    // Queue an album, then jump to a specific queue item, reorder, and clear.
+    let res = friend
+        .post(
+            "/api/player/queue/all",
+            json!({ "uri": "spotify:album:4aawyAB9vmqN3uQ7FjRGTy" }),
+        )
+        .await;
+    assert_eq!(res["added"], 3);
+    assert_eq!(res["total"], 3);
+    let jam = friend
+        .sees("full queue", |jam| {
+            names(jam, "queue") == ["Song 12", "Song 13", "Song 14", "Song 18"]
+        })
+        .await;
+    assert_eq!(jam["queue"][0]["added_by"], "Sam");
+    assert_eq!(jam["queue"][0]["is_mine"], true);
+    assert_eq!(jam["queue"][3]["is_queued"], false);
+
+    // Move Song 14 before Song 12 using full-queue move payload.
+    friend
+        .post(
+            "/api/jam/queue/move",
+            json!({
+                "track_uri": uri(14),
+                "queue_id": jam["queue"][2]["queue_id"],
+                "from_index": 2,
+                "before_track_uri": uri(12),
+                "before_queue_id": jam["queue"][0]["queue_id"],
+                "to_index": 0
+            }),
+        )
+        .await;
+    let jam = friend
+        .sees("reordered", |jam| {
+            names(jam, "queue") == ["Song 14", "Song 12", "Song 13", "Song 18"]
+        })
+        .await;
+
+    // Jump directly to Song 12 (index 1) via /api/jam/queue/play.
+    friend
+        .post(
+            "/api/jam/queue/play",
+            json!({
+                "index": 1,
+                "uri": uri(12),
+                "uid": jam["queue"][1]["queue_id"]
+            }),
+        )
+        .await;
+    friend
+        .sees("jumped to Song 12", |jam| {
+            jam["track"]["uri"] == uri(12)
+                && jam["added_by"] == "Sam"
+                && names(jam, "queue") == ["Song 13", "Song 18"]
+        })
+        .await;
+    together(&host, &friend).await;
+
+    // Clear manually queued items; context track Song 18 remains.
+    friend.post("/api/jam/queue/clear", json!({})).await;
+    friend
+        .sees("only context remains", |jam| {
+            names(jam, "queue") == ["Song 18"] && jam["queue"][0]["is_queued"] == false
+        })
+        .await;
+
+    // Guests cannot play or queue the host's private Liked Songs.
+    assert_eq!(
+        friend
+            .refuses(
+                "/api/player/play",
+                json!({ "context_uri": "spotify:collection:tracks" })
+            )
+            .await,
+        "invalid_input"
+    );
+    assert_eq!(
+        friend
+            .refuses(
+                "/api/player/queue/all",
+                json!({ "uri": "spotify:collection:tracks" })
+            )
+            .await,
+        "invalid_input"
+    );
+
+    // Turning off everyone_controls restricts all control actions cleanly.
+    host.post("/api/jam/settings", json!({ "everyone_controls": false }))
+        .await;
+    friend
+        .sees("controls off", |jam| jam["can_control"] == false)
+        .await;
+    for (path, body) in [
+        ("/api/player/play", json!({ "context_uri": "spotify:playlist:guestmix" })),
+        ("/api/player/queue/all", json!({ "uri": "spotify:album:4aawyAB9vmqN3uQ7FjRGTy" })),
+        ("/api/player/shuffle", json!({ "enabled": false })),
+        ("/api/player/repeat", json!({ "mode": "off" })),
+        ("/api/jam/queue/play", json!({ "index": 0, "uri": uri(18) })),
+        ("/api/jam/queue/clear", json!({})),
+    ] {
+        assert_eq!(friend.refuses(path, body).await, "not_allowed", "{path}");
     }
+
+    // Even with duplicate URIs in Spotify's queue, a guest without controls cannot remove the
+    // host's copy by queue_id, while they can still remove their own copy by queue_id.
+    friend
+        .post("/api/jam/queue", json!({ "track_uri": uri(4) }))
+        .await;
+    host.spotify.queue_by_hand(4);
+    let jam = friend
+        .sees("two copies of Song 4", |jam| {
+            let copies: Vec<_> = jam["queue"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["uri"] == uri(4))
+                .collect();
+            copies.len() == 2 && copies.iter().all(|c| c["queue_id"].is_string())
+        })
+        .await;
+    let mine = jam["queue"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["uri"] == uri(4) && item["is_mine"] == true)
+        .unwrap();
+    let hosts = jam["queue"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["uri"] == uri(4) && item["is_mine"] == false)
+        .unwrap();
+    assert_eq!(
+        friend
+            .refuses(
+                "/api/jam/queue/remove",
+                json!({ "queue_id": hosts["queue_id"], "track_uri": uri(4) })
+            )
+            .await,
+        "not_allowed"
+    );
+    friend
+        .post(
+            "/api/jam/queue/remove",
+            json!({ "queue_id": mine["queue_id"], "track_uri": uri(4) }),
+        )
+        .await;
+    friend
+        .sees("only host copy remains", |jam| {
+            let copies: Vec<_> = jam["queue"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["uri"] == uri(4))
+                .collect();
+            copies.len() == 1 && copies[0]["added_by"] == "Host"
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn on_a_break_routes_modes_and_queue_play_to_jam_and_rejoins() {
+    let (_relay, [host, friend]) = two_people(181).await;
+    host.spotify.plans(&[15, 16]);
+    friend
+        .sees("context visible", |jam| names(jam, "queue") == ["Song 15", "Song 16"])
+        .await;
+
+    friend.spotify.by_hand(Command::Pause);
+    friend
+        .sees("on a break", |jam| jam["on_a_break"] == true)
+        .await;
+
+    // Shuffle and repeat while on a break still target the Jam (not local player).
+    friend
+        .post("/api/player/shuffle", json!({ "enabled": true }))
+        .await;
+    friend
+        .post("/api/player/repeat", json!({ "mode": "track" }))
+        .await;
+    friend
+        .sees("jam modes updated", |jam| {
+            jam["shuffle"] == true && jam["repeat_mode"] == "track"
+        })
+        .await;
+
+    // Clicking a queue item via /api/player/play while on a break jumps the Jam and rejoins.
+    friend
+        .post(
+            "/api/player/play",
+            json!({ "queue_item": { "index": 1, "uri": uri(16), "uid": "ctx_1" } }),
+        )
+        .await;
+    friend
+        .sees("jumped and rejoined", |jam| {
+            jam["track"]["uri"] == uri(16) && jam["on_a_break"] == false
+        })
+        .await;
+    together(&host, &friend).await;
+}
+
+#[test]
+fn relay_wire_stays_backwards_compatible_with_older_hosts_and_actions() {
+    use crate::jam::RoomNow;
+    use crate::web::relay::party::wire::{GuestAction, Room};
+
+    // Legacy remove payload with only `id` round-trips identically.
+    let legacy_remove = r#"{"do":"remove","id":5}"#;
+    let parsed: GuestAction = serde_json::from_str(legacy_remove).unwrap();
+    assert_eq!(serde_json::to_string(&parsed).unwrap(), legacy_remove);
+
+    // Older host Room JSON without `has_full_queue`, `context`, `shuffle`, `repeat_mode`.
+    let old_room_json = json!({
+        "status": "open",
+        "room_name": "Old Jam",
+        "max_tracks_per_guest": 30,
+        "require_name": false,
+        "guest_count": 1,
+        "player": {
+            "is_playing": true,
+            "is_paused": false,
+            "is_buffering": false,
+            "playback_speed": 1.0,
+            "position_ms": 5000,
+            "position_timestamp_ms": 10000,
+            "duration_ms": 200000,
+            "track": {
+                "uri": uri(1),
+                "name": "Song 1",
+                "all_artists": "Artist",
+                "cover_url": null,
+                "duration_ms": 200000
+            },
+            "queue_next": []
+        },
+        "requests": [
+            {
+                "id": 1,
+                "track_uri": uri(1),
+                "track_name": "Song 1",
+                "artist_name": "Artist",
+                "cover_url": null,
+                "guest_name": "Sam",
+                "queued_at_ms": 1000,
+                "status": "playing"
+            },
+            {
+                "id": 2,
+                "track_uri": uri(2),
+                "track_name": "Song 2",
+                "artist_name": "Artist",
+                "cover_url": null,
+                "guest_name": "Kim",
+                "queued_at_ms": 2000,
+                "status": "pending"
+            }
+        ],
+        "jam": {
+            "everyone_controls": true,
+            "people": [{ "id": 0, "name": "Host", "sync": "in_sync" }]
+        }
+    });
+    let room: Room = serde_json::from_value(old_room_json).unwrap();
+    let now = RoomNow::from(room);
+    assert_eq!(now.playing_added_by.as_deref(), Some("Sam"));
+    assert_eq!(now.queue.len(), 1);
+    assert_eq!(now.queue[0].id, Some(2));
+    assert!(now.queue[0].is_queued);
+    assert_eq!(now.queue[0].added_by.as_deref(), Some("Kim"));
+    assert!(!now.shuffle);
+    assert_eq!(now.repeat_mode, RepeatMode::Off);
+    assert!(now.context.is_none());
 }
 
 #[tokio::test]

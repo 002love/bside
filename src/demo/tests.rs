@@ -1430,7 +1430,10 @@ async fn friends_come_to_a_jam_in_the_demo() {
     let mut jam = started;
     for _ in 0..120 {
         let is_full = |list: &str, size| jam[list].as_array().is_some_and(|l| l.len() >= size);
-        if is_full("people", 3) && is_full("queue", 1) {
+        let has_queued = jam["queue"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|song| song["is_queued"] == true));
+        if is_full("people", 3) && has_queued {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
