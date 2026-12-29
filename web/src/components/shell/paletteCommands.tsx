@@ -1,3 +1,5 @@
+import { canOpenMini, openMini } from '@/lib/miniPlayer';
+import { MiniIcon } from '@/components/playerIcons';
 import { useMemo, type ReactNode } from 'react';
 import {
   AudioLines,
@@ -285,6 +287,9 @@ export function usePaletteCommands(
       run: player.togglePlay,
     },
   ];
+  if (canOpenMini()) {
+    controls.push({ id: 'mini', name: 'Open mini player', icon: <MiniIcon />, hint: 'Shift M', run: openMini });
+  }
   if (actions.canMove)
     controls.push(
       { id: 'next', name: 'Next track', icon: <SkipForward />, run: player.next },

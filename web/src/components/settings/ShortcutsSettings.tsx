@@ -43,6 +43,7 @@ const ACTION_META: Record<HotkeyAction, ActionMeta> = {
     label: 'Quick Listen along',
     description: 'Joins a friend who is playing, or stops if active',
   },
+  toggle_mini: { label: 'Toggle mini player' },
   toggle_window: {
     label: 'Show / Hide bside',
   },
@@ -235,6 +236,7 @@ export function ShortcutsSettings({ hotkeys }: { hotkeys: UseHotkeysResult }) {
                   [searchShortcutLabel(), 'command palette'],
                   ['L', 'lyrics'],
                   ['Shift F', 'fullscreen'],
+                  ['Shift M', 'mini player'],
                   ['T', 'text only, in fullscreen'],
                   ['+ −', 'lyrics size'],
                   ['F', 'filters'],

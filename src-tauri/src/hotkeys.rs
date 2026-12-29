@@ -157,7 +157,7 @@ impl GlobalShortcutBackend for TauriShortcutBackend {
 }
 
 #[cfg(target_os = "linux")]
-fn is_wayland_session() -> bool {
+pub fn is_wayland_session() -> bool {
     std::env::var("XDG_SESSION_TYPE")
         .ok()
         .is_some_and(|v| v.eq_ignore_ascii_case("wayland"))
@@ -176,6 +176,10 @@ fn friendly_register_error(raw: &str) -> String {
 }
 
 async fn run_action(app: &AppHandle, dispatch: &HotkeyDispatch, action: HotkeyAction) {
+    if action == HotkeyAction::ToggleMini {
+        crate::mini::toggle(app);
+        return;
+    }
     if action == HotkeyAction::ToggleWindow {
         toggle_window(app);
         return;
@@ -196,7 +200,7 @@ async fn run_action(app: &AppHandle, dispatch: &HotkeyDispatch, action: HotkeyAc
         }
         HotkeyAction::ToggleLike => toggle_like(app, &dispatch.http, &dashboard).await,
         HotkeyAction::ListenAlong => toggle_listen_along(app, dispatch, &dashboard).await,
-        HotkeyAction::ToggleWindow => Ok(()),
+        HotkeyAction::ToggleWindow | HotkeyAction::ToggleMini => Ok(()),
     };
 
     if let Err(err) = result {

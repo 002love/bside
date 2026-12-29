@@ -1,3 +1,5 @@
+import { MiniLook } from '@/components/mini/MiniLook';
+import { canOpenMini } from '@/lib/miniPlayer';
 import { LookPicker } from '@/components/look/LookPicker';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
 
@@ -13,6 +15,7 @@ export function LookSettings(props: {
         <p className="text-[15px] text-[var(--ink-secondary)]">For this device only.</p>
       </div>
       <LookPicker {...props} beside={500} />
+      {canOpenMini() && <MiniLook />}
     </div>
   );
 }

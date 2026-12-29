@@ -16,7 +16,9 @@ const SEEK_STEP_LARGE_MS = 15_000;
  * Each caller gets its own scrub state; attach `seekTrackRef` and `seekHandlers` to the
  * element that acts as the seek slider. `canMove` is false for those who may not seek in a Jam.
  */
-export function usePlaybackTransport({ canMove = true }: { canMove?: boolean } = {}) {
+export function usePlaybackTransport({
+  canMove = true, circular = false,
+}: { canMove?: boolean; circular?: boolean } = {}) {
   const player = usePlayerContext();
   const track = player.track;
 
@@ -34,35 +36,39 @@ export function usePlaybackTransport({ canMove = true }: { canMove?: boolean } =
   const displayProgress =
     player.durationMs > 0 ? Math.min(1, Math.max(0, displayPositionMs / player.durationMs)) : 0;
 
-  const positionFromClientX = useCallback(
-    (clientX: number): number => {
+  const positionFromPointer = useCallback(
+    (clientX: number, clientY: number): number => {
       const el = seekTrackRef.current;
       if (!el || player.durationMs <= 0) return 0;
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0) return 0;
+      if (circular) {
+        const angle = Math.atan2(clientX - rect.left - rect.width / 2, rect.top + rect.height / 2 - clientY);
+        return Math.round(((angle / (2 * Math.PI) + 1) % 1) * player.durationMs);
+      }
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       return Math.round(ratio * player.durationMs);
     },
-    [player.durationMs],
+    [player.durationMs, circular],
   );
 
   const onPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!canSeek || !trackUri) return;
+      if (!canSeek || !trackUri || e.button !== 0) return;
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       scrubTrackUriRef.current = trackUri;
-      setScrub({ trackUri, ms: positionFromClientX(e.clientX) });
+      setScrub({ trackUri, ms: positionFromPointer(e.clientX, e.clientY) });
     },
-    [canSeek, trackUri, positionFromClientX],
+    [canSeek, trackUri, positionFromPointer],
   );
 
   const onPointerMove = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (!trackUri || scrubTrackUriRef.current !== trackUri) return;
-      setScrub({ trackUri, ms: positionFromClientX(e.clientX) });
+      setScrub({ trackUri, ms: positionFromPointer(e.clientX, e.clientY) });
     },
-    [trackUri, positionFromClientX],
+    [trackUri, positionFromPointer],
   );
 
   const onPointerUp = useCallback(
@@ -70,10 +76,10 @@ export function usePlaybackTransport({ canMove = true }: { canMove?: boolean } =
       const wasScrubbing = trackUri !== null && scrubTrackUriRef.current === trackUri;
       scrubTrackUriRef.current = null;
       setScrub(null);
-      if (!wasScrubbing) return;
-      void player.seek(positionFromClientX(e.clientX));
+      if (!wasScrubbing || !canSeek) return;
+      void player.seek(positionFromPointer(e.clientX, e.clientY));
     },
-    [trackUri, player, positionFromClientX],
+    [trackUri, player, positionFromPointer, canSeek],
   );
 
   const onPointerCancel = useCallback(() => {

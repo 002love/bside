@@ -53,6 +53,21 @@ export const MOST_SONGS_ADDED = 100;
 
 const HOLDING_URL = '/api/library/holding';
 
+// A second desktop window has its own resource cache. Forward completed edits only.
+const edits = typeof window !== 'undefined' && window.__bsideWindow && typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('bside:library')
+  : null;
+if (edits) {
+  edits.onmessage = ({ data }: MessageEvent<{ playlist: string; songs: string[]; saved?: boolean }>) => {
+    const { playlist, songs, saved } = data;
+    if (typeof saved === 'boolean') noteSaved(songs, saved);
+    if (!saved) askHeldAgain(songs);
+    touchPlaylist(playlist);
+    touchResources(HOLDING_URL);
+    refreshLibrary();
+  };
+}
+
 /** The page of a playlist and all parts of its songs. */
 function touchPlaylist(uri: string): void {
   const address = new URLSearchParams({ uri }).toString();
@@ -145,7 +160,9 @@ export async function saveSongs(uris: readonly string[], isSaved: boolean): Prom
   try {
     await inTurn(() => sendChange('/api/library/liked', { uris, saved: isSaved }));
     // Once more, for answers that were given before the server had it.
-    noteSaved(endSaving(uris, number), isSaved);
+    const finished = endSaving(uris, number);
+    noteSaved(finished, isSaved);
+    edits?.postMessage({ playlist: LIKED_SONGS_URI, songs: finished, saved: isSaved });
   } catch (err) {
     const last = endSaving(uris, number);
     for (const uri of last) noteSaved([uri], before.get(uri)!);
@@ -367,6 +384,7 @@ export async function addSongs(uri: string, songs: readonly string[]): Promise<n
     );
     changeLibrary((library) => changePlaylist(library, uri, () => ({ total_songs })));
     noteHeld(songs);
+    edits?.postMessage({ playlist: uri, songs });
     return added;
   } finally {
     touchPlaylist(uri);
@@ -390,6 +408,7 @@ export async function removeSong(
       }),
     );
     changeLibrary((library) => changePlaylist(library, uri, () => ({ total_songs })));
+    edits?.postMessage({ playlist: uri, songs: [songUri] });
   } finally {
     askHeldAgain([songUri]);
     touchPlaylist(uri);

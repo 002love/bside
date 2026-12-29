@@ -26,16 +26,18 @@ pub enum HotkeyAction {
     ToggleLike,
     ListenAlong,
     ToggleWindow,
+    ToggleMini,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::PlayPause,
         Self::NextTrack,
         Self::PreviousTrack,
         Self::ToggleLike,
         Self::ListenAlong,
         Self::ToggleWindow,
+        Self::ToggleMini,
     ];
 
     pub fn label(self) -> &'static str {
@@ -46,6 +48,7 @@ impl HotkeyAction {
             Self::ToggleLike => "Like / Unlike current song",
             Self::ListenAlong => "Quick Listen along",
             Self::ToggleWindow => "Show / Hide bside",
+            Self::ToggleMini => "Mini player",
         }
     }
 }
@@ -61,6 +64,7 @@ pub struct HotkeyBindings {
     pub toggle_like: Option<String>,
     pub listen_along: Option<String>,
     pub toggle_window: Option<String>,
+    pub toggle_mini: Option<String>,
 }
 
 impl HotkeyBindings {
@@ -72,6 +76,7 @@ impl HotkeyBindings {
             HotkeyAction::ToggleLike => self.toggle_like.as_deref(),
             HotkeyAction::ListenAlong => self.listen_along.as_deref(),
             HotkeyAction::ToggleWindow => self.toggle_window.as_deref(),
+            HotkeyAction::ToggleMini => self.toggle_mini.as_deref(),
         }
     }
 
@@ -83,6 +88,7 @@ impl HotkeyBindings {
             HotkeyAction::ToggleLike => &mut self.toggle_like,
             HotkeyAction::ListenAlong => &mut self.listen_along,
             HotkeyAction::ToggleWindow => &mut self.toggle_window,
+            HotkeyAction::ToggleMini => &mut self.toggle_mini,
         };
         *slot = value;
     }

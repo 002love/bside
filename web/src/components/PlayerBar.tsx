@@ -35,6 +35,7 @@ import {
   CollapseIcon,
   DeviceIcon,
   ExpandIcon,
+  MiniIcon,
   HeadphonesIcon,
   LyricsIcon,
   NextIcon,
@@ -68,6 +69,7 @@ import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
 import { activeJamProtocol, jamButtons } from '@/lib/jamApi';
 import { NO_ANSWER } from '@/lib/noAnswer';
+import { canOpenMini, openMini } from '@/lib/miniPlayer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { needsPlaybackSetup } from '@/lib/playbackSetup';
@@ -1724,6 +1726,29 @@ export const PlayerBar = memo(function PlayerBar({
 
             {renderVolumeSlider('mr-2 w-18 @min-[100rem]/bar:w-24')}
           </div>
+
+          {canOpenMini() && (
+            <InfoTooltip
+              content="Mini player (Shift+M)"
+              side="top"
+              className={cn(
+                'hidden shrink-0',
+                sleepTimer.active || sleepTimerOpen ? '@roomy/bar:inline-flex' : '@min-[57rem]/bar:inline-flex',
+              )}
+            >
+              <button
+                type="button"
+                className={barButton()}
+                aria-label="Open mini player"
+                onClick={() => {
+                  closePopovers();
+                  openMini();
+                }}
+              >
+                <MiniIcon />
+              </button>
+            </InfoTooltip>
+          )}
 
           {/* Fullscreen Now Playing. The mini player opens it by tapping the track; phones close
               it from its top bar. */}
