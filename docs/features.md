@@ -53,6 +53,10 @@ Press the microphone in the player bar, or **L**, to read along in the window. T
 - **Settings → Lyrics** has all of this, and the size (also **+** and **−**), the alignment, whether the other lines show, and whether the text comes earlier or later. Bluetooth speakers often need it a little later. The **Aa** button next to the lyrics has what you change most. Every device keeps its own settings.
 - The screen stays on while they are open and music plays, if the browser allows it.
 
+## Command palette
+
+Press **Cmd+K** on macOS or **Ctrl+K** on Windows and Linux to open the [command palette](assets/screenshots/command-palette.png). Type a page, folder, playlist, friend or player action, or search Spotify for music. Use **↑** and **↓** to choose, **Enter** to open or play, **Shift+Enter** to queue a song and **Esc** to close.
+
 ## Library
 
 - **Your Spotify library**: Liked Songs, playlists with folders, saved albums and followed artists. Search, and pages for artists, albums and playlists show which of your friends listen to them, and who does right now.
