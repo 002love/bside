@@ -3,6 +3,7 @@ import { BrandMark } from '@/components/BrandMark';
 import { JoinStage } from '@/components/jam/JoinStage';
 import { OwnDashboardForm } from '@/components/jam/OwnDashboardForm';
 import { WhatPlays } from '@/components/jam/WhatPlays';
+import { GuestFooter } from '@/components/party/GuestFooter';
 import { ROOM_BUTTON, ROOM_QUIET_BUTTON } from '@/components/room/buttons';
 import { useCoverAccent } from '@/lib/extractColor';
 import {
@@ -193,6 +194,7 @@ export function JamLinkPage({
             )}
           </div>
         </main>
+        <GuestFooter className="pt-2" />
       </div>
       {installOpen && (
         <Suspense fallback={null}>

@@ -564,15 +564,22 @@ pub fn now_playing(card: &NowPlayingCard, opts: &NowPlayingRenderOptions) -> Str
     }
 
     let status = status(card);
+    let c = colors(opts.theme);
+    let right = LEFT + columns as f64 * w;
+    let caption_y = height + 10.0;
     if status != "Now playing" || !on_needle {
         let _ = write!(
             body,
-            r#"<text x="{LEFT}" y="{y}" font-size="13" fill="{fill}">{status}</text>"#,
-            y = height + 10.0,
-            fill = colors(opts.theme).muted,
+            r#"<text x="{LEFT}" y="{caption_y}" font-size="13" fill="{fill}">{status}</text>"#,
+            fill = c.muted,
         );
-        height += CAPTION;
     }
+    let _ = write!(
+        body,
+        r#"<text x="{right:.1}" y="{caption_y}" font-size="11" fill="{fill}" opacity="0.65" text-anchor="end">bside</text>"#,
+        fill = c.muted,
+    );
+    height += CAPTION;
     let label = if idle {
         status
     } else {
@@ -916,7 +923,15 @@ pub fn stats(card: &StatsCard, theme: EmbedTheme) -> String {
             );
         }
     }
-    let height = text_top + (lines_below - 1) as f64 * 16.0 + 7.0;
+    let mut height = text_top + (lines_below - 1) as f64 * 16.0 + 7.0;
+    let _ = write!(
+        body,
+        r#"<text x="{x:.1}" y="{y:.1}" font-size="11" fill="{fill}" opacity="0.65" text-anchor="end">bside</text>"#,
+        x = LEFT + STATS_WIDTH,
+        y = height + 12.0,
+        fill = c.muted,
+    );
+    height += 18.0;
     let mut label = headline;
     if let Some(top) = card.artists.first() {
         let _ = write!(label, ", mostly {}", top.name);
@@ -926,6 +941,12 @@ pub fn stats(card: &StatsCard, theme: EmbedTheme) -> String {
 
 fn empty_stats(headline: &str, notice: &str, theme: EmbedTheme, mut body: String) -> String {
     let c = colors(theme);
+    let _ = write!(
+        body,
+        r#"<text x="{x:.1}" y="15" font-size="11" fill="{fill}" opacity="0.65" text-anchor="end">bside</text>"#,
+        x = LEFT + STATS_WIDTH,
+        fill = c.muted,
+    );
     let _ = write!(
         body,
         r#"<text x="{LEFT}" y="36" font-size="13" fill="{}">{}</text>"#,
@@ -1222,6 +1243,27 @@ mod tests {
             }
         }
         let empty = StatsCard::new(&activity(30, &[]), StatsView::Tiles, StatsMetric::Time);
-        assert_well_formed(&stats(&empty, EmbedTheme::Dark));
+        let empty_svg = stats(&empty, EmbedTheme::Dark);
+        assert_well_formed(&empty_svg);
+        assert!(empty_svg.contains(">bside</text>"));
+    }
+
+    #[test]
+    fn scarf_cards_include_quiet_bside_mark() {
+        let now = render(
+            &card(NowPlayingState::Playing, "Nights", "Frank Ocean"),
+            false,
+        );
+        assert!(now.contains(">bside</text>"));
+        let days: Vec<(usize, i64, i64)> = (0..3).map(|d| (d, 10, 2)).collect();
+        let artists: [Listens<'_>; 1] = [("Frank Ocean", &days)];
+        let stats_card = StatsCard::new(
+            &activity(30, &artists),
+            StatsView::Tiles,
+            StatsMetric::Plays,
+        );
+        let stats_svg = stats(&stats_card, EmbedTheme::Dark);
+        assert_well_formed(&stats_svg);
+        assert!(stats_svg.contains(">bside</text>"));
     }
 }
