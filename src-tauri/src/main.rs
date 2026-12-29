@@ -62,6 +62,25 @@ fn is_external_http_url(url: &Url) -> bool {
     !matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
 }
 
+/// Only local loopback dashboard URLs, WebView bootstrap `about:blank`, and loopback `blob:`
+/// download URLs (used for CSV/playlist exports) may load inside the app WebView. Rejecting
+/// `file://`, `data:`, `javascript:`, and non-loopback `blob:` URLs ensures missed drag-and-drop
+/// file drops can never navigate the window away from bside or execute dropped local HTML.
+fn is_loopback_http_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
+}
+
+fn is_allowed_app_url(url: &Url) -> bool {
+    if url.as_str() == "about:blank" || is_loopback_http_url(url) {
+        return true;
+    }
+    if url.scheme() == "blob" {
+        return Url::parse(url.path()).is_ok_and(|inner| is_loopback_http_url(&inner));
+    }
+    false
+}
+
 fn show_main_window(app: &AppHandle) {
     open_window(app, None);
 }
@@ -106,6 +125,7 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
         .inner_size(1280.0, 840.0)
         .min_inner_size(920.0, 620.0)
         .background_color(Color(9, 9, 11, 255))
+        .disable_drag_drop_handler()
         .initialization_script("window.__bsideWindow = 'main';")
         .initialization_script(include_str!("autoscroll.js"))
         .on_navigation(|nav_url| {
@@ -113,15 +133,17 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
                 let _ = open::that(nav_url.as_str());
                 false
             } else {
-                true
+                is_allowed_app_url(nav_url)
             }
         })
         .on_new_window(|new_url, _features| {
             if is_external_http_url(&new_url) {
                 let _ = open::that(new_url.as_str());
                 NewWindowResponse::Deny
-            } else {
+            } else if is_allowed_app_url(&new_url) {
                 NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
             }
         });
     if webkit::is_software_renderer() {
@@ -524,5 +546,29 @@ mod tests {
                 "{share:.2} visible on a panel of gray {panel}"
             );
         }
+    }
+
+    #[test]
+    fn webview_navigation_rejects_file_and_non_loopback_urls() {
+        assert!(is_allowed_app_url(&Url::parse("http://127.0.0.1:8787/settings").unwrap()));
+        assert!(is_allowed_app_url(&Url::parse("http://localhost:8787/").unwrap()));
+        assert!(is_allowed_app_url(&Url::parse("about:blank").unwrap()));
+        assert!(is_allowed_app_url(
+            &Url::parse("blob:http://127.0.0.1:8787/550e8400-e29b-41d4-a716-446655440000").unwrap()
+        ));
+        assert!(is_allowed_app_url(
+            &Url::parse("blob:http://localhost:8787/550e8400-e29b-41d4-a716-446655440000").unwrap()
+        ));
+
+        assert!(!is_allowed_app_url(&Url::parse("file:///Users/test/export.zip").unwrap()));
+        assert!(!is_allowed_app_url(&Url::parse("file:///tmp/dropped.html").unwrap()));
+        assert!(!is_allowed_app_url(&Url::parse("data:text/html,<h1>x</h1>").unwrap()));
+        assert!(!is_allowed_app_url(&Url::parse("https://example.com").unwrap()));
+        assert!(!is_allowed_app_url(
+            &Url::parse("blob:https://example.com/550e8400-e29b-41d4-a716-446655440000").unwrap()
+        ));
+        assert!(!is_allowed_app_url(
+            &Url::parse("blob:null/550e8400-e29b-41d4-a716-446655440000").unwrap()
+        ));
     }
 }

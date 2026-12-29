@@ -802,7 +802,10 @@ impl PlayTracker {
         let inserted = if skip_duplicate_last {
             false
         } else {
-            match db.insert_listen(&item) {
+            // If a background history sync provisionally recorded this exact listen right before
+            // the live tracker observed it, atomically replace the imported stub so the
+            // authoritative live play (with context, skip verdict, and duration) takes precedence.
+            match db.insert_live_listen_replacing_imported(&item) {
                 Ok(ins) => ins,
                 Err(e) => {
                     eprintln!("[error] DB insert failed: {e}");

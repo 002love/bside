@@ -2311,6 +2311,15 @@ fn genre_cache_tracks_pending_refresh_and_missing_artists() {
     assert_eq!(pending[0].plays, 3);
     assert_eq!(pending.len(), 3);
 
+    // Sample tracks are batched per pending artist for internal TRACK_DESCRIPTOR lookups.
+    let with_tracks = db.pending_genre_artists_with_tracks(now_ms, 10, 4).unwrap();
+    assert_eq!(with_tracks.len(), 3);
+    assert_eq!(with_tracks[0].artist_uri, "spotify:artist:Popular");
+    assert_eq!(
+        with_tracks[0].sample_track_uris,
+        vec!["spotify:track:p1".to_string()]
+    );
+
     db.store_artist_genres(
         &[artist_genres("Popular", &["indie pop"]), artist_genres("Rare", &[])],
         &["spotify:artist:Ghost".to_string()],

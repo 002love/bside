@@ -1,7 +1,9 @@
-//! Plays taken over from the account's Spotify history: what it heard before bside recorded.
+//! Plays synced from the account's Spotify history: both pre-bside listens and gaps when bside
+//! was closed (e.g. listening on a phone or another device).
 //!
-//! They live among the recorded plays, marked `imported`, and never cover the time bside has
-//! been recording itself: there the live record knows more (playlist, skips, time heard).
+//! They live among the recorded plays, marked `imported = 1`, and never duplicate or overwrite
+//! live-recorded listens (`imported = 0`), which carry richer metadata (playlist context, skips,
+//! and exact time listened).
 
 use std::collections::HashMap;
 
@@ -10,52 +12,58 @@ use chrono::Utc;
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use super::Database;
+use super::listens::upsert_user_conn;
+use crate::extended_history::{ExtendedHistoryPlay, ExtendedImportReport};
 use crate::spotify::{FriendActivity, FriendTrack, FriendUser, HistoryPlay};
 
 /// A song left for the next one sooner than this is not a play; Spotify counts the same way.
-const SHORTEST_PLAY_MS: i64 = 30_000;
-/// How far the start bside worked out for a play may be from the one in the history.
-const SAME_START_MS: i64 = 60_000;
+pub(crate) const SHORTEST_PLAY_MS: i64 = 30_000;
+/// Fallback deduplication window when a track's duration is unknown.
+pub(crate) const SAME_START_MS: i64 = 60_000;
+/// Pure clock-drift / timestamp-jitter window that always deduplicates same-track starts.
+const JITTER_DEDUPE_MS: i64 = 20_000;
+/// Longest pause before resuming into a live-recorded play that still counts as the same listen.
+const PAUSE_RESUME_MAX_MS: i64 = 2 * 60 * 60 * 1000;
+/// Margin before a live play's `ended_at_ms` so a genuine back-to-back repeat is never absorbed.
+pub(crate) const LIVE_SPAN_TAIL_GUARD_MS: i64 = 15_000;
+/// Defer importing the very newest Herodotus revision until it is older than this, so an
+/// in-progress track that may be skipped in 5 seconds (or logged live by PlayTracker) settles.
+pub(crate) const SETTLE_WINDOW_MS: i64 = 60_000;
 
 fn done_key(user_uri: &str) -> String {
     format!("play_history_imported:{user_uri}")
 }
 
-/// Whether a history entry is a play from before bside recorded. `next` is the entry after it,
-/// `first_recorded` the account's first play bside recorded itself.
-fn is_past_play(
-    play: &HistoryPlay,
-    next: Option<&HistoryPlay>,
-    first_recorded: Option<&HistoryPlay>,
-) -> bool {
-    if next.is_some_and(|next| next.started_at_ms - play.started_at_ms < SHORTEST_PLAY_MS) {
-        return false;
+fn synced_ms_key(user_uri: &str) -> String {
+    format!("play_history_synced_ms:{user_uri}")
+}
+
+const TRACK_ENRICH_CURSOR_KEY: &str = "track_metadata_enrich_cursor_id";
+
+/// Same-track deduplication window around a play's start timestamp.
+///
+/// Uses 85% of the track's known duration so start-time jitter or mid-track restarts deduplicate,
+/// while legitimate back-to-back repeats (even on short tracks like 45s interludes) are kept.
+pub(crate) fn track_dedupe_window_ms(duration_ms: Option<i64>) -> i64 {
+    match duration_ms.filter(|&d| d > 0) {
+        Some(d) => (d.saturating_mul(85) / 100).max(1),
+        None => SAME_START_MS,
     }
-    let Some(first) = first_recorded else {
-        return true;
-    };
-    if play.started_at_ms >= first.started_at_ms {
-        return false;
-    }
-    if play.uri != first.uri {
-        return true;
-    }
-    // A pause moves the start bside works out. With nothing in between, the last entry before
-    // the recording and the first recorded play are the same one, unless the history has a
-    // better match for the latter.
-    next.is_some_and(|next| {
-        next.started_at_ms < first.started_at_ms
-            || (next.uri == first.uri
-                && next.started_at_ms - first.started_at_ms <= SAME_START_MS)
-    })
+}
+
+struct NextListen {
+    track_uri: String,
+    played_at_ms: i64,
+    imported: bool,
 }
 
 impl Database {
     /// Stores one page of the account's Spotify history, newest play first. `later` is the play
     /// that came right after the newest one, if it is known. Returns how many plays were added.
     ///
-    /// Only plays from before the first one bside recorded itself are taken. Running it again
-    /// with the same page adds nothing.
+    /// Backfills both pre-bside plays and listening gaps while bside was closed, while strictly
+    /// preserving all live-recorded plays (`imported = 0`) and deduplicating against both live
+    /// and previously imported plays. Running it again with the same page adds nothing.
     pub fn import_history_plays(
         &self,
         user: &FriendUser,
@@ -67,27 +75,67 @@ impl Database {
         let now_ms = Utc::now().timestamp_millis();
         // Taken before the first read, so a play cannot be recorded in between.
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let first_recorded = self.first_recorded_play(&user.uri)?;
         let mut added = 0;
         let mut next = later;
         for play in plays {
-            let after = next.replace(play);
+            // Skip invalid/future timestamps BEFORE updating `next` so a future entry never
+            // pollutes `after` or bypasses the settle window for the preceding play.
+            if play.started_at_ms <= 0 || play.started_at_ms > now_ms {
+                continue;
+            }
+            let raw_after = next.replace(play);
             let Some(track) = tracks.get(&play.uri) else {
                 continue;
             };
-            if play.started_at_ms > now_ms || !is_past_play(play, after, first_recorded.as_ref()) {
+            // Only treat `after` as chronologically following `play` when ordered properly.
+            let after = raw_after.filter(|a| a.started_at_ms >= play.started_at_ms);
+            if after.is_some_and(|after| after.started_at_ms - play.started_at_ms < SHORTEST_PLAY_MS)
+            {
                 continue;
             }
-            // The same song coming back before it could end is one play that was interrupted.
-            let could_not_end_ms = track.duration_ms.unwrap_or(0) * 85 / 100;
-            if self.has_recent_listen_near(
+            // Defer brand-new unsettled newest revision so a quick skip or live PlayTracker
+            // observation resolves first.
+            if after.is_none() && now_ms.saturating_sub(play.started_at_ms) < SETTLE_WINDOW_MS {
+                continue;
+            }
+
+            // 1. Same track near this start time (respecting intervening plays of other songs).
+            let window_ms = track_dedupe_window_ms(track.duration_ms);
+            if self.has_same_track_duplicate_near(
                 &user.uri,
                 &play.uri,
                 play.started_at_ms,
-                could_not_end_ms,
+                window_ms,
+                after,
             )? {
                 continue;
             }
+
+            // 2. Falls strictly inside an already-recorded live play's [played_at_ms, ended_at_ms)
+            //    span (e.g. a live play that was paused and resumed, or is still actively playing).
+            if self.has_live_play_spanning(&user.uri, &play.uri, play.started_at_ms, now_ms)? {
+                continue;
+            }
+
+            // 3. Paused before bside started/resumed watching: if the very next recorded play is
+            //    a live listen of this exact song within PAUSE_RESUME_MAX_MS and nothing in the
+            //    history separates or already accounts for it, treat them as one listen.
+            let next_db = self.next_listen_after(&user.uri, play.started_at_ms)?;
+            if let Some(ref next_listen) = next_db
+                && !next_listen.imported
+                && next_listen.track_uri == play.uri
+                && next_listen.played_at_ms - play.started_at_ms <= PAUSE_RESUME_MAX_MS
+            {
+                let after_separates_or_accounts = after.is_some_and(|after| {
+                    after.started_at_ms < next_listen.played_at_ms
+                        || (after.uri == next_listen.track_uri
+                            && (after.started_at_ms - next_listen.played_at_ms).abs() <= window_ms)
+                });
+                if !after_separates_or_accounts {
+                    continue;
+                }
+            }
+
             let inserted = self.insert_listen(&FriendActivity {
                 timestamp: play.started_at_ms,
                 playing: false,
@@ -97,10 +145,20 @@ impl Database {
             if !inserted {
                 continue;
             }
+
             // Nobody hears more of a song than the time until the next one.
-            let at_most_ms = after
-                .map(|after| after.started_at_ms - play.started_at_ms)
-                .filter(|&gap_ms| track.duration_ms.is_some_and(|duration| gap_ms < duration));
+            let next_start_ms = match (
+                after.map(|a| a.started_at_ms),
+                next_db.as_ref().map(|n| n.played_at_ms),
+            ) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let at_most_ms = next_start_ms
+                .map(|next_ms| next_ms - play.started_at_ms)
+                .filter(|&gap_ms| {
+                    gap_ms > 0 && track.duration_ms.is_some_and(|duration| gap_ms < duration)
+                });
             tx.execute(
                 "
                 UPDATE listen_events
@@ -117,40 +175,829 @@ impl Database {
         Ok(added)
     }
 
-    fn first_recorded_play(&self, user_uri: &str) -> Result<Option<HistoryPlay>> {
+    /// Checks whether an existing listen of `(user_uri, track_uri)` within `window_ms` represents
+    /// the same play. Beyond `JITTER_DEDUPE_MS`, an intervening play of a *different* song
+    /// strictly between the two starts proves they are two separate listens.
+    fn has_same_track_duplicate_near(
+        &self,
+        user_uri: &str,
+        track_uri: &str,
+        played_at_ms: i64,
+        window_ms: i64,
+        after: Option<&HistoryPlay>,
+    ) -> Result<bool> {
+        let w = window_ms.unsigned_abs().min(i64::MAX as u64) as i64;
+        let lo = played_at_ms.saturating_sub(w);
+        let hi = played_at_ms.saturating_add(w);
+        let mut stmt = self.conn.prepare_cached(
+            "
+            SELECT e.played_at_ms
+            FROM listen_events e
+            WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+              AND e.track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
+              AND e.played_at_ms BETWEEN ?3 AND ?4
+            ",
+        )?;
+        let matches: Vec<i64> = stmt
+            .query_map(params![user_uri, track_uri, lo, hi], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        for existing_ms in matches {
+            let diff = (existing_ms - played_at_ms).abs();
+            if diff <= JITTER_DEDUPE_MS {
+                return Ok(true);
+            }
+            // Check if another song intervened between the two starts.
+            let (earlier, later) = if existing_ms < played_at_ms {
+                (existing_ms, played_at_ms)
+            } else {
+                (played_at_ms, existing_ms)
+            };
+            let separated_by_history = after.is_some_and(|a| {
+                a.uri != track_uri && a.started_at_ms > earlier && a.started_at_ms < later
+            });
+            if separated_by_history {
+                continue;
+            }
+            if !self.has_other_track_between(user_uri, track_uri, earlier, later)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn has_other_track_between(
+        &self,
+        user_uri: &str,
+        track_uri: &str,
+        earlier_ms: i64,
+        later_ms: i64,
+    ) -> Result<bool> {
+        let found: Option<i64> = self
+            .conn
+            .prepare_cached(
+                "
+                SELECT 1
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                  AND e.played_at_ms > ?2
+                  AND e.played_at_ms < ?3
+                  AND t.track_uri <> ?4
+                LIMIT 1
+                ",
+            )?
+            .query_row(params![user_uri, earlier_ms, later_ms, track_uri], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Atomically inserts a live listen (`activity.playing == true`), replacing any provisional
+    /// `imported = 1` duplicate of the same listen that a background sync may have recorded just
+    /// before `PlayTracker` observed it.
+    ///
+    /// Respects short-track repeat windows (`track_dedupe_window_ms`) and intervening songs so
+    /// legitimate earlier plays of short tracks or quick replays separated by another track are
+    /// never deleted. If `insert_listen` fails, the transaction rolls back and preserves any
+    /// imported row.
+    pub fn insert_live_listen_replacing_imported(&self, activity: &FriendActivity) -> Result<bool> {
+        if activity.track.uri.starts_with(crate::spotify::SPOTIFY_VOICE_CLIP_PREFIX) {
+            return Ok(false);
+        }
+        if !activity.playing {
+            return self.insert_listen(activity);
+        }
+
+        let started_tx = self.conn.is_autocommit();
+        let tx = if started_tx {
+            Some(Transaction::new_unchecked(
+                &self.conn,
+                TransactionBehavior::Immediate,
+            )?)
+        } else {
+            None
+        };
+        let window_ms = track_dedupe_window_ms(activity.duration_ms()).min(SAME_START_MS);
+        let lo = activity.timestamp.saturating_sub(window_ms);
+        let hi = activity.timestamp.saturating_add(window_ms);
+
+        let candidates: Vec<(i64, i64)> = {
+            let mut stmt = self.conn.prepare_cached(
+                "
+                SELECT e.id, e.played_at_ms
+                FROM listen_events e
+                WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                  AND e.track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
+                  AND e.imported = 1
+                  AND e.played_at_ms BETWEEN ?3 AND ?4
+                ",
+            )?;
+            stmt.query_map(
+                params![&activity.user.uri, &activity.track.uri, lo, hi],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let mut ids_to_delete = Vec::new();
+        for (id, existing_ms) in candidates {
+            let diff = (existing_ms - activity.timestamp).abs();
+            if diff <= JITTER_DEDUPE_MS {
+                ids_to_delete.push(id);
+                continue;
+            }
+            let (earlier, later) = if existing_ms < activity.timestamp {
+                (existing_ms, activity.timestamp)
+            } else {
+                (activity.timestamp, existing_ms)
+            };
+            if !self.has_other_track_between(
+                &activity.user.uri,
+                &activity.track.uri,
+                earlier,
+                later,
+            )? {
+                ids_to_delete.push(id);
+            }
+        }
+
+        if !ids_to_delete.is_empty() {
+            let mut del = self.conn.prepare_cached("DELETE FROM listen_events WHERE id = ?1")?;
+            for id in ids_to_delete {
+                del.execute(params![id])?;
+            }
+        }
+
+        let inserted = self.insert_listen(activity)?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
+        Ok(inserted)
+    }
+
+    /// True if a live-recorded listen (`imported = 0`) of this track covers `started_at_ms`
+    /// well before its `ended_at_ms` (or is an active live play still in progress).
+    fn has_live_play_spanning(
+        &self,
+        user_uri: &str,
+        track_uri: &str,
+        started_at_ms: i64,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let lo = started_at_ms.saturating_sub(PAUSE_RESUME_MAX_MS);
+        let min_end = started_at_ms.saturating_add(LIVE_SPAN_TAIL_GUARD_MS);
+        let active_floor = now_ms.saturating_sub(PAUSE_RESUME_MAX_MS);
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "
+                SELECT 1
+                FROM listen_events
+                WHERE user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                  AND track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
+                  AND imported = 0
+                  AND played_at_ms BETWEEN ?3 AND ?4
+                  AND (
+                        (ended_at_ms IS NOT NULL AND ended_at_ms > ?5)
+                     OR (ended_at_ms IS NULL AND is_playing_seen = 1 AND played_at_ms >= ?6)
+                  )
+                LIMIT 1
+                ",
+                params![user_uri, track_uri, lo, started_at_ms, min_end, active_floor],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    fn next_listen_after(&self, user_uri: &str, after_ms: i64) -> Result<Option<NextListen>> {
         Ok(self
             .conn
             .query_row(
                 "
-                SELECT t.track_uri, e.played_at_ms
+                SELECT t.track_uri, e.played_at_ms, e.imported
                 FROM listen_events e
                 JOIN tracks t ON t.id = e.track_id
                 WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
-                  AND e.imported = 0
+                  AND e.played_at_ms > ?2
                 ORDER BY e.played_at_ms ASC, e.id ASC
                 LIMIT 1
                 ",
-                params![user_uri],
+                params![user_uri, after_ms],
                 |row| {
-                    Ok(HistoryPlay {
-                        uri: row.get(0)?,
-                        started_at_ms: row.get(1)?,
+                    let imported_int: i64 = row.get(2)?;
+                    Ok(NextListen {
+                        track_uri: row.get(0)?,
+                        played_at_ms: row.get(1)?,
+                        imported: imported_int != 0,
                     })
                 },
             )
             .optional()?)
     }
 
-    /// Whether the whole Spotify history of this account has been taken over already.
+    /// Whether the initial Spotify history backfill has been marked done for this account.
+    #[allow(dead_code)]
     pub fn history_import_done(&self, user_uri: &str) -> Result<bool> {
         Ok(self
             .get_setting_json::<i64>(&done_key(user_uri))?
             .is_some())
     }
 
+    #[allow(dead_code)]
     pub fn mark_history_import_done(&self, user_uri: &str, now_ms: i64) -> Result<()> {
         self.set_setting_json(&done_key(user_uri), &now_ms)
     }
+
+    /// Timestamp (ms) of the newest Spotify history entry already synced for this account.
+    ///
+    /// Returns `None` for new accounts, for legacy accounts upgrading from the one-time
+    /// `play_history_imported` flag, or if a previously stored cursor was corrupted into the
+    /// future (self-healing).
+    pub fn history_synced_ms(&self, user_uri: &str) -> Result<Option<i64>> {
+        let now_ms = Utc::now().timestamp_millis();
+        Ok(self
+            .get_setting_json::<i64>(&synced_ms_key(user_uri))?
+            .filter(|&ms| ms > 0 && ms <= now_ms.saturating_add(SETTLE_WINDOW_MS)))
+    }
+
+    /// Records a completed sync pass, advancing the synced-play cursor monotonically while
+    /// clamping out future timestamps and keeping the legacy flag populated.
+    pub fn mark_history_sync_complete(
+        &self,
+        user_uri: &str,
+        now_ms: i64,
+        newest_play_ms: i64,
+    ) -> Result<()> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let safe_newest = newest_play_ms.min(now_ms);
+        let prev_synced = self.history_synced_ms(user_uri)?;
+        let next_synced = prev_synced.map_or(safe_newest, |prev| prev.max(safe_newest));
+        self.set_setting_json(&done_key(user_uri), &now_ms)?;
+        self.set_setting_json(&synced_ms_key(user_uri), &next_synced)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Imports plays parsed from a local Spotify Extended Streaming History export in chunked
+    /// SQLite transactions (releasing the write lock every chunk so playback and UI reads stay
+    /// responsive even for 50k–200k plays).
+    ///
+    /// Uses an O(N log N) sorted merge (no O(N^2) shifts), respects intervening songs between
+    /// short plays, and revalidates inside each write transaction against any concurrent live
+    /// writes that arrived after the initial snapshot.
+    pub fn import_extended_history_plays(
+        &self,
+        user: &FriendUser,
+        mut plays: Vec<ExtendedHistoryPlay>,
+        mut report: ExtendedImportReport,
+    ) -> Result<ExtendedImportReport> {
+        const CHUNK_SIZE: usize = 2_000;
+
+        if plays.is_empty() {
+            return Ok(report);
+        }
+
+        #[derive(Clone, Copy)]
+        struct ExistingPlay {
+            played_at_ms: i64,
+            ended_at_ms: Option<i64>,
+            duration_ms: Option<i64>,
+            imported: bool,
+        }
+
+        // Snapshot existing plays + max event id for this user once for O(log N) dedupe.
+        let mut existing_by_track: HashMap<String, Vec<ExistingPlay>> = HashMap::new();
+        let mut timeline_all: Vec<(i64, String)> = Vec::new();
+        let mut snapshot_max_id: i64 = 0;
+        {
+            let mut stmt = self.conn.prepare(
+                "
+                SELECT e.id, t.track_uri, e.played_at_ms, e.ended_at_ms, t.duration_ms, e.imported
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                ORDER BY t.track_uri ASC, e.played_at_ms ASC
+                ",
+            )?;
+            let mut rows = stmt.query(params![user.uri])?;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                if id > snapshot_max_id {
+                    snapshot_max_id = id;
+                }
+                let track_uri: String = row.get(1)?;
+                let played_at_ms: i64 = row.get(2)?;
+                let ended_at_ms: Option<i64> = row.get(3)?;
+                let duration_ms: Option<i64> = row.get(4)?;
+                let imported: i64 = row.get(5)?;
+                timeline_all.push((played_at_ms, track_uri.clone()));
+                existing_by_track
+                    .entry(track_uri)
+                    .or_default()
+                    .push(ExistingPlay {
+                        played_at_ms,
+                        ended_at_ms,
+                        duration_ms,
+                        imported: imported != 0,
+                    });
+            }
+        }
+
+        // Build global timeline (existing + uploaded) so intervening songs separate quick replays.
+        for play in &plays {
+            timeline_all.push((play.played_at_ms, play.track_uri.clone()));
+        }
+        timeline_all.sort_by_key(|a| a.0);
+
+        fn has_other_track_in_timeline(
+            timeline: &[(i64, String)],
+            track_uri: &str,
+            earlier_ms: i64,
+            later_ms: i64,
+        ) -> bool {
+            let start = timeline.partition_point(|(ts, _)| *ts <= earlier_ms);
+            for (ts, uri) in &timeline[start..] {
+                if *ts >= later_ms {
+                    break;
+                }
+                if uri != track_uri {
+                    return true;
+                }
+            }
+            false
+        }
+
+        fn is_duplicate_of(
+            cand: &ExtendedHistoryPlay,
+            existing: &ExistingPlay,
+            timeline: &[(i64, String)],
+        ) -> bool {
+            let diff = (cand.played_at_ms - existing.played_at_ms).abs();
+            if diff <= JITTER_DEDUPE_MS {
+                return true;
+            }
+            let (earlier, later) = if existing.played_at_ms < cand.played_at_ms {
+                (existing.played_at_ms, cand.played_at_ms)
+            } else {
+                (cand.played_at_ms, existing.played_at_ms)
+            };
+            if !existing.imported {
+                // Compare against a live-recorded play: use real duration if known, else 60s.
+                let window = track_dedupe_window_ms(existing.duration_ms);
+                if diff <= window
+                    && !has_other_track_in_timeline(timeline, &cand.track_uri, earlier, later)
+                {
+                    return true;
+                }
+                // Check live play span (e.g. paused/resumed live play).
+                if let Some(end_ms) = existing.ended_at_ms
+                    && cand.played_at_ms >= existing.played_at_ms
+                    && cand.played_at_ms.saturating_add(LIVE_SPAN_TAIL_GUARD_MS) < end_ms
+                {
+                    return true;
+                }
+                existing.played_at_ms >= cand.played_at_ms
+                    && existing.played_at_ms.saturating_add(LIVE_SPAN_TAIL_GUARD_MS)
+                        < cand.ended_at_ms
+            } else {
+                let window = match existing.duration_ms.filter(|&d| d > 0) {
+                    Some(d) => track_dedupe_window_ms(Some(d)),
+                    None => {
+                        let existing_span = existing
+                            .ended_at_ms
+                            .map(|end| (end - existing.played_at_ms).max(0))
+                            .unwrap_or(0);
+                        let effective = existing_span.max(cand.listened_ms);
+                        track_dedupe_window_ms(Some(effective)).min(SAME_START_MS)
+                    }
+                };
+                diff <= window
+                    && !has_other_track_in_timeline(timeline, &cand.track_uri, earlier, later)
+            }
+        }
+
+        // Process chronologically per track using append-only per-track accepted vecs (O(N log N)).
+        plays.sort_by(|a, b| {
+            a.track_uri
+                .cmp(&b.track_uri)
+                .then_with(|| a.played_at_ms.cmp(&b.played_at_ms))
+        });
+
+        let mut accepted: Vec<ExtendedHistoryPlay> = Vec::with_capacity(plays.len());
+        let mut current_track = String::new();
+        let mut current_track_has_live = false;
+        let mut accepted_for_track: Vec<ExistingPlay> = Vec::new();
+
+        for play in plays {
+            if play.track_uri != current_track {
+                current_track.clone_from(&play.track_uri);
+                current_track_has_live = existing_by_track
+                    .get(&play.track_uri)
+                    .is_some_and(|list| list.iter().any(|e| !e.imported));
+                accepted_for_track.clear();
+            }
+
+            let mut dup = false;
+
+            // 1. Check against immutable pre-existing DB listens for this track via binary search.
+            // Use the live-play scan bound whenever the track has any live (`imported = 0`) row
+            // so an interleaved imported row never terminates the scan before an overlapping live play.
+            if let Some(existing_list) = existing_by_track.get(&play.track_uri) {
+                let max_lookback = if current_track_has_live {
+                    PAUSE_RESUME_MAX_MS
+                } else {
+                    SAME_START_MS
+                };
+                let max_lookahead = if current_track_has_live {
+                    play.listened_ms.max(PAUSE_RESUME_MAX_MS)
+                } else {
+                    SAME_START_MS
+                };
+
+                let pos = existing_list.partition_point(|e| e.played_at_ms < play.played_at_ms);
+                let mut back = pos;
+                while back > 0 {
+                    back -= 1;
+                    let prev = &existing_list[back];
+                    if is_duplicate_of(&play, prev, &timeline_all) {
+                        dup = true;
+                        break;
+                    }
+                    if play.played_at_ms - prev.played_at_ms > max_lookback {
+                        break;
+                    }
+                }
+                if !dup {
+                    for next in &existing_list[pos..] {
+                        if is_duplicate_of(&play, next, &timeline_all) {
+                            dup = true;
+                            break;
+                        }
+                        if next.played_at_ms - play.played_at_ms > max_lookahead {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // 2. Check against already-accepted entries from this same upload (sorted ASC -> O(1) tail scan).
+            if !dup {
+                for prev in accepted_for_track.iter().rev() {
+                    if is_duplicate_of(&play, prev, &timeline_all) {
+                        dup = true;
+                        break;
+                    }
+                    if play.played_at_ms - prev.played_at_ms > SAME_START_MS {
+                        break;
+                    }
+                }
+            }
+
+            if dup {
+                report.skipped_duplicates += 1;
+                continue;
+            }
+
+            accepted_for_track.push(ExistingPlay {
+                played_at_ms: play.played_at_ms,
+                ended_at_ms: Some(play.ended_at_ms),
+                duration_ms: None,
+                imported: true,
+            });
+            accepted.push(play);
+        }
+
+        if accepted.is_empty() {
+            return Ok(report);
+        }
+
+        // Sort accepted plays chronologically before writing in chunks so WAL locality is crisp.
+        accepted.sort_by_key(|p| p.played_at_ms);
+        let now_ms = Utc::now().timestamp_millis();
+        let mut concurrent_by_track: HashMap<String, Vec<ExistingPlay>> = HashMap::new();
+        let mut last_checked_id = snapshot_max_id;
+
+        for chunk in accepted.chunks(CHUNK_SIZE) {
+            let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+            let user_id = upsert_user_conn(&tx, &user.uri, &user.name)?;
+
+            // Revalidate inside the write transaction against any concurrent live plays or
+            // background syncs that committed after the initial snapshot.
+            {
+                let mut stmt = tx.prepare_cached(
+                    "
+                    SELECT e.id, t.track_uri, e.played_at_ms, e.ended_at_ms, t.duration_ms, e.imported
+                    FROM listen_events e
+                    JOIN tracks t ON t.id = e.track_id
+                    WHERE e.user_id = ?1 AND e.id > ?2
+                    ORDER BY e.id ASC
+                    ",
+                )?;
+                let mut rows = stmt.query(params![user_id, last_checked_id])?;
+                while let Some(row) = rows.next()? {
+                    let id: i64 = row.get(0)?;
+                    if id > last_checked_id {
+                        last_checked_id = id;
+                    }
+                    let track_uri: String = row.get(1)?;
+                    let played_at_ms: i64 = row.get(2)?;
+                    let ended_at_ms: Option<i64> = row.get(3)?;
+                    let duration_ms: Option<i64> = row.get(4)?;
+                    let imported: i64 = row.get(5)?;
+                    concurrent_by_track
+                        .entry(track_uri)
+                        .or_default()
+                        .push(ExistingPlay {
+                            played_at_ms,
+                            ended_at_ms,
+                            duration_ms,
+                            imported: imported != 0,
+                        });
+                }
+            }
+
+            let mut track_ids: HashMap<&str, i64> = HashMap::with_capacity(chunk.len());
+
+            for play in chunk {
+                if let Some(fresh) = concurrent_by_track.get(&play.track_uri)
+                    && fresh
+                        .iter()
+                        .any(|e| is_duplicate_of(play, e, &timeline_all))
+                {
+                    report.skipped_duplicates += 1;
+                    continue;
+                }
+
+                let track_id = if let Some(&id) = track_ids.get(play.track_uri.as_str()) {
+                    id
+                } else {
+                    let id = upsert_extended_track_conn(
+                        &tx,
+                        &play.track_uri,
+                        &play.track_name,
+                        &play.artist_name,
+                        play.album_name.as_deref(),
+                    )?;
+                    track_ids.insert(play.track_uri.as_str(), id);
+                    id
+                };
+
+                let was_skipped_val = play.was_skipped.map(|b| if b { 1i64 } else { 0i64 });
+                let rows = tx
+                    .prepare_cached(
+                        "
+                        INSERT OR IGNORE INTO listen_events (
+                            played_at_ms, logged_at_ms,
+                            user_id, track_id, context_id,
+                            popularity, is_playing_seen,
+                            ended_at_ms, listened_ms, was_skipped,
+                            inferred_repeat, imported
+                        ) VALUES (?1, ?2, ?3, ?4, NULL, NULL, 0, ?5, ?6, ?7, 0, 1)
+                        ",
+                    )?
+                    .execute(params![
+                        play.played_at_ms,
+                        now_ms,
+                        user_id,
+                        track_id,
+                        play.ended_at_ms,
+                        play.listened_ms,
+                        was_skipped_val,
+                    ])?;
+                if rows > 0 {
+                    report.imported += 1;
+                } else {
+                    report.skipped_duplicates += 1;
+                }
+            }
+
+            // Advance last_checked_id past rows we just inserted so the next chunk only sees
+            // external concurrent writers.
+            let max_id_now: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM listen_events WHERE user_id = ?1",
+                params![user_id],
+                |row| row.get(0),
+            )?;
+            if max_id_now > last_checked_id {
+                last_checked_id = max_id_now;
+            }
+
+            tx.commit()?;
+        }
+
+        // Reset metadata enrichment cursor so the background worker picks up newly imported tracks.
+        if report.imported > 0 {
+            let _ = self.reset_track_enrich_cursor();
+        }
+
+        Ok(report)
+    }
+
+    pub fn track_enrich_cursor(&self) -> Result<i64> {
+        Ok(self
+            .get_setting_json::<i64>(TRACK_ENRICH_CURSOR_KEY)?
+            .unwrap_or(0)
+            .max(0))
+    }
+
+    pub fn set_track_enrich_cursor(&self, cursor_id: i64) -> Result<()> {
+        self.set_setting_json(TRACK_ENRICH_CURSOR_KEY, &cursor_id.max(0))
+    }
+
+    pub fn reset_track_enrich_cursor(&self) -> Result<()> {
+        self.set_setting_json(TRACK_ENRICH_CURSOR_KEY, &0i64)
+    }
+
+    /// Keyset-paginated track URIs missing Spotify metadata (`artist_uri`, `cover_url`, or
+    /// `duration_ms`), prioritizing missing `artist_uri` and advancing deterministically by `id`
+    /// so tracks permanently lacking artwork never stall enrichment for 20k+ track imports.
+    pub fn tracks_missing_metadata_after(
+        &self,
+        after_id: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "
+            SELECT t.id, t.track_uri
+            FROM tracks t
+            WHERE t.id > ?1
+              AND t.item_type = 'track'
+              AND t.track_uri LIKE 'spotify:track:%'
+              AND (
+                    t.artist_uri IS NULL OR t.artist_uri = ''
+                 OR t.cover_url IS NULL OR t.cover_url = ''
+                 OR t.duration_ms IS NULL OR t.duration_ms <= 0
+              )
+            ORDER BY t.id ASC
+            LIMIT ?2
+            ",
+        )?;
+        let rows = stmt.query_map(params![after_id, limit as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Enriches existing `tracks` rows with Spotify-verified metadata without ever overwriting
+    /// real names/durations with placeholders (`track_uri`, `"Unknown Artist"`, or `<= 0` ms).
+    pub fn update_track_metadata_batch(
+        &self,
+        tracks: &HashMap<String, FriendTrack>,
+    ) -> Result<usize> {
+        if tracks.is_empty() {
+            return Ok(0);
+        }
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let mut updated = 0usize;
+        for track in tracks.values() {
+            let clean_name = {
+                let n = track.name.trim();
+                (!n.is_empty() && n != track.uri).then_some(n)
+            };
+            let all_artists = if !track.artists.is_empty() {
+                track
+                    .artists
+                    .iter()
+                    .map(|a| a.name.trim())
+                    .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                track
+                    .artist
+                    .as_ref()
+                    .map(|a| a.name.trim())
+                    .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let artist_name = track
+                .artist
+                .as_ref()
+                .map(|a| a.name.trim())
+                .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                .or_else(|| {
+                    track
+                        .artists
+                        .first()
+                        .map(|a| a.name.trim())
+                        .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                });
+            let artist_uri = track
+                .artist
+                .as_ref()
+                .map(|a| a.uri.trim())
+                .filter(|s| s.starts_with("spotify:artist:"))
+                .or_else(|| {
+                    track
+                        .artists
+                        .first()
+                        .map(|a| a.uri.trim())
+                        .filter(|s| s.starts_with("spotify:artist:"))
+                });
+            let album_name = track
+                .album
+                .as_ref()
+                .map(|a| a.name.trim())
+                .filter(|s| !s.is_empty());
+            let album_uri = track
+                .album
+                .as_ref()
+                .map(|a| a.uri.trim())
+                .filter(|s| s.starts_with("spotify:album:"));
+            let duration_ms = track.duration_ms.filter(|&d| d > 0);
+            let explicit_val = track.explicit.map(|b| if b { 1i64 } else { 0i64 });
+            let cover_url = track
+                .cover_url
+                .as_deref()
+                .or(track.image_url.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let all_artists_opt = (!all_artists.is_empty()).then_some(all_artists.as_str());
+
+            let changed = tx
+                .prepare_cached(
+                    "
+                    UPDATE tracks SET
+                        track_name = COALESCE(?2, track_name),
+                        artist_name = COALESCE(?3, artist_name),
+                        artist_uri = COALESCE(?4, artist_uri),
+                        album_name = COALESCE(?5, album_name),
+                        album_uri = COALESCE(?6, album_uri),
+                        all_artists = COALESCE(?7, all_artists),
+                        duration_ms = COALESCE(?8, duration_ms),
+                        explicit = COALESCE(?9, explicit),
+                        track_number = COALESCE(?10, track_number),
+                        disc_number = COALESCE(?11, disc_number),
+                        isrc = COALESCE(NULLIF(?12, ''), isrc),
+                        album_type = COALESCE(NULLIF(?13, ''), album_type),
+                        release_date = COALESCE(NULLIF(?14, ''), release_date),
+                        album_label = COALESCE(NULLIF(?15, ''), album_label),
+                        cover_url = COALESCE(?16, cover_url)
+                    WHERE track_uri = ?1
+                    ",
+                )?
+                .execute(params![
+                    track.uri,
+                    clean_name,
+                    artist_name,
+                    artist_uri,
+                    album_name,
+                    album_uri,
+                    all_artists_opt,
+                    duration_ms,
+                    explicit_val,
+                    track.track_number,
+                    track.disc_number,
+                    track.isrc.as_deref(),
+                    track.album_type.as_deref(),
+                    track.release_date.as_deref(),
+                    track.album_label.as_deref(),
+                    cover_url,
+                ])?;
+            if changed > 0 {
+                updated += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
+}
+
+/// Inserts a track from Extended Streaming History without ever overwriting richer existing
+/// Spotify-verified fields on conflict.
+fn upsert_extended_track_conn(
+    conn: &rusqlite::Connection,
+    track_uri: &str,
+    track_name: &str,
+    artist_name: &str,
+    album_name: Option<&str>,
+) -> Result<i64> {
+    let mut stmt = conn.prepare_cached(
+        "
+        INSERT INTO tracks (
+            track_uri, track_name, artist_name, album_name, item_type, all_artists
+        ) VALUES (?1, ?2, ?3, ?4, 'track', ?3)
+        ON CONFLICT(track_uri) DO UPDATE SET
+            track_name = COALESCE(NULLIF(tracks.track_name, ''), excluded.track_name),
+            artist_name = CASE
+                WHEN tracks.artist_name IS NULL OR tracks.artist_name = '' OR tracks.artist_name = 'Unknown Artist'
+                THEN excluded.artist_name
+                ELSE tracks.artist_name
+            END,
+            album_name = COALESCE(NULLIF(tracks.album_name, ''), excluded.album_name),
+            all_artists = COALESCE(NULLIF(tracks.all_artists, ''), excluded.all_artists)
+        RETURNING id
+        ",
+    )?;
+    let id: i64 = stmt.query_row(params![track_uri, track_name, artist_name, album_name], |row| {
+        row.get(0)
+    })?;
+    Ok(id)
 }
 
 #[cfg(test)]
@@ -438,13 +1285,157 @@ mod tests {
     }
 
     #[test]
-    fn the_time_bside_recorded_itself_is_left_alone() {
+    fn gaps_after_live_recording_are_filled_without_touching_live_plays() {
         let db = temp_db();
-        db.insert_listen(&live("b", T0)).expect("live play");
+        let mut live_b = live("b", T0);
+        live_b.track.context = Some(TrackContext {
+            uri: "spotify:playlist:1".to_string(),
+            name: "Late Night".to_string(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: Some("Mira".to_string()),
+            is_private: false,
+            image_url: None,
+        });
+        db.insert_listen(&live_b).expect("live play");
+        db.finalize_play(
+            &me().uri,
+            &uri("b"),
+            T0,
+            T0 + 40_000,
+            Some(SONG),
+            true,
+        )
+        .expect("finalize live play");
 
-        import(&db, &[("d", T0 + 20 * MINUTE), ("c", T0 + 10 * MINUTE), ("a", T0 - 5 * MINUTE)]);
+        // History includes a pre-bside play (a), the live play itself (b, drifted 800ms),
+        // and two plays made on phone while bside was closed (c, d).
+        let added = import(
+            &db,
+            &[
+                ("d", T0 + 20 * MINUTE),
+                ("c", T0 + 10 * MINUTE),
+                ("b", T0 + 800),
+                ("a", T0 - 5 * MINUTE),
+            ],
+        );
 
-        assert_eq!(songs(&db), vec![song("a", T0 - 5 * MINUTE, true), song("b", T0, false)]);
+        assert_eq!(added, 3);
+        assert_eq!(
+            songs(&db),
+            vec![
+                song("a", T0 - 5 * MINUTE, true),
+                song("b", T0, false),
+                song("c", T0 + 10 * MINUTE, true),
+                song("d", T0 + 20 * MINUTE, true),
+            ]
+        );
+        // Live play retains its richer fields untouched.
+        let live_row = stored(&db)
+            .into_iter()
+            .find(|r| r.track_uri == uri("b"))
+            .unwrap();
+        assert!(!live_row.imported);
+        assert_eq!(live_row.listened_ms, Some(40_000));
+        assert_eq!(live_row.was_skipped, Some(true));
+        assert_eq!(live_row.context_uri.as_deref(), Some("spotify:playlist:1"));
+    }
+
+    #[test]
+    fn gaps_between_two_live_sessions_are_filled_cleanly() {
+        let db = temp_db();
+        db.insert_listen(&live("a", T0)).expect("live a");
+        db.insert_listen(&live("d", T0 + 30 * MINUTE)).expect("live d");
+
+        let added = import(
+            &db,
+            &[
+                ("d", T0 + 30 * MINUTE - 600),
+                ("c", T0 + 20 * MINUTE),
+                ("b", T0 + 10 * MINUTE),
+                ("a", T0 + 400),
+            ],
+        );
+
+        assert_eq!(added, 2);
+        assert_eq!(
+            songs(&db),
+            vec![
+                song("a", T0, false),
+                song("b", T0 + 10 * MINUTE, true),
+                song("c", T0 + 20 * MINUTE, true),
+                song("d", T0 + 30 * MINUTE, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn short_track_back_to_back_repeats_are_kept() {
+        let db = temp_db();
+        let mut tracks = known_tracks();
+        let mut short = track("a");
+        short.duration_ms = Some(45_000);
+        tracks.insert(uri("a"), short);
+
+        let added = db
+            .import_history_plays(
+                &me(),
+                &history(&[("a", T0 + 45_000), ("a", T0)]),
+                None,
+                &tracks,
+            )
+            .expect("import");
+
+        assert_eq!(added, 2);
+        assert_eq!(
+            songs(&db),
+            vec![song("a", T0, true), song("a", T0 + 45_000, true)]
+        );
+    }
+
+    #[test]
+    fn live_play_spanning_a_pause_is_not_duplicated_by_mid_span_history_entry() {
+        let db = temp_db();
+        db.insert_listen(&live("b", T0)).expect("live b");
+        // Live play started at T0, paused 10 minutes, resumed, and ended at T0 + 13m.
+        db.finalize_play_with_listened(
+            &me().uri,
+            &uri("b"),
+            T0,
+            T0 + 13 * MINUTE,
+            SONG,
+            Some(SONG),
+            false,
+        )
+        .expect("finalize");
+
+        // History entry at T0 + 10m falls strictly inside the live play's span.
+        let added = import(&db, &[("b", T0 + 10 * MINUTE)]);
+        assert_eq!(added, 0);
+        assert_eq!(songs(&db), vec![song("b", T0, false)]);
+    }
+
+    #[test]
+    fn sync_cursor_advances_monotonically_and_upgrades_legacy_flag() {
+        let db = temp_db();
+        // Legacy user had only play_history_imported set.
+        db.mark_history_import_done("spotify:user:me", T0).expect("legacy mark");
+        assert!(db.history_import_done("spotify:user:me").expect("done"));
+        assert_eq!(db.history_synced_ms("spotify:user:me").expect("cursor"), None);
+
+        db.mark_history_sync_complete("spotify:user:me", T0 + 1000, T0 + 500)
+            .expect("complete 1");
+        assert_eq!(
+            db.history_synced_ms("spotify:user:me").expect("cursor"),
+            Some(T0 + 500)
+        );
+        // Never rewinds.
+        db.mark_history_sync_complete("spotify:user:me", T0 + 2000, T0 + 100)
+            .expect("complete 2");
+        assert_eq!(
+            db.history_synced_ms("spotify:user:me").expect("cursor"),
+            Some(T0 + 500)
+        );
     }
 
     #[test]
@@ -607,5 +1598,453 @@ mod tests {
             .query_row("SELECT imported FROM listens", [], |row| row.get(0))
             .expect("column in the view");
         assert_eq!(in_view, 0);
+    }
+
+    #[test]
+    fn extended_history_import_is_idempotent_preserves_live_plays_and_keeps_repeats() {
+        let db = temp_db();
+        // Existing live play with rich metadata.
+        let mut live_b = live("b", T0 + 10 * MINUTE);
+        live_b.track.cover_url = Some("https://i.scdn.co/image/realcover".to_string());
+        live_b.track.context = Some(TrackContext {
+            uri: "spotify:playlist:fav".to_string(),
+            name: "Favorites".to_string(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: Some("Mira".to_string()),
+            is_private: false,
+            image_url: None,
+        });
+        db.insert_listen(&live_b).expect("live play");
+        db.finalize_play(
+            &me().uri,
+            &uri("b"),
+            T0 + 10 * MINUTE,
+            T0 + 10 * MINUTE + SONG,
+            Some(SONG),
+            false,
+        )
+        .expect("finalize");
+
+        let plays = vec![
+            // Earlier play of "a"
+            ExtendedHistoryPlay {
+                track_uri: uri("a"),
+                track_name: "Song a".to_string(),
+                artist_name: "Artist".to_string(),
+                album_name: Some("Album A".to_string()),
+                played_at_ms: T0,
+                ended_at_ms: T0 + SONG,
+                listened_ms: SONG,
+                was_skipped: Some(false),
+            },
+            // Back-to-back repeat of short track "s" (45s each)
+            ExtendedHistoryPlay {
+                track_uri: uri("s"),
+                track_name: "Short Interlude".to_string(),
+                artist_name: "Artist".to_string(),
+                album_name: None,
+                played_at_ms: T0 + 4 * MINUTE,
+                ended_at_ms: T0 + 4 * MINUTE + 45_000,
+                listened_ms: 45_000,
+                was_skipped: Some(false),
+            },
+            ExtendedHistoryPlay {
+                track_uri: uri("s"),
+                track_name: "Short Interlude".to_string(),
+                artist_name: "Artist".to_string(),
+                album_name: None,
+                played_at_ms: T0 + 4 * MINUTE + 45_000,
+                ended_at_ms: T0 + 4 * MINUTE + 90_000,
+                listened_ms: 45_000,
+                was_skipped: Some(false),
+            },
+            // Overlapping live play "b" with 2s drift -> must be deduplicated, live preserved
+            ExtendedHistoryPlay {
+                track_uri: uri("b"),
+                track_name: "Song b".to_string(),
+                artist_name: "Artist".to_string(),
+                album_name: None,
+                played_at_ms: T0 + 10 * MINUTE + 2_000,
+                ended_at_ms: T0 + 10 * MINUTE + 2_000 + SONG,
+                listened_ms: SONG,
+                was_skipped: Some(true),
+            },
+            // Duplicate within the same upload batch
+            ExtendedHistoryPlay {
+                track_uri: uri("a"),
+                track_name: "Song a".to_string(),
+                artist_name: "Artist".to_string(),
+                album_name: Some("Album A".to_string()),
+                played_at_ms: T0 + 1_000,
+                ended_at_ms: T0 + 1_000 + SONG,
+                listened_ms: SONG,
+                was_skipped: Some(false),
+            },
+        ];
+
+        let first = db
+            .import_extended_history_plays(&me(), plays.clone(), ExtendedImportReport::default())
+            .expect("first import");
+        assert_eq!(first.imported, 3);
+        assert_eq!(first.skipped_duplicates, 2);
+
+        // Live play metadata & cover must remain untouched.
+        let live_row = stored(&db)
+            .into_iter()
+            .find(|r| r.track_uri == uri("b"))
+            .unwrap();
+        assert!(!live_row.imported);
+        assert_eq!(live_row.was_skipped, Some(false));
+        assert_eq!(live_row.context_uri.as_deref(), Some("spotify:playlist:fav"));
+        assert_eq!(
+            live_row.cover_url.as_deref(),
+            Some("https://i.scdn.co/image/realcover")
+        );
+
+        // Re-importing the exact same batch adds 0 duplicates (100% idempotent).
+        let second = db
+            .import_extended_history_plays(&me(), plays, ExtendedImportReport::default())
+            .expect("second import");
+        assert_eq!(second.imported, 0);
+        assert_eq!(second.skipped_duplicates, 5);
+    }
+
+    #[test]
+    fn extended_history_handles_large_chunked_batch_smoothly() {
+        let db = temp_db();
+        let count = 5_000usize;
+        let plays: Vec<ExtendedHistoryPlay> = (0..count)
+            .map(|i| {
+                let start = T0 - (count as i64 - i as i64) * 4 * MINUTE;
+                ExtendedHistoryPlay {
+                    track_uri: format!("spotify:track:{:022}", i % 250),
+                    track_name: format!("Track {}", i % 250),
+                    artist_name: format!("Artist {}", i % 50),
+                    album_name: Some(format!("Album {}", i % 80)),
+                    played_at_ms: start,
+                    ended_at_ms: start + SONG,
+                    listened_ms: SONG,
+                    was_skipped: Some(false),
+                }
+            })
+            .collect();
+
+        let report = db
+            .import_extended_history_plays(&me(), plays.clone(), ExtendedImportReport::default())
+            .expect("chunked import");
+        assert_eq!(report.imported, count);
+        assert_eq!(report.skipped_duplicates, 0);
+
+        let rerun = db
+            .import_extended_history_plays(&me(), plays, ExtendedImportReport::default())
+            .expect("idempotent rerun");
+        assert_eq!(rerun.imported, 0);
+        assert_eq!(rerun.skipped_duplicates, count);
+    }
+
+    #[test]
+    fn intervening_song_separates_quick_replays_of_same_track() {
+        let db = temp_db();
+        // A (40s) -> B (40s) -> A (40s): starts of A are 80s apart (< 85% of 3m),
+        // but B clearly intervened, so both plays of A must be kept.
+        let added = import(&db, &[("a", T0 + 80_000), ("b", T0 + 40_000), ("a", T0)]);
+        assert_eq!(added, 3);
+        assert_eq!(
+            songs(&db),
+            vec![
+                song("a", T0, true),
+                song("b", T0 + 40_000, true),
+                song("a", T0 + 80_000, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn unsettled_newest_play_is_deferred_until_settled() {
+        let db = temp_db();
+        let just_now = Utc::now().timestamp_millis() - 5_000;
+        let added = import(&db, &[("a", just_now)]);
+        assert_eq!(added, 0, "brand-new newest revision waits to settle");
+    }
+
+    #[test]
+    fn running_tracker_replaces_provisional_imported_stub_with_live_play() {
+        let db = temp_db();
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+        // Tracker already has an active song "a".
+        tracker.process_activity(&db, live("a", T0), T0);
+        // Background sync imports "b" slightly before tracker observes the transition.
+        import(&db, &[("b", T0 + SONG)]);
+
+        // Now live tracker observes "b" starting 1.5s later with playlist context.
+        let mut live_b = live("b", T0 + SONG + 1_500);
+        live_b.track.context = Some(TrackContext {
+            uri: "spotify:playlist:live".to_string(),
+            name: "Live List".to_string(),
+            index: None,
+            context_type: "playlist".to_string(),
+            owner: None,
+            is_private: false,
+            image_url: None,
+        });
+        tracker.process_activity(&db, live_b, T0 + SONG + 2_000);
+
+        let b_rows: Vec<_> = stored(&db)
+            .into_iter()
+            .filter(|r| r.track_uri == uri("b"))
+            .collect();
+        assert_eq!(b_rows.len(), 1, "no duplicate when live play overtakes imported stub");
+        assert!(!b_rows[0].imported);
+        assert_eq!(b_rows[0].context_uri.as_deref(), Some("spotify:playlist:live"));
+    }
+
+    #[test]
+    fn enrichment_never_overwrites_real_names_or_duration_with_placeholders() {
+        let db = temp_db();
+        let plays = vec![ExtendedHistoryPlay {
+            track_uri: uri("a"),
+            track_name: "Real Song Title".to_string(),
+            artist_name: "Real Artist".to_string(),
+            album_name: Some("Real Album".to_string()),
+            played_at_ms: T0,
+            ended_at_ms: T0 + SONG,
+            listened_ms: SONG,
+            was_skipped: Some(false),
+        }];
+        db.import_extended_history_plays(&me(), plays, ExtendedImportReport::default())
+            .expect("import");
+
+        // Partial/placeholder metadata update (title == uri, artist == Unknown Artist, duration == 0)
+        // must NOT clobber real strings while still filling valid artist_uri and cover_url.
+        let mut placeholder = track("a");
+        placeholder.name = uri("a");
+        placeholder.artist = Some(NamedUri {
+            uri: "spotify:artist:1111111111111111111111".to_string(),
+            name: "Unknown Artist".to_string(),
+        });
+        placeholder.artists = placeholder.artist.clone().into_iter().collect();
+        placeholder.duration_ms = Some(0);
+        placeholder.cover_url = Some("https://i.scdn.co/image/cover".to_string());
+
+        let mut map = HashMap::new();
+        map.insert(uri("a"), placeholder);
+        db.update_track_metadata_batch(&map).expect("enrich");
+
+        let row = &stored(&db)[0];
+        assert_eq!(row.track_name, "Real Song Title");
+        assert_eq!(row.artist_name, "Real Artist");
+        assert_eq!(row.duration_ms, None);
+        assert_eq!(
+            row.artist_uri.as_deref(),
+            Some("spotify:artist:1111111111111111111111")
+        );
+        assert_eq!(row.cover_url.as_deref(), Some("https://i.scdn.co/image/cover"));
+    }
+
+    #[test]
+    fn poisoned_future_sync_cursor_self_heals() {
+        let db = temp_db();
+        let future = Utc::now().timestamp_millis() + 7 * 24 * 60 * 60 * 1000;
+        db.set_setting_json(&synced_ms_key(&me().uri), &future)
+            .expect("poison");
+        assert_eq!(
+            db.history_synced_ms(&me().uri).expect("read"),
+            None,
+            "future cursor must self-heal to None"
+        );
+    }
+
+    #[test]
+    fn single_track_heavy_backfill_merges_cleanly_across_chunks() {
+        let db = temp_db();
+        // Seed 500 newer plays of the same track, then import 3,000 older plays + 100 overlapping.
+        let base = T0 - 20_000 * MINUTE;
+        let existing: Vec<ExtendedHistoryPlay> = (0..500)
+            .map(|i| {
+                let ts = base + (3_000 + i) * 5 * MINUTE;
+                ExtendedHistoryPlay {
+                    track_uri: uri("a"),
+                    track_name: "Repeat Song".to_string(),
+                    artist_name: "Repeat Artist".to_string(),
+                    album_name: Some("Album".to_string()),
+                    played_at_ms: ts,
+                    ended_at_ms: ts + SONG,
+                    listened_ms: SONG,
+                    was_skipped: Some(false),
+                }
+            })
+            .collect();
+        let first = db
+            .import_extended_history_plays(&me(), existing, ExtendedImportReport::default())
+            .expect("seed existing");
+        assert_eq!(first.imported, 500);
+
+        let backfill: Vec<ExtendedHistoryPlay> = (0..3_100)
+            .map(|i| {
+                let ts = base + i * 5 * MINUTE;
+                ExtendedHistoryPlay {
+                    track_uri: uri("a"),
+                    track_name: "Repeat Song".to_string(),
+                    artist_name: "Repeat Artist".to_string(),
+                    album_name: Some("Album".to_string()),
+                    played_at_ms: ts,
+                    ended_at_ms: ts + SONG,
+                    listened_ms: SONG,
+                    was_skipped: Some(false),
+                }
+            })
+            .collect();
+        let second = db
+            .import_extended_history_plays(&me(), backfill, ExtendedImportReport::default())
+            .expect("backfill");
+        assert_eq!(second.imported, 3_000);
+        assert_eq!(second.skipped_duplicates, 100);
+        assert_eq!(stored(&db).len(), 3_500);
+    }
+
+    #[test]
+    fn short_track_back_to_back_live_play_preserves_earlier_imported_play() {
+        let db = temp_db();
+        // 45-second interlude imported at T0; live tracker then observes a back-to-back repeat
+        // at T0 + 45s. Clamped dedupe window is 30s, so the T0 imported play MUST be kept.
+        let mut short_track = track("short");
+        short_track.duration_ms = Some(45_000);
+        let mut tracks_map = HashMap::new();
+        tracks_map.insert(short_track.uri.clone(), short_track.clone());
+        db.import_history_plays(
+            &me(),
+            &[HistoryPlay {
+                uri: short_track.uri.clone(),
+                started_at_ms: T0,
+            }],
+            None,
+            &tracks_map,
+        )
+        .expect("import short");
+
+        let live_repeat = FriendActivity {
+            timestamp: T0 + 45_000,
+            playing: true,
+            user: me(),
+            track: short_track,
+        };
+        let inserted = db
+            .insert_live_listen_replacing_imported(&live_repeat)
+            .expect("insert live repeat");
+        assert!(inserted);
+
+        assert_eq!(
+            songs(&db),
+            vec![
+                song("short", T0, true),
+                song("short", T0 + 45_000, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn intervening_song_preserves_earlier_imported_play_on_live_replay() {
+        let db = temp_db();
+        // Track A imported at T0, Track B imported at T0 + 35s, then Track A played live at
+        // T0 + 55s (within 60s of T0, but separated by Track B). Both A plays MUST survive.
+        import(&db, &[("b", T0 + 35_000), ("a", T0)]);
+
+        let mut tracker = PlayTracker::new(Vec::new(), 0, 25_000);
+        tracker.process_activity(&db, live("a", T0 + 55_000), T0 + 56_000);
+
+        assert_eq!(
+            songs(&db),
+            vec![
+                song("a", T0, true),
+                song("b", T0 + 35_000, true),
+                song("a", T0 + 55_000, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn settle_play_before_does_not_overwrite_imported_play_was_skipped() {
+        let db = temp_db();
+        // Imported legacy endsong play has listened_ms set (40s < half of 3m) and was_skipped = None.
+        let plays = vec![ExtendedHistoryPlay {
+            track_uri: uri("a"),
+            track_name: "Song A".to_string(),
+            artist_name: "Artist".to_string(),
+            album_name: Some("Album".to_string()),
+            played_at_ms: T0,
+            ended_at_ms: T0 + 40_000,
+            listened_ms: 40_000,
+            was_skipped: None,
+        }];
+        db.import_extended_history_plays(&me(), plays, ExtendedImportReport::default())
+            .expect("import");
+        // Enrich duration_ms >= 30_000 so settle_play_before would otherwise consider it.
+        let mut map = HashMap::new();
+        map.insert(uri("a"), track("a"));
+        db.update_track_metadata_batch(&map).expect("enrich");
+
+        db.settle_play_before(&me().uri, T0 + 5 * MINUTE)
+            .expect("settle");
+
+        let row = &stored(&db)[0];
+        assert!(row.imported);
+        assert_eq!(row.listened_ms, Some(40_000));
+        assert_eq!(
+            row.was_skipped, None,
+            "settle_play_before must never synthesize was_skipped on imported plays"
+        );
+    }
+
+    #[test]
+    fn extended_import_detects_overlapping_live_play_past_interleaved_imported_row() {
+        let db = temp_db();
+        // Live play starts at T0 and spans 10 minutes (paused & resumed) until T0 + 10 min.
+        db.insert_listen(&live("a", T0)).expect("live play");
+        db.finalize_play(
+            &me().uri,
+            &uri("a"),
+            T0,
+            T0 + 10 * MINUTE,
+            Some(SONG),
+            false,
+        )
+        .expect("finalize live span");
+
+        // An earlier imported row exists at T0 + 2 min (outside 60s of candidate at T0 + 5 min),
+        // sitting between the live play at T0 and the candidate at T0 + 5 min.
+        let seed_imported = db
+            .insert_listen(&FriendActivity {
+                timestamp: T0 + 2 * MINUTE,
+                playing: false,
+                user: me(),
+                track: track("a"),
+            })
+            .expect("seed");
+        assert!(seed_imported);
+        db.conn
+            .execute(
+                "UPDATE listen_events SET imported = 1 WHERE played_at_ms = ?1",
+                params![T0 + 2 * MINUTE],
+            )
+            .expect("mark imported");
+
+        // Candidate at T0 + 5 min falls strictly inside the live play's [T0, T0 + 10 min) span.
+        // The interleaved imported row at T0 + 2 min must NOT stop the scan before reaching T0.
+        let plays = vec![ExtendedHistoryPlay {
+            track_uri: uri("a"),
+            track_name: "Song a".to_string(),
+            artist_name: "Artist".to_string(),
+            album_name: Some("Album".to_string()),
+            played_at_ms: T0 + 5 * MINUTE,
+            ended_at_ms: T0 + 5 * MINUTE + SONG,
+            listened_ms: SONG,
+            was_skipped: Some(false),
+        }];
+        let report = db
+            .import_extended_history_plays(&me(), plays, ExtendedImportReport::default())
+            .expect("import");
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.skipped_duplicates, 1);
     }
 }

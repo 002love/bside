@@ -332,7 +332,11 @@ impl Database {
         played_at_ms: i64,
         window_ms: i64,
     ) -> Result<bool> {
-        let found: bool = self
+        use rusqlite::OptionalExtension;
+        let w = window_ms.unsigned_abs().min(i64::MAX as u64) as i64;
+        let lo = played_at_ms.saturating_sub(w);
+        let hi = played_at_ms.saturating_add(w);
+        let found: Option<i64> = self
             .conn
             .query_row(
                 "
@@ -340,14 +344,14 @@ impl Database {
                 FROM listen_events
                 WHERE user_id = (SELECT id FROM users WHERE user_uri = ?1)
                   AND track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
-                  AND ABS(played_at_ms - ?3) <= ?4
+                  AND played_at_ms BETWEEN ?3 AND ?4
                 LIMIT 1
                 ",
-                params![user_uri, track_uri, played_at_ms, window_ms.abs()],
-                |_| Ok(true),
+                params![user_uri, track_uri, lo, hi],
+                |row| row.get(0),
             )
-            .unwrap_or(false);
-        Ok(found)
+            .optional()?;
+        Ok(found.is_some())
     }
 
     #[allow(dead_code)]
@@ -482,6 +486,7 @@ impl Database {
                 FROM tracks t
                 WHERE t.id = listen_events.track_id
                   AND t.duration_ms >= 30000
+                  AND listen_events.imported = 0
                   AND listen_events.was_skipped IS NULL
                   AND listen_events.listened_ms IS NOT NULL
                   AND listen_events.id = (

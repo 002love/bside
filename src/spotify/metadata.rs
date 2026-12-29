@@ -106,25 +106,53 @@ fn format_album_type(album_type: Option<EnumOrUnknown<ProtoAlbumType>>) -> Optio
     }
 }
 
+/// Result of a batched `TRACK_V4` / `EPISODE_V4` metadata lookup.
+#[derive(Default)]
+pub(super) struct ItemsMetadataOutcome {
+    pub(super) items: HashMap<String, ItemMetadata>,
+    /// True if any provider error, transient item error (429/401/403/5xx), missing extension
+    /// array, or malformed protobuf occurred. Definitive missing items (`204`/`404`/`410` or
+    /// omitted from a healthy extension array) do NOT mark the batch incomplete.
+    pub(super) incomplete: bool,
+    /// True when Spotify explicitly returned `429 Too Many Requests`.
+    pub(super) rate_limited: bool,
+}
+
 pub(super) async fn fetch_items_metadata(
     session: &Session,
     entity_uris: &[String],
 ) -> Result<HashMap<String, ItemMetadata>> {
+    Ok(fetch_items_metadata_checked(session, entity_uris)
+        .await?
+        .items)
+}
+
+/// Fetches batched `TRACK_V4` / `EPISODE_V4` metadata and distinguishes definitive omissions
+/// (`204`/`404`/`410` or omitted in a healthy response) from transient failures (`429`/`5xx`/
+/// `401`/`403`/missing extension array/corrupt protobuf).
+pub(super) async fn fetch_items_metadata_checked(
+    session: &Session,
+    entity_uris: &[String],
+) -> Result<ItemsMetadataOutcome> {
     if entity_uris.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(ItemsMetadataOutcome::default());
     }
 
     let unique: BTreeSet<&String> = entity_uris.iter().collect();
+    let mut requested_track = false;
+    let mut requested_episode = false;
     let entity_request: Vec<EntityRequest> = unique
-        .into_iter()
+        .iter()
         .map(|uri| {
             let kind = if uri.starts_with("spotify:episode:") {
+                requested_episode = true;
                 ExtensionKind::EPISODE_V4
             } else {
+                requested_track = true;
                 ExtensionKind::TRACK_V4
             };
             EntityRequest {
-                entity_uri: uri.clone(),
+                entity_uri: (*uri).clone(),
                 query: vec![ExtensionQuery {
                     extension_kind: EnumOrUnknown::new(kind),
                     ..Default::default()
@@ -139,44 +167,91 @@ pub(super) async fn fetch_items_metadata(
         ..Default::default()
     };
 
-    let resp = session
-        .spclient()
-        .get_extended_metadata(req)
-        .await
-        .map_err(|e| anyhow!("Failed to fetch batched item metadata: {e}"))?;
+    let resp = match session.spclient().get_extended_metadata(req).await {
+        Ok(resp) => resp,
+        Err(e) if e.kind == librespot_core::error::ErrorKind::ResourceExhausted => {
+            return Ok(ItemsMetadataOutcome {
+                items: HashMap::new(),
+                incomplete: true,
+                rate_limited: true,
+            });
+        }
+        Err(e) => return Err(anyhow!("Failed to fetch batched item metadata: {e}")),
+    };
 
-    let mut items = HashMap::new();
-    for array in resp.extended_metadata {
-        match array.extension_kind.enum_value() {
-            Ok(ExtensionKind::TRACK_V4) => {
-                for data in array.extension_data {
-                    if !matches!(data.header.status_code, 0 | 200) {
-                        continue;
-                    }
-                    if let Some(any) = data.extension_data.as_ref()
-                        && let Ok(track) = ProtoTrack::parse_from_bytes(&any.value)
-                    {
-                        items.insert(data.entity_uri.clone(), ItemMetadata::Track(track));
+    Ok(parse_items_metadata_response(
+        &resp,
+        requested_track,
+        requested_episode,
+    ))
+}
+
+fn parse_items_metadata_response(
+    resp: &librespot_protocol::extended_metadata::BatchedExtensionResponse,
+    requested_track: bool,
+    requested_episode: bool,
+) -> ItemsMetadataOutcome {
+    let mut out = ItemsMetadataOutcome::default();
+    let mut saw_track_array = false;
+    let mut saw_episode_array = false;
+
+    for array in &resp.extended_metadata {
+        let kind = array.extension_kind.enum_value();
+        match kind {
+            Ok(ExtensionKind::TRACK_V4) => saw_track_array = true,
+            Ok(ExtensionKind::EPISODE_V4) => saw_episode_array = true,
+            _ => continue,
+        }
+
+        let provider_status = array.header.provider_error_status;
+        if provider_status == 429 {
+            out.incomplete = true;
+            out.rate_limited = true;
+        } else if provider_status != 0 && !matches!(provider_status, 200 | 204 | 404 | 410) {
+            out.incomplete = true;
+        }
+
+        for data in &array.extension_data {
+            let status = data.header.status_code;
+            match status {
+                0 | 200 => {
+                    let parsed = match kind {
+                        Ok(ExtensionKind::TRACK_V4) => data
+                            .extension_data
+                            .as_ref()
+                            .and_then(|any| ProtoTrack::parse_from_bytes(&any.value).ok())
+                            .map(ItemMetadata::Track),
+                        Ok(ExtensionKind::EPISODE_V4) => data
+                            .extension_data
+                            .as_ref()
+                            .and_then(|any| ProtoEpisode::parse_from_bytes(&any.value).ok())
+                            .map(ItemMetadata::Episode),
+                        _ => None,
+                    };
+                    if let Some(item) = parsed {
+                        out.items.insert(data.entity_uri.clone(), item);
+                    } else {
+                        out.incomplete = true;
                     }
                 }
-            }
-            Ok(ExtensionKind::EPISODE_V4) => {
-                for data in array.extension_data {
-                    if !matches!(data.header.status_code, 0 | 200) {
-                        continue;
-                    }
-                    if let Some(any) = data.extension_data.as_ref()
-                        && let Ok(episode) = ProtoEpisode::parse_from_bytes(&any.value)
-                    {
-                        items.insert(data.entity_uri.clone(), ItemMetadata::Episode(episode));
-                    }
+                // Definitive unavailable/delisted item — omit cleanly without wedging cursors.
+                204 | 404 | 410 => {}
+                429 => {
+                    out.incomplete = true;
+                    out.rate_limited = true;
+                }
+                _ => {
+                    out.incomplete = true;
                 }
             }
-            _ => {}
         }
     }
 
-    Ok(items)
+    if (requested_track && !saw_track_array) || (requested_episode && !saw_episode_array) {
+        out.incomplete = true;
+    }
+
+    out
 }
 
 pub(super) async fn resolve_missing_names(
@@ -518,5 +593,85 @@ pub(super) fn build_episode_from_proto(uri: &str, ep: &ProtoEpisode) -> FriendTr
         album_label,
         cover_url,
         skipped_intro_ms: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use librespot_protocol::entity_extension_data::EntityExtensionData;
+    use librespot_protocol::extended_metadata::{
+        BatchedExtensionResponse, EntityExtensionDataArray,
+    };
+    use protobuf::Message;
+
+    use super::*;
+
+    fn track_entry(uri: &str, status: i32, payload: Option<Vec<u8>>) -> EntityExtensionData {
+        let mut entry = EntityExtensionData::new();
+        entry.entity_uri = uri.to_string();
+        entry.header.mut_or_insert_default().status_code = status;
+        if let Some(value) = payload {
+            entry.extension_data.mut_or_insert_default().value = value;
+        }
+        entry
+    }
+
+    fn track_array(provider_status: i32, entries: Vec<EntityExtensionData>) -> EntityExtensionDataArray {
+        let mut arr = EntityExtensionDataArray::new();
+        arr.extension_kind = EnumOrUnknown::new(ExtensionKind::TRACK_V4);
+        arr.header.mut_or_insert_default().provider_error_status = provider_status;
+        arr.extension_data = entries;
+        arr
+    }
+
+    #[test]
+    fn definitive_204_404_410_and_omitted_uris_do_not_mark_batch_incomplete() {
+        let mut proto = ProtoTrack::new();
+        proto.name = Some("One More Time".to_string());
+        let bytes = proto.write_to_bytes().unwrap();
+
+        let mut resp = BatchedExtensionResponse::new();
+        resp.extended_metadata.push(track_array(
+            0,
+            vec![
+                track_entry("spotify:track:ok", 200, Some(bytes)),
+                track_entry("spotify:track:nocontent", 204, None),
+                track_entry("spotify:track:notfound", 404, None),
+                track_entry("spotify:track:gone", 410, None),
+                // spotify:track:omitted is intentionally absent from a healthy array
+            ],
+        ));
+
+        let out = parse_items_metadata_response(&resp, true, false);
+        assert!(!out.incomplete);
+        assert!(!out.rate_limited);
+        assert_eq!(out.items.len(), 1);
+        assert!(out.items.contains_key("spotify:track:ok"));
+    }
+
+    #[test]
+    fn transient_429_500_and_missing_array_mark_batch_incomplete() {
+        // 429 item status sets both incomplete and rate_limited.
+        let mut resp_429 = BatchedExtensionResponse::new();
+        resp_429.extended_metadata.push(track_array(
+            0,
+            vec![track_entry("spotify:track:a", 429, None)],
+        ));
+        let out_429 = parse_items_metadata_response(&resp_429, true, false);
+        assert!(out_429.incomplete);
+        assert!(out_429.rate_limited);
+
+        // 500 provider error sets incomplete without rate_limited.
+        let mut resp_500 = BatchedExtensionResponse::new();
+        resp_500.extended_metadata.push(track_array(500, vec![]));
+        let out_500 = parse_items_metadata_response(&resp_500, true, false);
+        assert!(out_500.incomplete);
+        assert!(!out_500.rate_limited);
+
+        // Missing TRACK_V4 extension array altogether sets incomplete.
+        let resp_empty = BatchedExtensionResponse::new();
+        let out_empty = parse_items_metadata_response(&resp_empty, true, false);
+        assert!(out_empty.incomplete);
+        assert!(!out_empty.rate_limited);
     }
 }
