@@ -282,7 +282,7 @@ const HistoryListenRow = memo(function HistoryListenRow({
           )
         ) : item.imported ? (
           <span
-            title="From before bside was here. Spotify’s history leaves out the playlist and whether a song was skipped."
+            title="Synced or imported from your Spotify history. Spotify’s history does not include the playlist context."
             className="cursor-default truncate text-xs text-[var(--ink-muted)]"
           >
             {SPOTIFY_HISTORY_LABEL}

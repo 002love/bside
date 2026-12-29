@@ -9,8 +9,8 @@ const SEATS = 4;
 
 /** Everything is measured in `--sleeve`, the size of the sleeve, which the page sets. */
 const of = (factor: number) => `calc(var(--sleeve) * ${factor})`;
-const RECORD = 1.065;
-const RECORD_LEFT = 0.495;
+export const RECORD = 0.95;
+export const RECORD_LEFT = 0.55;
 const FACE = 0.178;
 
 /** The whole of it, with room for the faces even when there are none. The page leaves this much. */

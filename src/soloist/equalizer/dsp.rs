@@ -230,7 +230,7 @@ impl Processor {
 
     pub(super) fn apply(&mut self, samples: &mut [f64]) {
         if self.enabled() {
-            for frame in samples.chunks_exact_mut(2) {
+            for frame in samples.as_chunks_mut::<2>().0 {
                 for (value, filters) in frame.iter_mut().zip(&mut self.channels) {
                     for filter in filters {
                         *value = filter.run(*value);

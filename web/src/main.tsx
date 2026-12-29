@@ -14,6 +14,15 @@ if (extractGuestPartyCode(window.location.pathname)) {
   document.querySelector('link[rel="manifest"]')?.remove();
 }
 
+// Prevent missed OS file drops outside dropzones from navigating away from bside.
+const preventUnhandledFileDrop = (event: DragEvent) => {
+  if (event.dataTransfer?.types.includes('Files')) {
+    event.preventDefault();
+  }
+};
+window.addEventListener('dragover', preventUnhandledFileDrop);
+window.addEventListener('drop', preventUnhandledFileDrop);
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary variant="root">

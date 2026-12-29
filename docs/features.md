@@ -7,13 +7,13 @@
 - **Context for every play**: Liked Songs, public and private playlists (with owner when known), albums, artists, radio and DJ.
 - **You, too**: a hidden Spotify Connect observer device reports your own playback, so you appear in the feed and in your own stats.
 
-## Your plays from before bside
+## Your Spotify history & gap-filling
 
-Right after the first sign-in, bside takes over the play history Spotify keeps for your account, so your stats and history don't start empty. This happens once per account, in the background. If Spotify refuses, nothing else is affected and bside tries again later.
+Right after sign-in — and periodically on reconnect and while running — bside syncs your account's internal Spotify play history so both pre-bside listening and plays from other devices while bside was closed are captured without double counting.
 
-- **What it knows**: which song started when. How far back it goes is up to Spotify. Songs you left within 30 seconds are not counted.
-- **What it doesn't**: whether you skipped a song, and which playlist or album it came from. These plays are marked **Spotify history**, don't count as completed or skipped, and are left out of listening sources and of the comparison with the period before. Listening time counts each of them in full, or up to the start of the next song.
-- **No double counting**: only plays from before bside's own first record of you are added.
+- **What it knows**: which song started when, across all your devices. Songs left within 30 seconds are not counted.
+- **No double counting**: live-recorded listens are always preserved untouched with their playlist context, exact time listened, and skip verdict. Incremental syncs stop paginating as soon as they reach already-synced history.
+- **Extended Streaming History import**: under **Settings → Account**, you can also import your official Spotify Extended Streaming History `.zip` archive or `.json` files locally for full multi-year backfills (idempotent on re-import).
 
 ## Listen Along
 
@@ -216,4 +216,4 @@ The filters, presets and audio routing are adapted from [Spotifast](https://gith
 - **Playback control needs an open Spotify client.** The player bar, Listen Along and a Jam send commands to one of your Spotify Connect devices. Liked Songs, private playlists and DJ can't be handed to another account as a context, so Listen Along plays those tracks one by one.
 - **Crossfade.** With Crossfade, Automix or the DJ, Spotify starts the next song before the current one is over, and the player's progress bar ends there too. bside asks Spotify for your Crossfade setting. If Spotify doesn't say, or a device does something else, bside learns it from two songs in a row that end equally early. For friends, bside only knows the full length of a song, so their bars can stop short of the end.
 - **Polling floor.** HTTP polling is clamped to a 10-second minimum.
-- **Genres.** Spotify no longer ships genres in its protobuf metadata, so bside looks them up from Web API artist objects (batches of 50, with your session token) and caches them. Many smaller artists have no genres; their plays are left out of the genre map. The Web API stopped giving out audio features such as energy in November 2024, so they aren't used. The tempo and key in playlists come from somewhere else.
+- **Genres.** Spotify no longer ships genres in its `Artist` metadata protobuf, so bside resolves artist genres in the background via Spotify's internal `spclient` extended-metadata service (`TRACK_DESCRIPTOR` with `ARTIST_V4` top-track fallback, avoiding public Web API rate limits) and caches them. Many smaller artists have no descriptors; their plays are left out of the genre map. The Web API stopped giving out audio features such as energy in November 2024, so they aren't used. The tempo and key in playlists come from somewhere else.

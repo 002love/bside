@@ -6,7 +6,8 @@ export type HotkeyAction =
   | 'previous_track'
   | 'toggle_like'
   | 'listen_along'
-  | 'toggle_window';
+  | 'toggle_window'
+  | 'toggle_mini';
 
 export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   'play_pause',
@@ -15,6 +16,7 @@ export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   'toggle_like',
   'listen_along',
   'toggle_window',
+  'toggle_mini',
 ];
 
 export type HotkeyBindings = Record<HotkeyAction, string | null>;
@@ -26,6 +28,7 @@ export const EMPTY_HOTKEY_BINDINGS: HotkeyBindings = {
   toggle_like: null,
   listen_along: null,
   toggle_window: null,
+  toggle_mini: null,
 };
 
 export interface HotkeysStatus {

@@ -1,0 +1,104 @@
+import { usePlayerState } from '@/headless';
+import { SongCover } from '@/components/SongCover';
+import { StageRecord } from '@/components/settings/StageRecord';
+import { NextIcon, PauseIcon, PreviousIcon } from '@/components/playerIcons';
+import { chooseMini, presetKeys, presets, useMiniChoice, type Preset } from '@/lib/miniPlayer';
+import type { PlayerTrack } from '@/types/player';
+import './mini.css';
+
+export function MiniArt({
+  preset,
+  track,
+  playing,
+  progress,
+}: {
+  preset: Preset;
+  track: PlayerTrack | null;
+  playing: boolean;
+  progress: number;
+}) {
+  const cover = <SongCover uri={track?.uri} src={track?.cover_url} alt="" className="rounded-none" />;
+  return (
+    <div className="mini-art" aria-hidden="true">
+      {(preset === 'sleeve' || preset === 'vinyl') && (
+        <StageRecord
+          className="mini-disc"
+          progress={preset === 'sleeve' ? progress : null}
+          labelSize={preset === 'vinyl' ? 48 : 36}
+          color="var(--mini-color)"
+          label={
+            <div
+              className="record-label-spin"
+              style={{ animationPlayState: playing ? 'running' : 'paused' }}
+            >
+              {cover}
+            </div>
+          }
+        />
+      )}
+      {preset !== 'vinyl' && <div className="mini-cover">{cover}</div>}
+    </div>
+  );
+}
+
+export function MiniLook() {
+  const choice = useMiniChoice();
+  const { track } = usePlayerState();
+  return (
+    <section className="mt-9">
+      <h3 className="mb-4 text-xl font-semibold text-white">Mini player</h3>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(104px,1fr))] gap-3">
+        {presetKeys.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            aria-pressed={choice.preset === preset}
+            className="group cursor-pointer text-xs text-[var(--ink-secondary)] hover:text-white aria-pressed:text-white"
+            onClick={() => chooseMini({ preset })}
+          >
+            <span className="mb-2 flex h-24 items-center justify-center rounded-lg bg-[var(--surface-group)] group-aria-pressed:ring-2 group-aria-pressed:ring-white">
+              <span
+                aria-hidden="true"
+                className="mini-face"
+                data-preset={preset}
+                style={{ zoom: 0.25, width: presets[preset].width, height: presets[preset].height }}
+              >
+                <MiniArt track={track} preset={preset} progress={0.4} playing={false} />
+                {preset !== 'cover' && (
+                  <>
+                    <span className="mini-info">
+                      <span className="block h-3 w-24 rounded-sm bg-white" />
+                      <span className="mt-2 block h-2 w-14 rounded-sm bg-white/50" />
+                    </span>
+                    {preset === 'lyrics' && (
+                      <span className="absolute top-24 left-5 grid gap-4">
+                        <span className="h-4 w-48 bg-white/30" />
+                        <span className="h-5 w-72 bg-white" />
+                        <span className="h-4 w-56 bg-white/30" />
+                      </span>
+                    )}
+                    <span className="mini-transport">
+                      <PreviousIcon />
+                      <PauseIcon />
+                      <NextIcon />
+                    </span>
+                  </>
+                )}
+              </span>
+            </span>
+            {presets[preset].name}
+          </button>
+        ))}
+      </div>
+      <label className="mt-6 flex cursor-pointer items-center gap-3 text-sm text-white">
+        <input
+          type="checkbox"
+          className="size-4 accent-[var(--accent-ember)]"
+          checked={choice.keepMain}
+          onChange={(event) => chooseMini({ keepMain: event.target.checked })}
+        />
+        Keep the main window open with the mini player
+      </label>
+    </section>
+  );
+}

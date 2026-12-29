@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverLabel } from '@/components/library/CoverLabel';
 import { rimAngles, rimPlace } from '@/components/library/peopleNow';
-import { Sleeve } from '@/components/library/Sleeve';
+import { RECORD, RECORD_LEFT, Sleeve } from '@/components/library/Sleeve';
 import { ThingArt } from '@/components/library/ThingArt';
 import type { LookSong } from '@/components/look/lookSongs';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
@@ -153,8 +153,8 @@ export function LookMiniature({
                   key={song.key}
                   className="absolute rounded-full bg-[var(--bg-canvas)] p-[5px]"
                   style={{
-                    left: SLEEVE * (0.495 + x * 1.065) - FACE / 2,
-                    top: SLEEVE * ((y - 0.5) * 1.065 + 0.5) - FACE / 2,
+                    left: SLEEVE * (RECORD_LEFT + x * RECORD) - FACE / 2,
+                    top: SLEEVE * ((y - 0.5) * RECORD + 0.5) - FACE / 2,
                   }}
                 >
                   <Person song={song} size={FACE - 10} />

@@ -4,6 +4,7 @@ import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
 import { trackProgress } from '@/components/friend/friendStats';
 import { AvatarPicture } from '@/components/UserAvatar';
+import { HistoryImportSection } from '@/components/settings/HistoryImportSection';
 import { PasswordSettings } from '@/components/settings/PasswordSettings';
 import { ServerSettings } from '@/components/settings/ServerSettings';
 import {
@@ -18,6 +19,7 @@ import { StageRecord } from '@/components/settings/StageRecord';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { signOutOfSpotify, spotifyProfileUrl } from '@/lib/authApi';
 import { useCoverAccent } from '@/lib/extractColor';
+import { clearHistoryImportState } from '@/lib/historyImportApi';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
 
 const CONFIRM_WINDOW_MS = 6000;
@@ -94,6 +96,7 @@ export function AccountSettings({
         <PasswordSettings />
         <SignOutRow onSignedOut={onSignedOut} />
       </SettingsGroup>
+      <HistoryImportSection />
     </SettingsScene>
   );
 }
@@ -112,7 +115,10 @@ function SignOutRow({ onSignedOut }: { onSignedOut: () => void }) {
     setPhase('busy');
     const ok = await signOutOfSpotify();
     setPhase(ok ? 'idle' : 'failed');
-    if (ok) onSignedOut();
+    if (ok) {
+      clearHistoryImportState();
+      onSignedOut();
+    }
   };
 
   return (

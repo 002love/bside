@@ -43,4 +43,35 @@ describe('the export of the history', () => {
     expect(lines).toHaveLength(5);
     expect(lines[1]).toContain('"Song, 4"');
   });
+
+  it('exports explicit skipped booleans on imported listens and leaves unknown skip blank', () => {
+    const importedNotSkipped = {
+      ...listen(1),
+      track_name: 'Track One',
+      imported: true,
+      was_skipped: false,
+      listened_ms: 180_000,
+    } as ListenRecord;
+    const importedSkipped = {
+      ...listen(2),
+      track_name: 'Track Two',
+      imported: true,
+      was_skipped: true,
+      listened_ms: 35_000,
+    } as ListenRecord;
+    const importedUnknown = {
+      ...listen(3),
+      track_name: 'Track Three',
+      imported: true,
+      was_skipped: null,
+      listened_ms: 90_000,
+    } as ListenRecord;
+
+    const lines = historyCsv([importedNotSkipped, importedSkipped, importedUnknown]).split('\n');
+    const skippedCol = lines[0].split(',').indexOf('Skipped');
+    expect(skippedCol).toBe(7);
+    expect(lines[1].split(',')[skippedCol]).toBe('No');
+    expect(lines[2].split(',')[skippedCol]).toBe('Yes');
+    expect(lines[3].split(',')[skippedCol]).toBe('');
+  });
 });

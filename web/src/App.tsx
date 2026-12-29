@@ -96,7 +96,8 @@ import {
 } from '@/lib/jamApi';
 import { isJamLink } from '@/lib/jamLink';
 import { libraryUri } from '@/lib/libraryApi';
-import { isLyricsHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
+import { canOpenMini, isMini, openMini } from '@/lib/miniPlayer';
+import { isLyricsHotkey, isMiniHotkey, isNowPlayingHotkey } from '@/lib/nowPlaying';
 import { hasConnectedBefore, rememberConnected } from '@/lib/onboarding';
 import { whatIsOnTop } from '@/lib/onTop';
 import { directPartyGuest } from '@/lib/partyGuest';
@@ -797,6 +798,11 @@ function AppShell() {
         if (!startSettled || isAsked) return;
         event.preventDefault();
         if (!event.repeat) goToSearchField();
+        return;
+      }
+      if (canOpenMini() && isMiniHotkey(event)) {
+        event.preventDefault();
+        if (!event.repeat) openMini();
         return;
       }
       if (isNowPlayingHotkey(event)) {
@@ -1922,6 +1928,8 @@ function AppShell() {
   );
 }
 
+const MiniPlayer = lazy(() => import('@/components/mini/MiniPlayer'));
+
 export function App() {
   const [guestPartyCode, setGuestPartyCode] = useState<string | null>(() =>
     typeof window !== 'undefined' ? extractGuestPartyCode(window.location.pathname) : null,
@@ -1952,11 +1960,17 @@ export function App() {
   return (
     <PasswordGate>
       <PlaybackProvider>
-        <SoloistProvider>
-          <UpdatesProvider>
-            <AppShell />
-          </UpdatesProvider>
-        </SoloistProvider>
+        {isMini() ? (
+          <Suspense fallback={null}>
+            <MiniPlayer />
+          </Suspense>
+        ) : (
+          <SoloistProvider>
+            <UpdatesProvider>
+              <AppShell />
+            </UpdatesProvider>
+          </SoloistProvider>
+        )}
       </PlaybackProvider>
     </PasswordGate>
   );

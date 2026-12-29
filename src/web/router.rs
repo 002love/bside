@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use axum::Router;
-use axum::extract::FromRef;
+use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::routing::{get, patch, post};
-use tokio::sync::{Mutex, RwLock, watch};
+use tokio::sync::{Mutex, RwLock, Semaphore, watch};
 use tower_http::compression::CompressionLayer;
 
 use super::api::auth::{
@@ -17,6 +17,7 @@ use super::api::dj::{
     api_dj, api_dj_ask, api_dj_clear, api_dj_ideas, api_dj_jump, api_mood_delete,
     api_mood_picture, api_mood_save,
 };
+use super::api::history_import::api_history_import;
 use super::api::hotkeys::{api_hotkeys_recording, api_hotkeys_status, api_hotkeys_update};
 use super::api::jam::{
     JamCommands, api_jam_clear_queue, api_jam_join, api_jam_leave, api_jam_look,
@@ -130,6 +131,7 @@ pub(super) struct AppState {
     pub(super) pending_auth: Arc<Mutex<Option<PendingAuthFlow>>>,
     pub(super) library: Arc<LibraryHub>,
     pub(super) dj: Arc<DjHub>,
+    pub(super) history_import_lock: Arc<Semaphore>,
     pub(super) http: reqwest::Client,
 }
 
@@ -399,6 +401,7 @@ pub fn build_router_with_options(
         pending_auth: Arc::new(Mutex::new(None)),
         library,
         dj: Arc::new(dj),
+        history_import_lock: Arc::new(Semaphore::new(1)),
         http,
     };
     let discord = super::discord::routes(&state, options.relay_until.clone());
@@ -426,6 +429,12 @@ pub fn build_router_with_options(
         .route("/friends/songs", get(api_friends_songs))
         .route("/feed", get(api_feed))
         .route("/history", get(api_history))
+        .route(
+            "/history/import",
+            post(api_history_import).layer(DefaultBodyLimit::max(
+                crate::extended_history::MAX_REQUEST_BODY_BYTES,
+            )),
+        )
         .route("/contexts", get(api_contexts))
         .route("/rebuild", get(api_rebuild))
         .route("/overlap", get(api_overlap))

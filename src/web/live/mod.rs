@@ -134,6 +134,7 @@ pub struct LiveHub {
     history_tx: broadcast::Sender<()>,
     refresh_notify: Arc<Notify>,
     auth_notify: Arc<Notify>,
+    genre_wakeup: Arc<Notify>,
     /// How many sign-ins were finished since bside runs.
     sign_ins: AtomicU64,
     auth_in_progress: Arc<AtomicBool>,
@@ -182,6 +183,7 @@ impl LiveHub {
             history_tx,
             refresh_notify: Arc::new(Notify::new()),
             auth_notify: Arc::new(Notify::new()),
+            genre_wakeup: Arc::new(Notify::new()),
             sign_ins: AtomicU64::new(0),
             auth_in_progress: Arc::new(AtomicBool::new(false)),
             last_manual_refresh: Mutex::new(None),
@@ -207,6 +209,11 @@ impl LiveHub {
     pub fn notify_signed_in(&self) {
         self.sign_ins.fetch_add(1, Ordering::SeqCst);
         self.auth_notify.notify_waiters();
+        self.genre_wakeup.notify_one();
+    }
+
+    pub fn genre_wakeup_handle(&self) -> Arc<Notify> {
+        Arc::clone(&self.genre_wakeup)
     }
 
     pub fn sign_ins(&self) -> u64 {
@@ -237,6 +244,7 @@ impl LiveHub {
     /// Tells open dashboards that past plays were added, so they load their numbers again.
     pub fn notify_history_added(&self) {
         let _ = self.history_tx.send(());
+        self.genre_wakeup.notify_one();
     }
 
     pub fn subscribe_history_added(&self) -> broadcast::Receiver<()> {

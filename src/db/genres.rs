@@ -21,6 +21,14 @@ pub struct PendingGenreArtist {
     pub plays: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingGenreArtistTracks {
+    pub artist_uri: String,
+    pub artist_name: String,
+    pub plays: i64,
+    pub sample_track_uris: Vec<String>,
+}
+
 /// Cached genre lookup state for one artist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtistGenreState {
@@ -77,6 +85,64 @@ impl Database {
             .map_err(Into::into)
     }
 
+    /// Pending artists together with up to `max_tracks_per_artist` of their most-played track URIs,
+    /// so internal `spclient` `TRACK_DESCRIPTOR` lookups can resolve genres in one batched call.
+    pub fn pending_genre_artists_with_tracks(
+        &self,
+        now_ms: i64,
+        limit: usize,
+        max_tracks_per_artist: usize,
+    ) -> Result<Vec<PendingGenreArtistTracks>> {
+        let pending = self.pending_genre_artists(now_ms, limit)?;
+        if pending.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut tracks_by_artist: HashMap<String, Vec<String>> =
+            HashMap::with_capacity(pending.len());
+        if max_tracks_per_artist > 0 {
+            let uris: Vec<&str> = pending.iter().map(|p| p.artist_uri.as_str()).collect();
+            for chunk in uris.chunks(500) {
+                let placeholders = vec!["?"; chunk.len()].join(",");
+                let sql = format!(
+                    "
+                    SELECT t.artist_uri, t.track_uri, COUNT(*) AS plays
+                    FROM tracks t
+                    JOIN listen_events e ON e.track_id = t.id
+                    WHERE t.artist_uri IN ({placeholders})
+                      AND t.item_type = 'track'
+                      AND t.track_uri LIKE 'spotify:track:%'
+                    GROUP BY t.artist_uri, t.track_uri
+                    ORDER BY t.artist_uri ASC, plays DESC, t.track_uri ASC
+                    "
+                );
+                let mut stmt = self.conn.prepare(&sql)?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
+                while let Some(row) = rows.next()? {
+                    let artist_uri: String = row.get(0)?;
+                    let track_uri: String = row.get(1)?;
+                    let entry = tracks_by_artist.entry(artist_uri).or_default();
+                    if entry.len() < max_tracks_per_artist {
+                        entry.push(track_uri);
+                    }
+                }
+            }
+        }
+
+        Ok(pending
+            .into_iter()
+            .map(|p| {
+                let sample_track_uris = tracks_by_artist.remove(&p.artist_uri).unwrap_or_default();
+                PendingGenreArtistTracks {
+                    artist_uri: p.artist_uri,
+                    artist_name: p.artist_name,
+                    plays: p.plays,
+                    sample_track_uris,
+                }
+            })
+            .collect())
+    }
+
     /// Persists one genre sync batch atomically.
     pub fn store_artist_genres(
         &self,
@@ -92,7 +158,13 @@ impl Database {
                 VALUES (?1, ?2, ?3, ?4, ?5)
                 ON CONFLICT(artist_uri) DO UPDATE SET
                     artist_name = COALESCE(excluded.artist_name, artist_genres.artist_name),
-                    genres_json = excluded.genres_json,
+                    genres_json = CASE
+                        WHEN excluded.genres_json = '[]'
+                         AND artist_genres.status = ?4
+                         AND artist_genres.genres_json <> '[]'
+                        THEN artist_genres.genres_json
+                        ELSE excluded.genres_json
+                    END,
                     status = excluded.status,
                     fetched_at_ms = excluded.fetched_at_ms
                 ",
@@ -208,5 +280,60 @@ impl Database {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn empty_refresh_preserves_existing_known_genres() {
+        let db = Database::open(Path::new(":memory:")).expect("in-memory db");
+        let uri = "spotify:artist:4tZwfgrHOc3mvqYlEYSvVi".to_string();
+
+        db.store_artist_genres(
+            &[ArtistGenres {
+                artist_uri: uri.clone(),
+                artist_name: Some("Daft Punk".to_string()),
+                genres: vec!["french house".to_string(), "electronic".to_string()],
+            }],
+            &[],
+            1_000,
+        )
+        .expect("initial store");
+
+        // A later refresh that returns an empty genre list must not wipe previously known genres.
+        db.store_artist_genres(
+            &[ArtistGenres {
+                artist_uri: uri.clone(),
+                artist_name: Some("Daft Punk".to_string()),
+                genres: vec![],
+            }],
+            &[],
+            2_000,
+        )
+        .expect("empty refresh");
+
+        let states = db.read_genre_states(None).expect("read states");
+        assert_eq!(
+            states.get(&uri),
+            Some(&ArtistGenreState::Known(vec![
+                "french house".to_string(),
+                "electronic".to_string()
+            ]))
+        );
+
+        let fetched_at: i64 = db
+            .conn
+            .query_row(
+                "SELECT fetched_at_ms FROM artist_genres WHERE artist_uri = ?1",
+                [&uri],
+                |r| r.get(0),
+            )
+            .expect("fetched_at_ms");
+        assert_eq!(fetched_at, 2_000);
     }
 }

@@ -2330,6 +2330,14 @@ pub async fn intercept_spotify_calls(
             })),
         )
             .into_response(),
+        "/api/history/import" => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "History import is disabled in demo mode",
+                "code": "demo_mode"
+            })),
+        )
+            .into_response(),
         "/api/live/refresh" => Json(state.live.snapshot().await).into_response(),
         _ => next.run(req).await,
     }
