@@ -42,6 +42,7 @@ const tracked = { user_uri: 'spotify:user:amy', name: 'Amy', imageUrl: null, isS
 const actions = {
   onClose: vi.fn(),
   onNavigate: vi.fn(),
+  onSearch: vi.fn(),
   onSettings: vi.fn(),
   onFolder: vi.fn(),
   onJam: vi.fn(),
@@ -178,7 +179,7 @@ describe('Command palette', () => {
     expect(searches).toEqual([]);
     await act(async () => vi.advanceTimersByTimeAsync(250));
     expect(searches).toEqual(['first']);
-    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
     await press('Enter', true);
     expect(player.addToQueue).toHaveBeenCalledWith(song.uri);
     expect(player.play).not.toHaveBeenCalled();
@@ -187,12 +188,13 @@ describe('Command palette', () => {
     await type('unanswered');
     await press('Enter');
     expect(player.play).toHaveBeenCalledTimes(1);
+    expect(actions.onSearch).toHaveBeenCalledWith('unanswered');
   });
 
   it('opens shows and resumes episodes without confusing them with songs', async () => {
     await type('airwaves');
     await act(async () => vi.advanceTimersByTimeAsync(250));
-    await press('ArrowUp');
+    await press('ArrowDown');
     expect(selected()?.textContent).toContain('On air');
     await press('Enter');
     expect(player.play).toHaveBeenCalledWith({
@@ -202,6 +204,16 @@ describe('Command palette', () => {
     await press('Enter');
     expect(nav.open).toHaveBeenCalledWith('spotify:show:abc');
     expect(podcastRequests).toEqual([]);
+  });
+
+  it('opens the full search page from the palette for the typed query', async () => {
+    await type('first');
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await press('ArrowUp');
+    expect(selected()?.textContent).toContain('Search for "first"');
+    await press('Enter');
+    expect(actions.onSearch).toHaveBeenCalledWith('first');
+    expect(actions.onClose).toHaveBeenCalledOnce();
   });
 
   it('opens the best match first, then albums and playlists by their own URIs', async () => {
