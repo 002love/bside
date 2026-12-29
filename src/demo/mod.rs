@@ -46,6 +46,7 @@ use crate::jam::JamManager;
 use crate::listen_along::ListenAlongManager;
 use crate::party::{PartyManager, PartyNetworkInfo};
 use crate::pictures::PictureStore;
+use crate::sleep_timer::SleepTimerManager;
 use crate::soloist::SoloistManager;
 use crate::update::Distribution;
 use crate::web::relay::party::run_own_relay;
@@ -62,7 +63,8 @@ use library::DemoLibrary;
 use lists::OwnLists;
 use live::LiveSim;
 use player::{
-    DemoListenAlongAdapter, DemoPartyAdapter, DemoPlayer, InterceptState, intercept_spotify_calls,
+    DemoListenAlongAdapter, DemoPartyAdapter, DemoPlayer, DemoSleepTimerAdapter, InterceptState,
+    intercept_spotify_calls,
 };
 use seed::{DEMO_MARKER_KEY, SeedReport, local_date, write_dataset};
 
@@ -116,6 +118,7 @@ pub struct DemoRuntime {
     pub listen_along: Arc<ListenAlongManager>,
     pub party: Arc<PartyManager>,
     pub jam: Arc<JamManager>,
+    pub sleep_timer: Arc<SleepTimerManager>,
     pub soloist: Arc<SoloistManager>,
     pub sim: Arc<LiveSim>,
     art: Arc<ArtState>,
@@ -168,6 +171,9 @@ impl DemoRuntime {
             Arc::new(DemoPartyAdapter::new(Arc::clone(&player), Arc::clone(&wake))),
             party_network,
         ));
+        let sleep_timer = Arc::new(SleepTimerManager::new(Arc::new(
+            DemoSleepTimerAdapter::new(Arc::clone(&player), Arc::clone(&wake)),
+        )));
         let (covers, faces) = (Arc::clone(&catalog), Arc::clone(&catalog));
         let jam = JamManager::new(
             Arc::clone(&party),
@@ -209,6 +215,7 @@ impl DemoRuntime {
             listen_along,
             party,
             jam: Arc::new(jam),
+            sleep_timer,
             soloist,
             sim,
             art: Arc::new(ArtState {
@@ -267,6 +274,7 @@ impl DemoRuntime {
                 allowed_hosts,
                 party: Some(Arc::clone(&self.party)),
                 jam: Some(Arc::clone(&self.jam)),
+                sleep_timer: Some(Arc::clone(&self.sleep_timer)),
                 api_token: Some(token),
                 embeds: Some(embeds),
                 updates: None,

@@ -2423,3 +2423,146 @@ async fn pair_bridge_prioritizes_uris_over_duplicate_and_colliding_names() {
     drop((app, db));
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test]
+async fn test_sleep_timer_endpoints_and_sse_stream() {
+    let db_path = make_temp_db_path("sleep-timer-endpoints");
+    let _ = Database::open(&db_path).expect("open db");
+
+    let live = Arc::new(LiveHub::new(15, false));
+    let player = Arc::new(PlayerHub::new(false));
+    let listen_along = Arc::new(ListenAlongManager::new(Arc::new(
+        MockWebListenAlongPlayer::new(),
+    )));
+    let app = build_router_with_hubs(
+        db_path.clone(),
+        db_path.parent().unwrap().to_path_buf(),
+        live,
+        player.clone(),
+        listen_along,
+        AllowedHosts::default(),
+    );
+
+    // Initially inactive.
+    let (status, initial) = get_json(&app, "/api/player/sleep-timer").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial["active"], false);
+    assert!(initial["mode"].is_null());
+
+    // Invalid duration returns 400 invalid_input.
+    let (status, bad) = send_json_body(
+        &app,
+        Method::POST,
+        "/api/player/sleep-timer",
+        serde_json::json!({ "mode": "duration", "minutes": 0 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad["code"], "invalid_input");
+
+    // End of track with no track loaded returns 400 no_active_track.
+    let (status, no_track) = send_json_body(
+        &app,
+        Method::POST,
+        "/api/player/sleep-timer",
+        serde_json::json!({ "mode": "end_of_track" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(no_track["code"], "no_active_track");
+
+    // Set duration timer for 15 minutes.
+    let (status, set) = send_json_body(
+        &app,
+        Method::POST,
+        "/api/player/sleep-timer",
+        serde_json::json!({ "mode": "duration", "minutes": 15 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(set["active"], true);
+    assert_eq!(set["mode"], "duration");
+    assert_eq!(set["duration_ms"], 15 * 60_000);
+    assert!(set["ends_at_ms"].as_i64().is_some());
+    assert!(set["remaining_ms"].as_i64().unwrap_or(0) > 0);
+
+    // Verify /api/stream emits event: sleep_timer with active state.
+    let resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri("/api/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .expect("stream sse response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut body_stream = resp.into_body().into_data_stream();
+    let mut saw_sleep_timer = false;
+    for _ in 0..10 {
+        let Some(chunk) = tokio::time::timeout(Duration::from_secs(2), body_stream.next())
+            .await
+            .expect("sse chunk timeout")
+        else {
+            break;
+        };
+        let text = String::from_utf8(chunk.expect("sse bytes").to_vec()).expect("utf8");
+        if text.contains("event: sleep_timer") {
+            assert!(text.contains("\"active\":true"));
+            assert!(text.contains("\"mode\":\"duration\""));
+            saw_sleep_timer = true;
+            break;
+        }
+    }
+    assert!(saw_sleep_timer, "expected /api/stream to emit event: sleep_timer");
+
+    // Publish a track and switch to end_of_track mode.
+    player
+        .publish(PlayerSnapshot {
+            connected: true,
+            is_playing: true,
+            is_paused: false,
+            duration_ms: 180_000,
+            track: Some(crate::spotify::PlayerTrack {
+                uri: "spotify:track:night".to_string(),
+                name: "Night Song".to_string(),
+                artists: Vec::new(),
+                all_artists: String::new(),
+                album: None,
+                cover_url: None,
+                duration_ms: 180_000,
+                item_type: "track".to_string(),
+                spotify_url: String::new(),
+            }),
+            ..Default::default()
+        })
+        .await;
+
+    let (status, eot) = send_json_body(
+        &app,
+        Method::POST,
+        "/api/player/sleep-timer",
+        serde_json::json!({ "mode": "end_of_track" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(eot["active"], true);
+    assert_eq!(eot["mode"], "end_of_track");
+    assert_eq!(eot["track_uri"], "spotify:track:night");
+    assert_eq!(eot["track_name"], "Night Song");
+
+    // Cancel via DELETE.
+    let (status, cancelled) = send_json_body(
+        &app,
+        Method::DELETE,
+        "/api/player/sleep-timer",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cancelled["active"], false);
+    assert!(cancelled["mode"].is_null());
+
+    let _ = std::fs::remove_file(&db_path);
+}

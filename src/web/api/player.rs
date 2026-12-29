@@ -9,6 +9,7 @@ use futures_util::stream::Stream;
 use serde::{Deserialize, Serialize};
 
 use super::stream::{Events, answer, now_and_changes};
+use crate::sleep_timer::{MAX_MINUTES, SleepTimerError, SleepTimerMode, SleepTimerState};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::{
     LyricsQuery, PlayRequest, PlayerDevice, PlayerError, PlayerSnapshot, QueueMove, RepeatMode,
@@ -151,6 +152,83 @@ pub(super) async fn events(state: &AppState) -> Events {
     let changes = state.player.subscribe();
     let now = player_snapshot_to_sse_event(&state.player.snapshot().await);
     now_and_changes(now, changes, player_snapshot_to_sse_event)
+}
+
+fn sleep_timer_to_sse_event(state: &SleepTimerState) -> Event {
+    let data = serde_json::to_string(state).unwrap_or_else(|_| "{}".to_string());
+    Event::default().event("sleep_timer").data(data)
+}
+
+pub(super) fn sleep_timer_events(state: &AppState) -> Events {
+    let changes = state.sleep_timer.subscribe();
+    let now = sleep_timer_to_sse_event(&state.sleep_timer.state());
+    now_and_changes(now, changes, sleep_timer_to_sse_event)
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct SetSleepTimerBody {
+    mode: SleepTimerMode,
+    minutes: Option<u32>,
+    duration_ms: Option<i64>,
+}
+
+fn sleep_timer_error_response(err: SleepTimerError) -> (StatusCode, Json<ApiError>) {
+    let code = match &err {
+        SleepTimerError::InvalidDuration(_) => "invalid_input",
+        SleepTimerError::NoActiveTrack => "no_active_track",
+    };
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiError {
+            error: err.to_string(),
+            code: Some(code.to_string()),
+            retry_after_secs: None,
+        }),
+    )
+}
+
+pub(in crate::web) async fn api_player_sleep_timer_state(
+    State(state): State<AppState>,
+) -> Json<SleepTimerState> {
+    Json(state.sleep_timer.state())
+}
+
+pub(in crate::web) async fn api_player_sleep_timer_set(
+    State(state): State<AppState>,
+    Json(body): Json<SetSleepTimerBody>,
+) -> Result<Json<SleepTimerState>, (StatusCode, Json<ApiError>)> {
+    match body.mode {
+        SleepTimerMode::Duration => {
+            let duration_ms = match (body.duration_ms, body.minutes) {
+                (Some(ms), _) => ms,
+                (None, Some(mins)) if (1..=MAX_MINUTES).contains(&mins) => i64::from(mins) * 60_000,
+                (None, _) => {
+                    return Err(sleep_timer_error_response(SleepTimerError::InvalidDuration(
+                        format!(
+                            "Sleep timer duration must be between 1 and {MAX_MINUTES} minutes"
+                        ),
+                    )));
+                }
+            };
+            state
+                .sleep_timer
+                .set_duration(duration_ms)
+                .map(Json)
+                .map_err(sleep_timer_error_response)
+        }
+        SleepTimerMode::EndOfTrack => state
+            .sleep_timer
+            .set_end_of_track()
+            .await
+            .map(Json)
+            .map_err(sleep_timer_error_response),
+    }
+}
+
+pub(in crate::web) async fn api_player_sleep_timer_cancel(
+    State(state): State<AppState>,
+) -> Json<SleepTimerState> {
+    Json(state.sleep_timer.cancel())
 }
 
 pub(in crate::web) async fn api_player_stream(
