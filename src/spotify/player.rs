@@ -1961,6 +1961,41 @@ pub async fn play_within_dj(
     Ok(true)
 }
 
+/// Plays `track_uri` right away while keeping the current context and remaining queue intact,
+/// falling back to a single-track play if nothing is playing or `set_queue` is disallowed.
+pub async fn play_now_preserving_queue(
+    session: &Session,
+    target_device_id: &str,
+    track_uri: &str,
+) -> Result<(), PlayerError> {
+    let track_uri = validate_spotify_uri(track_uri, "track_uri")?;
+    let cluster = read_cluster(session)
+        .await
+        .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    if let Some(state) = cluster.player_state.as_ref().filter(|state| {
+        cluster.active_device_id.trim() == target_device_id.trim()
+            && state.track.is_some()
+            && check_queue(state).is_ok()
+    }) {
+        if state.options.as_ref().is_some_and(|o| o.repeating_track) {
+            let _ = set_repeat(session, target_device_id, RepeatMode::Off).await;
+        }
+        let payload = build_queue_first_json(state, track_uri, Utc::now().timestamp_millis());
+        send_connect_command(session, target_device_id, &payload).await?;
+        skip_next(session, target_device_id).await?;
+        if state.is_paused {
+            let _ = resume(session, target_device_id).await;
+        }
+        return Ok(());
+    }
+    let request = PlayRequest {
+        track_uri: Some(track_uri.to_string()),
+        initially_paused: Some(false),
+        ..Default::default()
+    };
+    play(session, target_device_id, &request).await
+}
+
 fn no_dj(err: ServiceError) -> PlayerError {
     match err {
         ServiceError::NotFound | ServiceError::NotAllowed => {

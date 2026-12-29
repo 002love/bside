@@ -29,6 +29,11 @@ const jam = (more: Partial<JamState> = {}): JamState => ({
     cover_url: null,
     duration_ms: 200_000,
   },
+  context: null,
+  shuffle: false,
+  smart_shuffle: false,
+  can_smart_shuffle: false,
+  repeat_mode: 'off',
   added_by: null,
   is_playing: true,
   position_ms: 0,
@@ -88,8 +93,8 @@ it('knows what the ordinary buttons can do for you', () => {
   const all = { areForEveryone: true, canMove: true, canChangeModes: true };
   expect(jamButtons(null)).toEqual({ ...all, areForEveryone: false });
   expect(jamButtons(jam({ role: 'host' }))).toEqual(all);
-  // Shuffle and repeat are up to the host's Spotify.
-  expect(jamButtons(jam())).toEqual({ ...all, canChangeModes: false });
+  // Members with control can also toggle shuffle and repeat.
+  expect(jamButtons(jam())).toEqual(all);
   const locked = jam({ everyone_controls: false, can_control: false });
   expect(jamButtons(locked)).toEqual({
     areForEveryone: true,
@@ -99,7 +104,18 @@ it('knows what the ordinary buttons can do for you', () => {
   expect(jamButtons({ ...locked, sync: 'stepped_out' })).toEqual({ ...all, areForEveryone: false });
   // A break is not the end of it: whatever you play next, you hear with the others.
   const paused = jam({ sync: 'stepped_out', on_a_break: true });
-  expect(jamButtons(paused)).toEqual({ ...all, canChangeModes: false });
+  expect(jamButtons(paused)).toEqual(all);
+  const pausedLocked = jam({
+    everyone_controls: false,
+    can_control: false,
+    sync: 'stepped_out',
+    on_a_break: true,
+  });
+  expect(jamButtons(pausedLocked)).toEqual({
+    areForEveryone: true,
+    canMove: false,
+    canChangeModes: false,
+  });
 });
 
 it('does not take an answer of something else for a Jam', () => {

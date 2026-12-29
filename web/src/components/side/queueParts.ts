@@ -1,8 +1,8 @@
 import { lookupAvatar } from '@/components/UserAvatar';
-import { jamButtons } from '@/lib/jamApi';
+import { jamButtons, type JamRemoveSongPayload } from '@/lib/jamApi';
 import { isDjVoiceClip } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
-import type { JamState } from '@/types/jam';
+import type { JamSong, JamState } from '@/types/jam';
 import type { NamedUri } from '@/types/library';
 import type { PartyQueueEntry } from '@/types/party';
 import type { PlayerQueueItem } from '@/types/player';
@@ -15,9 +15,11 @@ export interface Adder {
 }
 
 export type QueueMoveHandle =
-  | { jamId: number }
+  | { jam: true; queueId?: string | null; index: number }
   | { queueId: string; index: number }
   | { index: number };
+
+export type QueueRemovalHandle = { jam: JamRemoveSongPayload } | { queueId: string };
 
 export interface QueuedSong {
   /** Stays with the song when others before it are gone. */
@@ -37,15 +39,15 @@ export interface QueuedSong {
   /** Smart Shuffle put it between the songs of the playlist. */
   isPick: boolean;
   /** How to take it out. Null for what follows by itself, and for what others added to their Jam. */
-  removal: { jamId: number } | { queueId: string } | null;
+  removal: QueueRemovalHandle | null;
   /** How to move it in the queue. Null when this queue or song cannot be reordered. */
   move: QueueMoveHandle | null;
 }
 
 export interface QueueParts {
-  /** The queue of a Jam that everyone hears. Its songs cannot be played one by one. */
+  /** The shared queue of a Jam that everyone hears. */
   isShared: boolean;
-  /** In playback order, including manually added songs at their actual positions. */
+  /** In playback order, including manually added songs and upcoming context songs. */
   songs: QueuedSong[];
 }
 
@@ -57,6 +59,16 @@ function keysByUri() {
     seen.set(uri, nth + 1);
     return `${uri} ${nth}`;
   };
+}
+
+/** Unique, stable keys for every entry in a Jam queue (manual + upcoming context, duplicate-safe). */
+export function jamSongKeys(songs: readonly JamSong[]): string[] {
+  const keyOf = keysByUri();
+  return songs.map((song) => {
+    if (song.queue_id) return keyOf(`q:${song.queue_id}`);
+    if (song.id !== null && song.id !== undefined) return keyOf(`jam:${song.id}`);
+    return keyOf(song.context_uid ?? song.uri);
+  });
 }
 
 /** Takes the guests' songs one by one, so that two who added the same song both show. */
@@ -78,22 +90,47 @@ function queueOfJam(jam: JamState, avatarMap: AvatarMap, selfUri: string | null)
     const person = jam.people.find((one) => (isMine ? one.is_you : !one.is_you && one.name === name));
     return person?.image_url ?? (isMine ? lookupAvatar(avatarMap, selfUri) : null);
   };
+  const keys = jamSongKeys(jam.queue);
   return {
     isShared: true,
-    songs: jam.queue.map((song) => ({
-      isQueued: false,
-      key: `jam:${song.id}`,
-      uri: song.uri,
-      name: song.name,
-      artist: song.artist_name,
-      coverUrl: song.cover_url,
-      artists: [],
-      album: null,
-      removal: jam.can_control || song.is_mine ? { jamId: song.id } : null,
-      move: jam.can_control ? { jamId: song.id } : null,
-      isPick: false,
-      addedBy: { name: song.added_by, imageUrl: imageOf(song.added_by, song.is_mine) },
-    })),
+    songs: jam.queue.map((song, index) => {
+      const isQueued = song.is_queued ?? song.id != null;
+      const canRemove =
+        isQueued &&
+        (jam.can_control || song.is_mine) &&
+        (song.id != null || Boolean(song.queue_id));
+      return {
+        isQueued,
+        uid: song.queue_id ?? song.context_uid ?? undefined,
+        key: keys[index],
+        uri: song.uri,
+        name: song.name,
+        artist: song.artist_name,
+        coverUrl: song.cover_url,
+        artists: song.artists ?? [],
+        album:
+          song.album_uri && song.album_name
+            ? { uri: song.album_uri, name: song.album_name }
+            : null,
+        removal: canRemove
+          ? {
+              jam: {
+                id: song.id,
+                queue_id: song.queue_id ?? null,
+                track_uri: song.uri,
+              },
+            }
+          : null,
+        move:
+          jam.can_control && !isDjVoiceClip(song.uri)
+            ? { jam: true, queueId: song.queue_id ?? null, index }
+            : null,
+        isPick: song.is_pick ?? false,
+        addedBy: song.added_by
+          ? { name: song.added_by, imageUrl: imageOf(song.added_by, song.is_mine) }
+          : null,
+      };
+    }),
   };
 }
 

@@ -67,7 +67,7 @@ import { NO_ANSWER } from '@/lib/noAnswer';
 import { getContextLabel, switchedOnColor } from '@/lib/nowPlaying';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
 import { needsPlaybackSetup } from '@/lib/playbackSetup';
-import { getNextShuffleMode } from '@/lib/playerApi';
+import { getNextRepeatMode, getNextShuffleMode } from '@/lib/playerApi';
 import { canSave } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
 import { builtInPlayerActionLabel, builtInPlayerHint, canOfferBuiltInPlayer, isPlayerStarting } from '@/lib/soloistApi';
@@ -475,13 +475,15 @@ export const PlayerBar = memo(function PlayerBar({
   onSetupPlayback,
 }: PlayerBarProps) {
   const jamState = jam?.isOn ? jam.state : null;
-  const { canMove, canChangeModes } = jamButtons(jamState);
+  const { areForEveryone, canMove, canChangeModes } = jamButtons(jamState);
+  const isFollowingJam = Boolean(jamState && jamState.role === 'member' && areForEveryone);
   const player = usePlayerStateSafe();
   const listenAlong = useListenAlongStateSafe();
   const positionMsRef = useRef(0);
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
 
   const track = player.track;
+  const effectiveContext = isFollowingJam ? (jamState?.context ?? null) : player.context;
   const activeDevice = player.activeDevice;
   const [devicesOpen, setDevicesOpen] = useState(false);
   const soloist = useSoloist(devicesOpen);
@@ -767,7 +769,7 @@ export const PlayerBar = memo(function PlayerBar({
     : null;
 
 
-  const contextLabel = getContextLabel(player.context);
+  const contextLabel = getContextLabel(effectiveContext);
 
   const renderVolumeSlider = (widthClass: string) => (
     <div
@@ -1046,20 +1048,32 @@ export const PlayerBar = memo(function PlayerBar({
   );
   const modeIcon = cn('h-5 w-5', immersive && 'max-sm:h-6 max-sm:w-6');
   const skipIcon = cn('h-[22px] w-[22px]', immersive && 'max-sm:h-8 max-sm:w-8');
+  const hasSharedTrack = Boolean(track || (isFollowingJam && jamState?.track));
   const canSkipPrev =
-    canMove && (player.restrictions.can_skip_prev || canSeek || Boolean(track));
-  const canSkipNext = canMove && (player.restrictions.can_skip_next || Boolean(track));
+    canMove && (player.restrictions.can_skip_prev || canSeek || hasSharedTrack);
+  const canSkipNext = canMove && (player.restrictions.can_skip_next || hasSharedTrack);
 
-  const isDjContext = player.context?.context_type === 'dj';
+  const isDjContext = effectiveContext?.context_type === 'dj';
   // The DJ chooses what comes next, so no player can shuffle it.
-  const shuffleMode = isDjContext ? 'off' : player.shuffleMode;
+  const rawShuffleMode: ShuffleMode = isFollowingJam
+    ? jamState?.shuffle
+      ? jamState.smart_shuffle
+        ? 'smart'
+        : 'on'
+      : 'off'
+    : player.shuffleMode;
+  const shuffleMode = isDjContext ? 'off' : rawShuffleMode;
   const isShuffled = shuffleMode !== 'off';
   const nextShuffleMode = getNextShuffleMode(
     shuffleMode,
-    player.restrictions.can_smart_shuffle ?? false,
+    isFollowingJam
+      ? Boolean(jamState?.can_smart_shuffle)
+      : (player.restrictions.can_smart_shuffle ?? false),
   );
+  const repeatMode = isFollowingJam ? (jamState?.repeat_mode ?? 'off') : player.repeatMode;
+  const nextRepeatMode = getNextRepeatMode(repeatMode);
   const canDjJump = Boolean(
-    canChangeModes && isDjContext && isActivelyPlaying && player.restrictions.can_dj_jump,
+    canChangeModes && !isFollowingJam && isDjContext && isActivelyPlaying && player.restrictions.can_dj_jump,
   );
   const isDjSpeaking = Boolean(
     isDjContext && track && isDjVoiceClip(track.uri) && isActivelyPlaying,
@@ -1345,8 +1359,8 @@ export const PlayerBar = memo(function PlayerBar({
                 spotifyUrl: track.spotify_url,
                 artists: track.artists,
                 album: track.album,
-                contextUri: player.context?.uri,
-                contextType: player.context?.context_type,
+                contextUri: effectiveContext?.uri,
+                contextType: effectiveContext?.context_type,
                 contextLabel,
                 onSelectPlaylist,
               });
@@ -1395,19 +1409,19 @@ export const PlayerBar = memo(function PlayerBar({
                     <span className="truncate text-[var(--ink-secondary)]" title={track.all_artists}>
                       <ArtistLinks track={track} onOpen={onOpenThing} />
                     </span>
-                    {contextLabel && onSelectPlaylist && canOpenContext(player.context) ? (
+                    {contextLabel && onSelectPlaylist && canOpenContext(effectiveContext) ? (
                       <button
                         type="button"
-                        onClick={() => onSelectPlaylist(player.context!.uri)}
+                        onClick={() => onSelectPlaylist(effectiveContext!.uri)}
                         className="hidden min-w-0 shrink-[3] cursor-pointer truncate text-[var(--ink-muted)] transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none @min-[80rem]/bar:inline"
                         title={`Open ${contextLabel}`}
                       >
                         from {contextLabel}
                       </button>
                     ) : (
-                      player.context?.name && (
+                      effectiveContext?.name && (
                         <span className="hidden min-w-0 shrink-[3] truncate text-[var(--ink-muted)] @min-[80rem]/bar:inline">
-                          from {player.context.name}
+                          from {effectiveContext.name}
                         </span>
                       )
                     )}
@@ -1471,11 +1485,13 @@ export const PlayerBar = memo(function PlayerBar({
           >
             <button
               type="button"
-              onClick={() => void player.cycleShuffle()}
+              onClick={() =>
+                void (isFollowingJam ? player.setShuffle(nextShuffleMode) : player.cycleShuffle())
+              }
               disabled={
                 !canChangeModes ||
                 isDjContext ||
-                (!player.restrictions.can_toggle_shuffle && !activeDevice)
+                (!isFollowingJam && !player.restrictions.can_toggle_shuffle && !activeDevice)
               }
               aria-label={
                 shuffleMode === 'smart' ? 'Disable Smart Shuffle' : SHUFFLE_LABELS[nextShuffleMode]
@@ -1547,21 +1563,24 @@ export const PlayerBar = memo(function PlayerBar({
             ) : (
               <button
                 type="button"
-                onClick={() => void player.cycleRepeat()}
+                onClick={() =>
+                  void (isFollowingJam ? player.setRepeat(nextRepeatMode) : player.cycleRepeat())
+                }
                 disabled={
                   !canChangeModes ||
-                  (!player.restrictions.can_toggle_repeat_context &&
+                  (!isFollowingJam &&
+                    !player.restrictions.can_toggle_repeat_context &&
                     !player.restrictions.can_toggle_repeat_track &&
                     !activeDevice)
                 }
-                aria-label={formatRepeatTooltip(player.repeatMode)}
-                aria-pressed={player.repeatMode !== 'off'}
-                {...modeButton(player.repeatMode !== 'off')}
+                aria-label={formatRepeatTooltip(repeatMode)}
+                aria-pressed={repeatMode !== 'off'}
+                {...modeButton(repeatMode !== 'off')}
               >
-                {player.repeatMode === 'track' ? (
+                {repeatMode === 'track' ? (
                   <RepeatOneIcon className={modeIcon} bold />
                 ) : (
-                  <RepeatIcon className={modeIcon} bold={player.repeatMode !== 'off'} />
+                  <RepeatIcon className={modeIcon} bold={repeatMode !== 'off'} />
                 )}
               </button>
             )}

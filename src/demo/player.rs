@@ -1206,22 +1206,86 @@ impl DemoPlayer {
 
     /// Says how many songs went in and how many there are.
     async fn queue_all(&self, uri: &str) -> Result<(usize, usize, PlayerSnapshot), PlayerError> {
+        let (uris, total, snap) = self.queue_all_uris(uri).await?;
+        Ok((uris.len(), total, snap))
+    }
+
+    async fn queue_all_uris(
+        &self,
+        uri: &str,
+    ) -> Result<(Vec<String>, usize, PlayerSnapshot), PlayerError> {
         let tracks = self.context_from_uri(uri).map(|from| self.context_track_list(&from));
         let tracks = tracks.unwrap_or_default();
         if tracks.is_empty() {
             return Err(PlayerError::invalid_input("There is nothing to play in it"));
         }
         let added = tracks.len().min(MAX_QUEUED_AT_ONCE);
+        let uris: Vec<String> = tracks[..added]
+            .iter()
+            .map(|&track| self.cat.tracks[track].uri.clone())
+            .collect();
         {
             let mut st = self.state.lock().await;
             tracks[..added].iter().for_each(|&track| st.queue(track));
         }
-        Ok((added, tracks.len(), self.publish().await))
+        Ok((uris, tracks.len(), self.publish().await))
+    }
+
+    async fn play_now(&self, track_uri: &str) -> Result<PlayerSnapshot, PlayerError> {
+        let uri = track_uri.trim();
+        let track = self.cat.track_by_uri(uri).ok_or_else(|| {
+            PlayerError::invalid_input(format!("'{uri}' is not in the demo catalog"))
+        })?;
+        let has_current = {
+            let mut st = self.state.lock().await;
+            if st.track.is_some() {
+                st.queued_ever += 1;
+                let id = st.queued_ever;
+                st.user_queue.push_front(Queued {
+                    id,
+                    track,
+                    after: 0,
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if has_current {
+            let (_, snap) = self.next(None).await?;
+            Ok(snap)
+        } else {
+            let (_, snap) = self
+                .play(PlayRequest {
+                    track_uri: Some(uri.to_string()),
+                    ..Default::default()
+                })
+                .await?;
+            Ok(snap)
+        }
     }
 
     async fn remove_from_queue(&self, queue_id: &str) -> PlayerSnapshot {
         let is_it = |queued: &Queued| format!("q{}", queued.id) == queue_id;
         self.state.lock().await.user_queue.retain(|queued| !is_it(queued));
+        self.publish().await
+    }
+
+    async fn remove_from_queue_matching(&self, queue_id: &str, track_uri: &str) -> PlayerSnapshot {
+        let qid = queue_id.trim();
+        let uri = track_uri.trim();
+        {
+            let mut st = self.state.lock().await;
+            if !qid.is_empty() {
+                st.user_queue.retain(|q| format!("q{}", q.id) != qid);
+            } else if let Some(pos) = st
+                .user_queue
+                .iter()
+                .position(|q| self.cat.tracks[q.track].uri == uri)
+            {
+                st.user_queue.remove(pos);
+            }
+        }
         self.publish().await
     }
 
@@ -1488,6 +1552,14 @@ impl PartyPlayerAdapter for DemoPartyAdapter {
         Box::pin(async move { self.player.hub().snapshot().await })
     }
 
+    fn queue_all(&self, uri: String) -> BoxFuture<'_, Result<(Vec<String>, usize), PlayerError>> {
+        Box::pin(async move {
+            let (uris, total, _) = self.player.queue_all_uris(uri.trim()).await?;
+            self.wake.notify_one();
+            Ok((uris, total))
+        })
+    }
+
     fn command(&self, command: PlayerCommand) -> BoxFuture<'_, Result<(), PlayerError>> {
         Box::pin(async move {
             let player = &self.player;
@@ -1495,6 +1567,31 @@ impl PartyPlayerAdapter for DemoPartyAdapter {
                 PlayerCommand::Play(track_uri) => {
                     let request = PlayRequest {
                         track_uri: Some(track_uri),
+                        ..Default::default()
+                    };
+                    player.play(request).await.map(drop)?;
+                }
+                PlayerCommand::PlayNow(track_uri) => {
+                    player.play_now(&track_uri).await?;
+                }
+                PlayerCommand::PlayContext {
+                    context_uri,
+                    skip_to_uri,
+                    skip_to_index,
+                    position_ms,
+                } => {
+                    let request = PlayRequest {
+                        context_uri: Some(context_uri),
+                        skip_to_uri,
+                        skip_to_index,
+                        position_ms,
+                        ..Default::default()
+                    };
+                    player.play(request).await.map(drop)?;
+                }
+                PlayerCommand::PlayQueueItem(target) => {
+                    let request = PlayRequest {
+                        queue_item: Some(target),
                         ..Default::default()
                     };
                     player.play(request).await.map(drop)?;
@@ -1508,6 +1605,54 @@ impl PartyPlayerAdapter for DemoPartyAdapter {
                 }
                 PlayerCommand::StopRepeatingTrack => {
                     player.set_repeat(RepeatMode::Off, None).await.map(drop)?;
+                }
+                PlayerCommand::Shuffle { enabled, smart } => {
+                    let mode = ShuffleMode::new(enabled, smart);
+                    player.set_shuffle(mode, None).await.map(drop)?;
+                }
+                PlayerCommand::Repeat(mode) => {
+                    player.set_repeat(mode, None).await.map(drop)?;
+                }
+                PlayerCommand::RemoveFromQueue {
+                    queue_id,
+                    track_uri,
+                } => {
+                    player
+                        .remove_from_queue_matching(&queue_id, &track_uri)
+                        .await;
+                }
+                PlayerCommand::MoveQueueItem(mv) => {
+                    let req = MoveInQueueBody {
+                        queue_id: mv.queue_id,
+                        track_uri: Some(mv.track_uri),
+                        from_index: Some(mv.from_index),
+                        before_queue_id: mv.before_queue_id,
+                        before_track_uri: mv.before_track_uri,
+                        to_index: Some(mv.to_index),
+                    };
+                    player.move_in_queue(&req).await?;
+                }
+                PlayerCommand::MoveInQueue {
+                    queue_id,
+                    track_uri,
+                    before,
+                } => {
+                    let (before_queue_id, before_track_uri) = match before {
+                        Some((id, uri)) => (Some(id), Some(uri)),
+                        None => (None, None),
+                    };
+                    let req = MoveInQueueBody {
+                        queue_id: Some(queue_id),
+                        track_uri: Some(track_uri),
+                        from_index: None,
+                        before_queue_id,
+                        before_track_uri,
+                        to_index: None,
+                    };
+                    player.move_in_queue(&req).await?;
+                }
+                PlayerCommand::ClearQueue => {
+                    player.clear_queue().await;
                 }
             }
             self.wake.notify_one();

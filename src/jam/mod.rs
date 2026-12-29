@@ -31,9 +31,12 @@ use crate::listen_along::{
 use crate::party::jam::{By, HOST_PERSON, JamAct, JamPerson};
 use crate::party::{
     GuestTrackMetadataHint, PartyError, PartyErrorCode, PartyManager, PartyRelayState,
-    PartyRequestStatus, sanitize_guest_name,
+    sanitize_guest_name,
 };
-use crate::spotify::{PlayerQueueItem, PlayerSnapshot, SearchTrackItem, TrackSource};
+use crate::spotify::{
+    NamedUri, PlayerContext, PlayerQueueItem, PlayerSnapshot, QueueMove, QueueTarget, RepeatMode,
+    SearchTrackItem, TrackSource,
+};
 use crate::web::relay::party::member::{RoomClient, RoomEvent, RoomLink, Trouble};
 
 /// How often members tell that they are still there.
@@ -55,16 +58,34 @@ pub struct JamTrack {
     pub uri: String,
     pub name: String,
     pub artist_name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artists: Vec<NamedUri>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_uri: Option<String>,
     pub cover_url: Option<String>,
     pub duration_ms: Option<i64>,
 }
 
-/// A song somebody added.
+/// A song somebody added (legacy `requests` view).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomSong {
     pub id: u64,
     pub is_playing: bool,
     pub added_by: String,
+    pub track: JamTrack,
+}
+
+/// One upcoming item in the room's full queue (manually queued OR upcoming from host context).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomQueueItem {
+    pub id: Option<u64>,
+    pub is_queued: bool,
+    pub added_by: Option<String>,
+    pub queue_id: Option<String>,
+    pub context_uid: Option<String>,
+    pub is_pick: bool,
     pub track: JamTrack,
 }
 
@@ -79,8 +100,15 @@ pub struct RoomNow {
     pub is_normal_speed: bool,
     pub position_ms: i64,
     pub at_ms: i64,
+    pub context: Option<PlayerContext>,
+    pub shuffle: bool,
+    pub smart_shuffle: bool,
+    pub can_smart_shuffle: bool,
+    pub repeat_mode: RepeatMode,
     pub track: Option<JamTrack>,
     pub next: Option<JamTrack>,
+    pub playing_added_by: Option<String>,
+    pub queue: Vec<RoomQueueItem>,
     pub songs: Vec<RoomSong>,
 }
 
@@ -163,6 +191,7 @@ pub enum JamEnd {
 pub enum Effect {
     Music,
     Silence,
+    QueuedAll { added: usize, total: usize },
     Other,
 }
 
@@ -183,11 +212,18 @@ pub struct JamPersonView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JamSong {
-    pub id: u64,
+    pub id: Option<u64>,
     #[serde(flatten)]
     pub track: JamTrack,
-    pub added_by: String,
+    pub is_queued: bool,
+    pub added_by: Option<String>,
     pub is_mine: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_pick: bool,
 }
 
 /// All there is to show.
@@ -213,6 +249,11 @@ pub struct JamState {
     pub position_ms: i64,
     /// When the song was there, by the clock of this computer.
     pub position_timestamp_ms: i64,
+    pub context: Option<PlayerContext>,
+    pub shuffle: bool,
+    pub smart_shuffle: bool,
+    pub can_smart_shuffle: bool,
+    pub repeat_mode: RepeatMode,
     pub queue: Vec<JamSong>,
     pub sync: Sync,
     /// Whether you stepped out with a pause, so that whatever you play next brings you back.
@@ -617,6 +658,20 @@ impl JamManager {
             .map(|_| ())
     }
 
+    pub async fn queue_all(&self, uri: &str) -> Result<(usize, usize), PartyError> {
+        if let Some(member) = self.member() {
+            let (you, added, total) = member
+                .client
+                .queue_all(uri)
+                .await
+                .map_err(from_the_room)?;
+            self.heard_about_us(&member, you);
+            return Ok((added, total));
+        }
+        let code = self.party.jam_code().await.ok_or_else(no_jam)?;
+        self.party.jam_queue_all(&code, By::Host, uri).await
+    }
+
     /// Looks for songs with our own Spotify, so the relay does not learn what we look for.
     pub async fn search(&self, query: &str) -> Result<Vec<SearchTrackItem>, PartyError> {
         self.party.search_tracks(query, MAX_SEARCH_RESULTS).await
@@ -645,11 +700,18 @@ impl JamManager {
         if !is_member && !self.party.is_jam() {
             return None;
         }
-        let track_uri = song_of_command(name, body);
+        let has_queue_item = body["queue_item"].is_object();
+        let has_context = body["context_uri"]
+            .as_str()
+            .is_some_and(|uri| !uri.trim().is_empty());
+        let track_uri = body["track_uri"]
+            .as_str()
+            .map(str::trim)
+            .filter(|uri| !uri.is_empty());
         let name = match name {
             "toggle" if self.is_heard().await => "pause",
             "toggle" => "resume",
-            "play" if track_uri.is_none() && !body["context_uri"].is_string() => "resume",
+            "play" if !has_queue_item && !has_context && track_uri.is_none() => "resume",
             name => name,
         };
         if let Some(member) = member {
@@ -664,18 +726,35 @@ impl JamManager {
                 "resume" if is_on_a_break || !is_apart => {
                     return Some(self.resume_as_member(&member).await);
                 }
-                // There is an answer to this below.
-                "play" if is_on_a_break && track_uri.is_none() => {}
                 // Whoever uses the controls of everyone wants to hear what they do.
-                "next" | "previous" | "seek" | "play" if is_on_a_break && member.may_control() => {
+                "next" | "previous" | "seek" | "play"
+                    if is_on_a_break && member.may_control() =>
+                {
                     member.come_back();
                 }
-                "queue" | "queue/all" if is_on_a_break => {}
-                // Whoever left has a player of their own.
+                // Queue & room-control actions while on a break still go to the Jam instead of
+                // falling through to the guest's local player.
+                "queue"
+                | "queue/all"
+                | "queue/move"
+                | "queue/remove"
+                | "queue/clear"
+                | "shuffle"
+                | "repeat"
+                | "play"
+                | "next"
+                | "previous"
+                | "seek"
+                    if is_on_a_break => {}
+                // Whoever left (not just paused on a break) has a player of their own.
                 _ if is_apart => return None,
                 _ => {}
             }
         }
+        let has_explicit_device = body["device_id"]
+            .as_str()
+            .is_some_and(|id| !id.trim().is_empty());
+        let has_order = body["order"].as_array().is_some_and(|a| !a.is_empty());
         let act = match name {
             "pause" => JamAct::Pause,
             "resume" => JamAct::Resume,
@@ -688,29 +767,85 @@ impl JamManager {
                 return Some(queued.await.map(|()| Effect::Other));
             }
             "queue/all" => {
-                let error = "In a Jam you can add single songs, not whole albums or playlists.";
-                let error = PartyError::new(PartyErrorCode::InvalidInput, error);
-                return Some(Err(error));
+                let uri = body["uri"].as_str().unwrap_or_default();
+                let queued = self.queue_all(uri).await;
+                return Some(queued.map(|(added, total)| Effect::QueuedAll { added, total }));
             }
-            // What the host plays, everyone hears anyway.
-            _ if !is_member => return None,
-            "play" => match track_uri {
-                Some(uri) => {
+            "queue/clear" => JamAct::ClearQueue,
+            "queue/remove" => JamAct::Remove {
+                id: body["id"].as_u64(),
+                queue_id: body["queue_id"].as_str().map(str::to_string),
+                track_uri: track_uri.map(str::to_string),
+            },
+            "queue/move" => match parse_move_command(body) {
+                Ok(act) => act,
+                Err(err) => return Some(Err(err)),
+            },
+            "shuffle" => {
+                if !is_member && has_explicit_device {
+                    return None;
+                }
+                JamAct::Shuffle {
+                    enabled: body["enabled"].as_bool().unwrap_or(false),
+                    smart: body["smart"].as_bool().unwrap_or(false),
+                }
+            }
+            "repeat" => {
+                if !is_member && has_explicit_device {
+                    return None;
+                }
+                let Ok(mode) = serde_json::from_value::<RepeatMode>(body["mode"].clone()) else {
+                    return Some(Err(PartyError::new(
+                        PartyErrorCode::InvalidInput,
+                        "Invalid repeat mode",
+                    )));
+                };
+                JamAct::Repeat(mode)
+            }
+            "play" => {
+                // Let the host's own player handle Smart Order or explicit device targeting.
+                if !is_member && (has_order || has_explicit_device) {
+                    return None;
+                }
+                if has_queue_item {
+                    let Ok(target) =
+                        serde_json::from_value::<QueueTarget>(body["queue_item"].clone())
+                    else {
+                        return Some(Err(PartyError::new(
+                            PartyErrorCode::InvalidInput,
+                            "Invalid queue_item target",
+                        )));
+                    };
+                    JamAct::PlayQueueItem(target)
+                } else if has_context {
+                    let context_uri = body["context_uri"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_string();
+                    let skip_to_uri = body["skip_to_uri"]
+                        .as_str()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    let skip_to_index = body["skip_to_index"]
+                        .as_u64()
+                        .and_then(|i| u32::try_from(i).ok());
+                    let position_ms = body["position_ms"].as_i64();
+                    JamAct::PlayContext {
+                        context_uri,
+                        skip_to_uri,
+                        skip_to_index,
+                        position_ms,
+                    }
+                } else if let Some(uri) = track_uri {
                     let hint = GuestTrackMetadataHint::default();
                     let queued = self.queue(uri, hint, true).await;
                     return Some(queued.map(|()| Effect::Other));
+                } else {
+                    JamAct::Resume
                 }
-                None => {
-                    let error = "In a Jam you can play single songs, not whole playlists.";
-                    let error = PartyError::new(PartyErrorCode::InvalidInput, error);
-                    return Some(Err(error));
-                }
-            },
-            "shuffle" | "repeat" => {
-                let error = "In a Jam only the host can change that.";
-                return Some(Err(PartyError::new(PartyErrorCode::NotAllowed, error)));
             }
-            // Volume and speakers are everyone's own.
+            // Volume, speakers, and Smart Order are everyone's own.
             _ => return None,
         };
         let effect = match act {
@@ -1088,10 +1223,6 @@ impl JamManager {
             guest_id: Some(guest.guest_id),
         }));
         let sync = people.first().and_then(|host| host.sync).unwrap_or_default();
-        let playing = room
-            .requests
-            .iter()
-            .find(|song| song.status == PartyRequestStatus::Playing);
         let player = room.player;
         Some(JamState {
             role: JamRole::Host,
@@ -1110,32 +1241,46 @@ impl JamManager {
             everyone_controls: jam.everyone_controls,
             can_control: true,
             people,
-            added_by: playing.map(|song| song.guest_name.clone()),
+            added_by: jam.playing_added_by,
             track: player.track.map(|track| JamTrack {
                 uri: track.uri,
                 name: track.name,
                 artist_name: track.all_artists,
+                artists: track.artists,
+                album_name: track.album.as_ref().map(|a| a.name.clone()),
+                album_uri: track.album.map(|a| a.uri).filter(|u| !u.is_empty()),
                 cover_url: track.cover_url,
                 duration_ms: Some(track.duration_ms).filter(|ms| *ms > 0),
             }),
             is_playing: player.is_playing && !player.is_paused,
             position_ms: player.position_ms,
             position_timestamp_ms: player.position_timestamp_ms,
-            queue: room
-                .requests
+            context: player.context,
+            shuffle: player.shuffle,
+            smart_shuffle: player.smart_shuffle,
+            can_smart_shuffle: player.can_smart_shuffle,
+            repeat_mode: player.repeat_mode,
+            queue: jam
+                .queue
                 .into_iter()
-                .filter(|song| song.status == PartyRequestStatus::Pending)
-                .map(|song| JamSong {
-                    id: song.id,
+                .map(|entry| JamSong {
+                    id: entry.id,
                     track: JamTrack {
-                        uri: song.track_uri,
-                        name: song.track_name,
-                        artist_name: song.artist_name,
-                        cover_url: song.cover_url,
-                        duration_ms: song.duration_ms,
+                        uri: entry.item.uri,
+                        name: entry.item.name,
+                        artist_name: entry.item.artist_name,
+                        artists: entry.item.artists,
+                        album_name: entry.item.album_name,
+                        album_uri: entry.item.album_uri,
+                        cover_url: entry.item.cover_url,
+                        duration_ms: entry.item.duration_ms,
                     },
-                    added_by: song.guest_name,
-                    is_mine: song.is_mine,
+                    is_queued: entry.item.is_queued,
+                    added_by: entry.added_by,
+                    is_mine: entry.is_mine,
+                    queue_id: entry.item.queue_id,
+                    context_uid: entry.item.context_uid,
+                    is_pick: entry.item.is_pick,
                 })
                 .collect(),
             sync,
@@ -1160,15 +1305,19 @@ fn member_state(member: &Membership) -> JamState {
         ..Default::default()
     };
     let Some(now) = &room.now else { return state };
-    let playing = now.songs.iter().find(|song| song.is_playing);
     state.name = now.name.clone();
     state.everyone_controls = now.everyone_controls;
     state.can_control = now.everyone_controls;
-    state.added_by = playing.map(|song| song.added_by.clone());
+    state.added_by = now.playing_added_by.clone();
     state.track = now.track.clone();
     state.is_playing = now.is_playing;
     state.position_ms = now.position_ms;
     state.position_timestamp_ms = now.at_ms - room.offset_ms.unwrap_or(0);
+    state.context = now.context.clone();
+    state.shuffle = now.shuffle;
+    state.smart_shuffle = now.smart_shuffle;
+    state.can_smart_shuffle = now.can_smart_shuffle;
+    state.repeat_mode = now.repeat_mode;
     let people = now.people.iter().map(|person| {
         let is_you = Some(person.id) == room.you.person;
         JamPersonView {
@@ -1186,13 +1335,20 @@ fn member_state(member: &Membership) -> JamState {
         }
     });
     state.people = people.collect();
-    let waiting = now.songs.iter().filter(|song| !song.is_playing);
-    state.queue = waiting
-        .map(|song| JamSong {
-            id: song.id,
-            track: song.track.clone(),
-            added_by: song.added_by.clone(),
-            is_mine: room.you.song_ids.contains(&song.id),
+    state.queue = now
+        .queue
+        .iter()
+        .map(|entry| JamSong {
+            id: entry.id,
+            track: entry.track.clone(),
+            is_queued: entry.is_queued,
+            added_by: entry.added_by.clone(),
+            is_mine: entry
+                .id
+                .is_some_and(|id| room.you.song_ids.contains(&id)),
+            queue_id: entry.queue_id.clone(),
+            context_uid: entry.context_uid.clone(),
+            is_pick: entry.is_pick,
         })
         .collect();
     state
@@ -1232,11 +1388,47 @@ fn own(snapshot: &PlayerSnapshot) -> Own {
     }
 }
 
-/// The one song a command is about. One picked from an album or a playlist comes as the place to
-/// start in it, but the room only takes the song.
-fn song_of_command<'a>(name: &str, body: &'a Value) -> Option<&'a str> {
-    let picked = || body["skip_to_uri"].as_str().filter(|_| name == "play");
-    body["track_uri"].as_str().or_else(picked)
+fn parse_move_command(body: &Value) -> Result<JamAct, PartyError> {
+    if let (Some(from_index), Some(to_index)) = (
+        body["from_index"].as_u64().map(|v| v as usize),
+        body["to_index"].as_u64().map(|v| v as usize),
+    ) {
+        let track_uri = body["track_uri"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                PartyError::new(PartyErrorCode::InvalidInput, "track_uri must not be empty")
+            })?
+            .to_string();
+        return Ok(JamAct::MoveItem(QueueMove {
+            queue_id: body["queue_id"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            track_uri,
+            from_index,
+            before_queue_id: body["before_queue_id"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            before_track_uri: body["before_track_uri"]
+                .as_str()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            to_index,
+        }));
+    }
+    if let Some(id) = body["id"].as_u64() {
+        return Ok(JamAct::Move {
+            id,
+            before: body["before"].as_u64(),
+        });
+    }
+    Err(PartyError::new(
+        PartyErrorCode::InvalidInput,
+        "Provide from_index/to_index with track_uri, or id",
+    ))
 }
 
 #[cfg(test)]
@@ -1246,13 +1438,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_song_picked_from_a_playlist_is_a_song() {
-        let picked = json!({ "context_uri": "spotify:album:a", "skip_to_uri": "spotify:track:b" });
-        assert_eq!(song_of_command("play", &picked), Some("spotify:track:b"));
-        assert_eq!(song_of_command("queue", &picked), None);
-        let alone = json!({ "track_uri": "spotify:track:a" });
-        assert_eq!(song_of_command("play", &alone), Some("spotify:track:a"));
-        let whole = json!({ "context_uri": "spotify:album:a" });
-        assert_eq!(song_of_command("play", &whole), None);
+    fn parse_move_command_accepts_full_queue_and_legacy_shapes() {
+        let full = json!({
+            "track_uri": "spotify:track:a",
+            "queue_id": "q1",
+            "from_index": 0,
+            "before_track_uri": "spotify:track:b",
+            "to_index": 2
+        });
+        assert_eq!(
+            parse_move_command(&full).unwrap(),
+            JamAct::MoveItem(QueueMove {
+                queue_id: Some("q1".to_string()),
+                track_uri: "spotify:track:a".to_string(),
+                from_index: 0,
+                before_queue_id: None,
+                before_track_uri: Some("spotify:track:b".to_string()),
+                to_index: 2,
+            })
+        );
+        let legacy = json!({ "id": 3, "before": 1 });
+        assert_eq!(
+            parse_move_command(&legacy).unwrap(),
+            JamAct::Move {
+                id: 3,
+                before: Some(1)
+            }
+        );
     }
 }

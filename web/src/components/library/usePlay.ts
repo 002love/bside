@@ -1,14 +1,20 @@
 import { useMemo } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { usePlayerState } from '@/headless';
+import { useOptionalJamState } from '@/hooks/jamContext';
+import { jamButtons } from '@/lib/jamApi';
 import { samePlace } from '@/lib/libraryApi';
-import { isDjVoiceClip } from '@/lib/utils';
+import { isDjVoiceClip, isLikedSongsContext } from '@/lib/utils';
 
 export interface Play {
   /** Music comes from this account's player right now. */
   isPlaying: boolean;
   /** Spotify's DJ is actively speaking a voice break right now. */
   isDjSpeaking: boolean;
+  /** Whether playback can be switched to another song, album or playlist (false for restricted Jam guests). */
+  canControl: boolean;
+  /** True when currently following someone else's Jam as a member. */
+  isJamMember: boolean;
   /** The song in the player, playing or not. */
   isSong: (songUri: string) => boolean;
   /** The player goes through this album, playlist or artist. */
@@ -24,10 +30,16 @@ export interface Play {
 export function usePlay(): Play {
   const { selfUri } = useLibraryNav();
   const player = usePlayerState();
+  const jamState = useOptionalJamState();
+  const sharedJam = jamState && jamButtons(jamState).areForEveryone ? jamState : null;
+  const canControl = sharedJam ? sharedJam.can_control : true;
+  const isJamMember = Boolean(sharedJam && sharedJam.role === 'member');
   const { play, togglePlay, addToQueue } = player;
   const isPlaying = player.isPlaying && !player.isPaused;
-  const currentUri = player.track?.uri ?? null;
-  const contextUri = player.context?.uri ?? null;
+  const currentUri = (sharedJam ? sharedJam.track?.uri : null) ?? player.track?.uri ?? null;
+  const contextUri = isJamMember
+    ? (sharedJam?.context?.uri ?? null)
+    : (player.context?.uri ?? null);
   const isDjSpeaking = isPlaying && isDjVoiceClip(currentUri);
 
   return useMemo(() => {
@@ -36,20 +48,39 @@ export function usePlay(): Play {
     return {
       isPlaying,
       isDjSpeaking,
+      canControl,
+      isJamMember,
       isSong,
       isFrom,
       playThing: (uri) => {
         if (isFrom(uri)) void togglePlay();
-        else void play({ context_uri: uri });
+        else if (canControl && !(isJamMember && isLikedSongsContext(null, uri))) {
+          void play({ context_uri: uri });
+        }
       },
       playSong: (uri, from) => {
         // The song in the player is marked current everywhere. Pausing and resuming it keeps its
         // own queue and Jam instead of replacing them with whichever list it was seen in.
         if (isSong(uri)) void togglePlay();
-        else if (from === null) void play({ track_uri: uri });
-        else void play({ context_uri: from, skip_to_uri: uri });
+        else if (!canControl) return;
+        else if (from === null || (isJamMember && isLikedSongsContext(null, from))) {
+          void play({ track_uri: uri });
+        } else {
+          void play({ context_uri: from, skip_to_uri: uri });
+        }
       },
       addToQueue: (uri) => void addToQueue(uri),
     };
-  }, [isPlaying, isDjSpeaking, currentUri, contextUri, selfUri, play, togglePlay, addToQueue]);
+  }, [
+    isPlaying,
+    isDjSpeaking,
+    canControl,
+    isJamMember,
+    currentUri,
+    contextUri,
+    selfUri,
+    play,
+    togglePlay,
+    addToQueue,
+  ]);
 }

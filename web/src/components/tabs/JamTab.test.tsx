@@ -20,6 +20,7 @@ const LINK = 'https://relay.example/p/ABCD2345';
 
 const song = (id: number, more: Partial<JamSong> = {}): JamSong => ({
   id,
+  is_queued: true,
   uri: `spotify:track:${id}`,
   name: `Song ${id}`,
   artist_name: 'Artist',
@@ -52,6 +53,10 @@ const NO_JAM: JamState = {
   can_control: false,
   people: [],
   track: null,
+  context: null,
+  shuffle: false,
+  smart_shuffle: false,
+  repeat_mode: 'off',
   added_by: null,
   is_playing: false,
   position_ms: 0,
@@ -108,8 +113,10 @@ const render = (state: JamState, more: Partial<UseJamResult> = {}) => {
     setEveryoneControls: done(),
     removePerson: done(),
     addSong: done(),
+    playQueueItem: done(),
     moveSong: done(),
     removeSong: done(),
+    clearQueue: done(),
     ...more,
   };
   onOpenLink = vi.fn();
@@ -287,8 +294,24 @@ describe('in a Jam', () => {
     expect(input.value).toBe('');
   });
 
-  it('lets everyone sort the queue, also with the keyboard', async () => {
-    await render(LISTENING);
+  it('lets everyone sort, jump and clear the queue when allowed to control', async () => {
+    const queue = [
+      song(1, { queue_id: 'q1' }),
+      song(2, { queue_id: 'q2' }),
+      song(3, { id: null, is_queued: false, added_by: null, context_uid: 'c3' }),
+    ];
+    await render({
+      ...LISTENING,
+      context: {
+        uri: 'spotify:playlist:gold',
+        name: 'golden hour',
+        context_type: 'playlist',
+        image_url: null,
+      },
+      queue,
+    });
+    expect(container.textContent).toContain('Next from golden hour');
+
     const press = (id: number, key: string) =>
       act(async () => {
         byLabel(`Move Song ${id}. Use the arrow keys.`)!.dispatchEvent(
@@ -296,13 +319,45 @@ describe('in a Jam', () => {
         );
       });
     await press(3, 'ArrowUp');
-    expect(jam.moveSong).toHaveBeenLastCalledWith(3, 2);
+    expect(jam.moveSong).toHaveBeenLastCalledWith({
+      track_uri: 'spotify:track:3',
+      queue_id: null,
+      from_index: 2,
+      before_queue_id: 'q2',
+      before_track_uri: 'spotify:track:2',
+      to_index: 1,
+    });
     await press(2, 'ArrowDown');
-    expect(jam.moveSong).toHaveBeenLastCalledWith(2, null);
+    expect(jam.moveSong).toHaveBeenLastCalledWith({
+      track_uri: 'spotify:track:2',
+      queue_id: 'q2',
+      from_index: 1,
+      before_queue_id: null,
+      before_track_uri: null,
+      to_index: 3,
+    });
     await press(1, 'ArrowUp');
     expect(jam.moveSong).toHaveBeenCalledTimes(2);
+
+    // Upcoming context songs cannot be removed, only clicked to play or reordered.
+    expect(byLabel('Remove Song 3')).toBeNull();
+    await click(byLabel('Play Song 3'));
+    expect(jam.playQueueItem).toHaveBeenLastCalledWith({
+      index: 2,
+      uri: 'spotify:track:3',
+      uid: 'c3',
+    });
+
     await click(byLabel('Remove Song 2'));
-    expect(jam.removeSong).toHaveBeenCalledWith(2);
+    expect(jam.removeSong).toHaveBeenCalledWith({
+      id: 2,
+      queue_id: 'q2',
+      track_uri: 'spotify:track:2',
+    });
+
+    await click(button('Clear queue'));
+    expect(jam.clearQueue).toHaveBeenCalledOnce();
+
     await openMenu();
     expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
     await click(button('Leave'));
@@ -311,11 +366,19 @@ describe('in a Jam', () => {
   });
 
   it('leaves only the own songs to those who may not control', async () => {
-    const queue = [song(1), song(2, { is_mine: true })];
+    const queue = [
+      song(1, { queue_id: 'q1' }),
+      song(2, { is_mine: true, queue_id: 'q2' }),
+      song(3, { id: null, is_queued: false, added_by: null, context_uid: 'c3' }),
+    ];
     await render({ ...LISTENING, everyone_controls: false, can_control: false, queue });
     expect(container.textContent).toContain('Maya controls the music. You can add songs.');
+    expect(container.textContent).toContain('Song 3');
+    expect(button('Clear queue')).toBeUndefined();
+    expect(byLabel('Play Song 1')).toBeNull();
     expect(byLabel('Remove Song 1')).toBeNull();
     expect(byLabel('Remove Song 2')).not.toBeNull();
+    expect(byLabel('Remove Song 3')).toBeNull();
     expect(byLabel('Move Song 2. Use the arrow keys.')).toBeNull();
   });
 
@@ -336,11 +399,22 @@ describe('in a Jam', () => {
     }
   });
 
-  it('keeps a long queue short', async () => {
-    await render({ ...HOSTING, queue: Array.from({ length: 12 }, (_, n) => song(n + 1)) });
-    expect(byLabel('Remove Song 8')).not.toBeNull();
-    expect(byLabel('Remove Song 9')).toBeNull();
-    await click(button('Show 4 more'));
-    expect(byLabel('Remove Song 12')).not.toBeNull();
+  it('shows the full shared queue without truncating', async () => {
+    const queue = [
+      ...Array.from({ length: 6 }, (_, n) => song(n + 1, { queue_id: `q${n + 1}` })),
+      ...Array.from({ length: 6 }, (_, n) =>
+        song(n + 7, {
+          id: null,
+          is_queued: false,
+          added_by: null,
+          context_uid: `c${n + 7}`,
+        }),
+      ),
+    ];
+    await render({ ...HOSTING, queue });
+    expect(byLabel('Remove Song 6')).not.toBeNull();
+    expect(byLabel('Play Song 12')).not.toBeNull();
+    expect(container.textContent).toContain('Song 12');
+    expect(container.textContent).not.toContain('Show');
   });
 });

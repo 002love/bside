@@ -2,16 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listenToServer } from '@/lib/appStream';
 import {
   addSong,
+  clearQueue,
   getJam,
   isJamState,
   joinJam,
   leaveJam,
   moveSong,
+  playQueueItem,
   rejoinJam,
   removePerson,
   removeSong,
   setEveryoneControls,
   startJam,
+  type JamMoveSongPayload,
+  type JamPlayQueueItemPayload,
+  type JamRemoveSongPayload,
 } from '@/lib/jamApi';
 import { PartyApiError } from '@/lib/partyApi';
 import type { JamState } from '@/types/jam';
@@ -37,8 +42,10 @@ export interface UseJamResult {
   setEveryoneControls: (everyone: boolean) => Promise<boolean>;
   removePerson: (guestId: string) => Promise<boolean>;
   addSong: (song: AddedSong) => Promise<boolean>;
-  moveSong: (id: number, before: number | null) => Promise<boolean>;
-  removeSong: (id: number) => Promise<boolean>;
+  playQueueItem: (item: JamPlayQueueItemPayload) => Promise<boolean>;
+  moveSong: (move: JamMoveSongPayload) => Promise<boolean>;
+  removeSong: (song: JamRemoveSongPayload) => Promise<boolean>;
+  clearQueue: () => Promise<boolean>;
 }
 
 /** The Jam this bside is in, kept up to date for as long as the component is there. */
@@ -147,8 +154,10 @@ export function useJam(): UseJamResult {
         run('settings', () => setEveryoneControls(everyone)),
       removePerson: (guestId: string) => run('person', () => removePerson(guestId)),
       addSong: (song: AddedSong) => run('add', () => addSong(song)),
-      moveSong: (id: number, before: number | null) => run('move', () => moveSong(id, before)),
-      removeSong: (id: number) => run('remove', () => removeSong(id)),
+      playQueueItem: (item: JamPlayQueueItemPayload) => run('play', () => playQueueItem(item)),
+      moveSong: (move: JamMoveSongPayload) => run('move', () => moveSong(move)),
+      removeSong: (song: JamRemoveSongPayload) => run('remove', () => removeSong(song)),
+      clearQueue: () => run('clear', clearQueue),
     }),
     [run],
   );

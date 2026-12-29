@@ -69,6 +69,7 @@ import {
   type LibraryKey,
   type NavKey,
 } from '@/hooks/useAppRouter';
+import { JamStateContext } from '@/hooks/jamContext';
 import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
@@ -1617,7 +1618,8 @@ function AppShell() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <LibraryProvider nav={libraryNav} people={libraryPeopleNow}>
+      <JamStateContext value={jam.isOn ? jam.state : null}>
+        <LibraryProvider nav={libraryNav} people={libraryPeopleNow}>
         <TooltipProvider delayDuration={180}>
           <div
             inert={startScreenOpen || !startSettled}
@@ -1853,6 +1855,7 @@ function AppShell() {
           )}
         </TooltipProvider>
       </LibraryProvider>
+      </JamStateContext>
     </MotionConfig>
   );
 }

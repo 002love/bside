@@ -18,9 +18,10 @@ use super::api::dj::{
     api_mood_picture, api_mood_save,
 };
 use super::api::jam::{
-    JamCommands, api_jam_join, api_jam_leave, api_jam_look, api_jam_move_song, api_jam_queue,
-    api_jam_rejoin, api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings,
-    api_jam_start, api_jam_state, api_jam_stream, player_commands_for_the_room,
+    JamCommands, api_jam_clear_queue, api_jam_join, api_jam_leave, api_jam_look,
+    api_jam_move_song, api_jam_play_queue_item, api_jam_queue, api_jam_rejoin,
+    api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
+    api_jam_state, api_jam_stream, player_commands_for_the_room,
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_friends_songs, api_library, api_library_saved, api_playlist,
@@ -327,7 +328,8 @@ pub fn build_router_with_options(
     let library_source = options
         .library
         .unwrap_or_else(|| Arc::new(SpotifySource::new(Arc::clone(&player))));
-    let library = LibraryHub::new(library_source, db_path.clone());
+    let library = Arc::new(LibraryHub::new(library_source, db_path.clone()));
+    party.attach_library(Arc::clone(&library));
     let dj_source = options
         .dj
         .unwrap_or_else(|| Arc::new(SpotifyDj::new(Arc::clone(&player))));
@@ -363,7 +365,7 @@ pub fn build_router_with_options(
         account_profile,
         auth_in_progress,
         pending_auth: Arc::new(Mutex::new(None)),
-        library: Arc::new(library),
+        library,
         dj: Arc::new(dj),
         http,
     };
@@ -500,8 +502,10 @@ pub fn build_router_with_options(
         .route("/jam/settings", post(api_jam_settings))
         .route("/jam/people/remove", post(api_jam_remove_person))
         .route("/jam/queue", post(api_jam_queue))
+        .route("/jam/queue/play", post(api_jam_play_queue_item))
         .route("/jam/queue/move", post(api_jam_move_song))
         .route("/jam/queue/remove", post(api_jam_remove_song))
+        .route("/jam/queue/clear", post(api_jam_clear_queue))
         .route("/jam/search", get(api_jam_search))
         .route("/party", get(api_party_state))
         .route("/party/stream", get(api_party_stream))

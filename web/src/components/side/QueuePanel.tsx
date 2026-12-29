@@ -83,11 +83,26 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     return preview < 0 ? ordered : ordered.slice(0, preview);
   }, [ordered]);
   const canReorder = draggableSongs.filter((song) => song.move !== null).length > 1;
-  const from = !isShared && ordered.some((song) => !song.isQueued) ? playsFrom(context) : null;
-  const previewUri = snapshot?.shuffle ? undefined : context?.uri;
+  const canControlJam = !isShared || Boolean(jamState?.can_control);
+  const effectiveContext = isShared ? (jamState?.context ?? null) : context;
+  const from = ordered.some((song) => !song.isQueued) ? playsFrom(effectiveContext) : null;
+  const hasQueued = isShared ? ordered.some((song) => song.isQueued) : queued > 0;
+  const previewUri = isShared || snapshot?.shuffle ? undefined : context?.uri;
+  const {
+    playQueueItem: playJamQueueItem,
+    removeSong: removeFromJam,
+    moveSong: moveInJam,
+    clearQueue: clearJamQueue,
+  } = jam;
   const playUpcoming = useCallback(
     (song: QueuedSong, index: number) => {
       const { uri, uid, orderIndex } = song;
+      if (isShared) {
+        void playJamQueueItem({ index, uri, uid: uid ?? null }).then((ok) => {
+          if (!ok) tell(`${song.name} could not be played. Try again.`);
+        });
+        return;
+      }
       const preview = !song.isQueued && previewUri && unsavedOrder(previewUri);
       if (previewUri && preview && preview.includes(uri)) {
         const indexed = orderIndex !== undefined && preview[orderIndex] === uri;
@@ -100,15 +115,14 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
         void play({ queue_item: { index, uri, uid } });
       }
     },
-    [previewUri, play],
+    [isShared, playJamQueueItem, previewUri, play],
   );
-  const { removeSong: removeFromJam, moveSong: moveInJam } = jam;
   const removeSong = useCallback(
     async ({ uri, name, removal }: QueuedSong) => {
       if (!removal) return;
       if ('queueId' in removal) {
         void removeFromQueue({ queue_id: removal.queueId, track_uri: uri });
-      } else if (!(await removeFromJam(removal.jamId))) {
+      } else if (!(await removeFromJam(removal.jam))) {
         // Why is on the page of the Jam.
         tell(`${name} is still in the queue. Try again.`);
       }
@@ -117,11 +131,17 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   );
   const clearAdded = useCallback(async () => {
     if (inFlightRef.current === 0) setOrder(null);
+    if (isShared) {
+      if (!(await clearJamQueue())) {
+        tell('Could not clear the queue. Try again.');
+      }
+      return;
+    }
     const res = await clearQueue();
     if (res === null) {
       tell('Could not clear the queue. Try again.');
     }
-  }, [clearQueue]);
+  }, [isShared, clearJamQueue, clearQueue]);
 
   const moveSong = useCallback(
     async (song: QueuedSong, toIndex: number, before: QueuedSong | null): Promise<boolean> => {
@@ -137,9 +157,17 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
       setOrder({ isShared, keys: nextKeys });
       let ok: boolean;
       try {
-        if ('jamId' in song.move) {
-          const beforeJamId = before?.move && 'jamId' in before.move ? before.move.jamId : null;
-          ok = await moveInJam(song.move.jamId, beforeJamId);
+        if ('jam' in song.move) {
+          const beforeQueueId =
+            before?.move && 'jam' in before.move ? (before.move.queueId ?? null) : null;
+          ok = await moveInJam({
+            track_uri: song.uri,
+            queue_id: song.move.queueId ?? null,
+            from_index: fromIndex,
+            before_queue_id: beforeQueueId,
+            before_track_uri: before?.uri ?? null,
+            to_index: toIndex,
+          });
         } else {
           const beforeFields =
             before?.move && 'queueId' in before.move
@@ -239,7 +267,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                     Next from{' '}
                     <ThingLink
                       uri={from.uri}
-                      known={{ name: from.name, imageUrl: context?.image_url }}
+                      known={{ name: from.name, imageUrl: effectiveContext?.image_url }}
                       onOpen={open}
                       title={from.name}
                       className="hover:text-white focus-visible:text-white"
@@ -252,7 +280,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                 )
               }
               action={
-                !isShared && queued > 0 ? (
+                hasQueued && canControlJam ? (
                   <button
                     type="button"
                     title="Remove songs added by hand"
@@ -272,7 +300,7 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                         rowIndex={index}
                         canMove={canReorder && song.move !== null}
                         isDragged={dragged?.key === song.key}
-                        onPlay={isShared ? undefined : playUpcoming}
+                        onPlay={canControlJam ? playUpcoming : undefined}
                         onRemove={removeSong}
                         onMenu={openTrackMenu}
                       />
@@ -384,13 +412,11 @@ function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
   }
   if (a.move !== b.move) {
     if (!a.move || !b.move) return false;
-    const aJam = 'jamId' in a.move ? a.move.jamId : null;
-    const bJam = 'jamId' in b.move ? b.move.jamId : null;
-    const aQueue = 'queueId' in a.move ? a.move.queueId : null;
-    const bQueue = 'queueId' in b.move ? b.move.queueId : null;
-    const aIdx = 'index' in a.move ? a.move.index : null;
-    const bIdx = 'index' in b.move ? b.move.index : null;
-    if (aJam !== bJam || aQueue !== bQueue || aIdx !== bIdx) return false;
+    const aJam = 'jam' in a.move;
+    const bJam = 'jam' in b.move;
+    const aQueue = 'queueId' in a.move ? (a.move.queueId ?? null) : null;
+    const bQueue = 'queueId' in b.move ? (b.move.queueId ?? null) : null;
+    if (aJam !== bJam || aQueue !== bQueue || a.move.index !== b.move.index) return false;
   }
   if (a.addedBy !== b.addedBy) {
     if (!a.addedBy || !b.addedBy) return false;
@@ -404,11 +430,18 @@ function sameQueueSong(a: QueuedSong, b: QueuedSong): boolean {
   }
   if (a.removal !== b.removal) {
     if (!a.removal || !b.removal) return false;
-    const aJam = 'jamId' in a.removal ? a.removal.jamId : null;
-    const bJam = 'jamId' in b.removal ? b.removal.jamId : null;
+    const aJam = 'jam' in a.removal ? a.removal.jam : null;
+    const bJam = 'jam' in b.removal ? b.removal.jam : null;
     const aQueue = 'queueId' in a.removal ? a.removal.queueId : null;
     const bQueue = 'queueId' in b.removal ? b.removal.queueId : null;
-    if (aJam !== bJam || aQueue !== bQueue) return false;
+    if (
+      aQueue !== bQueue ||
+      (aJam?.id ?? null) !== (bJam?.id ?? null) ||
+      (aJam?.queue_id ?? null) !== (bJam?.queue_id ?? null) ||
+      (aJam?.track_uri ?? null) !== (bJam?.track_uri ?? null)
+    ) {
+      return false;
+    }
   }
   const aArtists = a.artists;
   const bArtists = b.artists;

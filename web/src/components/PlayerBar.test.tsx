@@ -328,6 +328,13 @@ describe('PlayerBar', () => {
   });
 
   it('only offers what works for somebody in a Jam', () => {
+    const setShuffle = vi.fn();
+    const setRepeat = vi.fn();
+    player = {
+      ...player,
+      setShuffle,
+      setRepeat,
+    };
     const state = {
       role: 'member',
       connection: 'online',
@@ -335,6 +342,16 @@ describe('PlayerBar', () => {
       people: [],
       queue: [],
       track: null,
+      context: {
+        uri: 'spotify:playlist:jam',
+        name: 'Late Night',
+        context_type: 'playlist',
+        image_url: null,
+      },
+      shuffle: false,
+      smart_shuffle: false,
+      can_smart_shuffle: true,
+      repeat_mode: 'off',
       sync: 'in_sync',
       can_control: false,
     } as unknown as JamState;
@@ -363,10 +380,44 @@ describe('PlayerBar', () => {
     show({});
     expect(locked()).toEqual(['Enable shuffle', 'Previous track', 'Next track', 'Enable repeat']);
     expect(canSeek()).toBe(false);
+
+    // A controlling member gets shuffle/repeat even when their own local Spotify restrictions disallow them.
+    player = {
+      ...player,
+      activeDevice: null,
+      restrictions: {
+        ...player.restrictions!,
+        can_toggle_shuffle: false,
+        can_toggle_repeat_context: false,
+        can_toggle_repeat_track: false,
+      },
+    };
     show({ can_control: true });
-    expect(locked()).toEqual(['Enable shuffle', 'Enable repeat']);
+    expect(locked()).toEqual([]);
     expect(canSeek()).toBe(true);
+    click('Enable shuffle');
+    expect(setShuffle).toHaveBeenLastCalledWith('on');
+    click('Enable repeat');
+    expect(setRepeat).toHaveBeenLastCalledWith('context');
+
+    // Reads Jam shuffle/smart_shuffle/repeat_mode rather than the member's local snapshot.
+    show({ can_control: true, shuffle: true, smart_shuffle: false, repeat_mode: 'context' });
+    click('Enable Smart Shuffle');
+    expect(setShuffle).toHaveBeenLastCalledWith('smart');
+    click('Repeat playlist (click for repeat one)');
+    expect(setRepeat).toHaveBeenLastCalledWith('track');
+
     // Whoever left has a player of their own again.
+    player = {
+      ...player,
+      activeDevice: DEVICE,
+      restrictions: {
+        ...player.restrictions!,
+        can_toggle_shuffle: true,
+        can_toggle_repeat_context: true,
+        can_toggle_repeat_track: true,
+      },
+    };
     show({ sync: 'stepped_out' });
     expect(locked()).toEqual([]);
     expect(canSeek()).toBe(true);
