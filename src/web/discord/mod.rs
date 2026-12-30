@@ -257,7 +257,7 @@ fn apply_remote_sse(event: &[u8], state: &mut RemoteState) -> bool {
                 return true;
             }
         }
-        Some("live") => {
+        Some("snapshot") => {
             if let Ok(live) = serde_json::from_str::<RemoteLiveEvent>(&data) {
                 let next_owner = live.account_profile.map(|p| p.user_uri);
                 if state.owner != next_owner {
