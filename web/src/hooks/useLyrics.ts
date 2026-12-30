@@ -3,6 +3,10 @@ import { getTrackLyrics, toPlaybackApiError, type TrackLyricsParams } from '@/li
 import type { PlayerQueueItem, PlayerTrack, TrackLyrics } from '@/types/player';
 
 const CLIENT_CACHE_LIMIT = 64;
+/** How long a song may stay without a name before its lyrics are asked for anyway. */
+const NAME_WAIT_MS = 3000;
+/** Until its name is known, a song is called by its URI. */
+const knownName = (name?: string | null) => (name?.startsWith('spotify:') ? '' : (name ?? ''));
 const clientLyricsCache = new Map<string, TrackLyrics>();
 
 function writeClientCache(uri: string, lyrics: TrackLyrics) {
@@ -20,17 +24,19 @@ const underway = new Map<string, Promise<TrackLyrics>>();
 
 function loadLyrics(params: TrackLyricsParams): Promise<TrackLyrics> {
   const { trackUri, refresh } = params;
-  const known = refresh ? undefined : underway.get(trackUri);
+  const key = params.trackName ? trackUri : `${trackUri}#unnamed`;
+  const known = refresh ? undefined : underway.get(key);
   if (known) return known;
   const request = getTrackLyrics(params)
     .then((lyrics) => {
-      writeClientCache(trackUri, lyrics);
+      // Without a name the answer may be missing or worse than it could be.
+      if (params.trackName || lyrics.sync_type === 'synced') writeClientCache(trackUri, lyrics);
       return lyrics;
     })
     .finally(() => {
-      if (underway.get(trackUri) === request) underway.delete(trackUri);
+      if (underway.get(key) === request) underway.delete(key);
     });
-  underway.set(trackUri, request);
+  underway.set(key, request);
   return request;
 }
 
@@ -59,7 +65,7 @@ export function useLyrics(
   next?: PlayerQueueItem | null,
 ): UseLyricsResult {
   const trackUri = track?.uri ?? null;
-  const trackName = track?.name ?? '';
+  const trackName = knownName(track?.name);
   const artistName = track?.artists?.[0]?.name || track?.all_artists || '';
   const albumName = track?.album?.name ?? '';
   const durationMs = track?.duration_ms ?? 0;
@@ -89,7 +95,7 @@ export function useLyrics(
     if (refreshNonce === 0 && clientLyricsCache.has(trackUri)) return;
 
     let isCurrent = true;
-    loadLyrics({
+    const load = () => loadLyrics({
       trackUri,
       trackName: trackName || undefined,
       artistName: artistName || undefined,
@@ -110,22 +116,26 @@ export function useLyrics(
         });
       });
 
+    const timer = trackName ? undefined : window.setTimeout(load, NAME_WAIT_MS);
+    if (trackName) void load();
+
     return () => {
       isCurrent = false;
+      window.clearTimeout(timer);
     };
   }, [enabled, trackUri, trackName, artistName, albumName, durationMs, refreshNonce, requestKey]);
 
   const isSettled = Boolean(cached) || (fetchState != null && fetchState.key === requestKey);
   const nextUri = next?.item_type === 'track' ? next.uri : null;
-  const nextName = next?.name;
+  const nextName = knownName(next?.name);
   const nextArtist = next?.artist_name;
   const nextAlbum = next?.album_name;
   const nextDurationMs = next?.duration_ms;
   useEffect(() => {
-    if (!enabled || !isSettled || !nextUri || clientLyricsCache.has(nextUri)) return;
+    if (!enabled || !isSettled || !nextUri || !nextName || clientLyricsCache.has(nextUri)) return;
     loadLyrics({
       trackUri: nextUri,
-      trackName: nextName || undefined,
+      trackName: nextName,
       artistName: nextArtist || undefined,
       albumName: nextAlbum || undefined,
       durationMs: nextDurationMs ?? undefined,

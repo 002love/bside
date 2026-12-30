@@ -99,7 +99,7 @@ describe('jamStatus', () => {
 });
 
 it('knows what the ordinary buttons can do for you', () => {
-  const all = { areForEveryone: true, canMove: true, canChangeModes: true };
+  const all = { areForEveryone: true, canPause: true, canMove: true, canChangeModes: true };
   expect(jamButtons(null)).toEqual({ ...all, areForEveryone: false });
   expect(jamButtons(jam({ role: 'host' }))).toEqual(all);
   // Members with control can also toggle shuffle and repeat.
@@ -107,6 +107,7 @@ it('knows what the ordinary buttons can do for you', () => {
   const locked = jam({ everyone_controls: false, can_control: false });
   expect(jamButtons(locked)).toEqual({
     areForEveryone: true,
+    canPause: true,
     canMove: false,
     canChangeModes: false,
   });
@@ -122,6 +123,7 @@ it('knows what the ordinary buttons can do for you', () => {
   });
   expect(jamButtons(pausedLocked)).toEqual({
     areForEveryone: true,
+    canPause: true,
     canMove: false,
     canChangeModes: false,
   });
@@ -164,10 +166,10 @@ describe('Spotify Jam protocol helpers', () => {
     );
     expect(syncLabel('stepped_out', 'spotify')).toBeNull();
     expect(syncLabel('stepped_out', 'bside')).toBe('Taking a break');
-    expect(jamButtons({ ...spotifyStepped, can_control: false })).toEqual({
-      areForEveryone: true,
-      canMove: false,
-      canChangeModes: false,
-    });
+    const locked = { ...spotifyStepped, can_control: false };
+    const nothing = { areForEveryone: true, canPause: false, canMove: false, canChangeModes: false };
+    // You can always pause your own player, but not the speaker of the host.
+    expect(jamButtons(locked)).toEqual({ ...nothing, canPause: true });
+    expect(jamButtons({ ...locked, shared_speaker: true })).toEqual(nothing);
   });
 });

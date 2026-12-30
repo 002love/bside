@@ -145,9 +145,10 @@ export function useJam(): UseJamResult {
     setErrorStatus(null);
     try {
       const next = await ask();
-      if (streamedRef.current === streamedBefore) commitState(next);
+      if (askedRef.current === asked && streamedRef.current === streamedBefore) commitState(next);
       return true;
     } catch (err) {
+      if (askedRef.current !== asked) return false;
       setError(err instanceof PartyApiError ? err.message : 'That did not work. Try again.');
       setErrorAction(name);
       setErrorStatus(err instanceof PartyApiError ? err.status : null);

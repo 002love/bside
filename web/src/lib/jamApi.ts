@@ -50,6 +50,7 @@ export interface StartJamOptions {
 }
 
 export interface JoinJamOptions {
+  shared_speaker?: boolean;
   name?: string;
   replace_active?: boolean;
 }
@@ -224,7 +225,9 @@ export function jamStatus(jam: JamState): JamStatus {
 export interface JamButtons {
   /** Otherwise they are only for your own Spotify, as is the queue. */
   areForEveryone: boolean;
-  /** Whether you can skip and seek. Pausing is always possible. */
+  /** Whether you can pause. Always so on your own player, but not on a speaker of the host. */
+  canPause: boolean;
+  /** Whether you can skip and seek. */
   canMove: boolean;
   /** Whether you can shuffle and repeat. */
   canChangeModes: boolean;
@@ -237,6 +240,7 @@ export function jamButtons(jam: JamState | null): JamButtons {
     jam?.role === 'member' && (isSpotify || jam.sync !== 'stepped_out' || jam.on_a_break);
   return {
     areForEveryone: jam?.role === 'host' || isFollowing,
+    canPause: !isFollowing || jam.can_control || !(isSpotify && jam.shared_speaker),
     canMove: !isFollowing || jam.can_control,
     canChangeModes: !isFollowing || jam.can_control,
   };

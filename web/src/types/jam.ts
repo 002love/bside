@@ -99,6 +99,8 @@ export interface JamState {
   name: string;
   everyone_controls: boolean;
   can_control: boolean;
+  /** You hear a Spotify Jam from the speaker of the host. Then even a pause is theirs. */
+  shared_speaker?: boolean;
   people: JamPerson[];
   track: JamTrack | null;
   context: JamContext | null;

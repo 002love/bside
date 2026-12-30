@@ -441,11 +441,15 @@ impl PlayerSnapshot {
         if let Some(device) = self
             .devices
             .iter()
-            .find(|d| !d.is_offline && !d.is_restricted)
+            .find(|d| !d.is_offline && !d.is_restricted && !d.is_social_connect)
         {
             return Some(device.id.clone());
         }
-        if let Some(device) = self.devices.iter().find(|d| !d.is_offline) {
+        if let Some(device) = self
+            .devices
+            .iter()
+            .find(|d| !d.is_offline && !d.is_social_connect)
+        {
             return Some(device.id.clone());
         }
         None
@@ -729,7 +733,7 @@ pub(super) fn cover_url_of(track: &ProvidedTrack) -> Option<String> {
 }
 
 fn parse_device(map_id: &str, info: &DeviceInfo, active_device_id: Option<&str>) -> PlayerDevice {
-    let id = if !info.device_id.trim().is_empty() {
+    let id = if !info.device_id.trim().is_empty() && active_device_id != Some(map_id.trim()) {
         info.device_id.trim().to_string()
     } else {
         map_id.trim().to_string()
@@ -745,9 +749,11 @@ fn parse_device(map_id: &str, info: &DeviceInfo, active_device_id: Option<&str>)
     let is_restricted = !info.can_play
         || !info.disallow_playback_reasons.is_empty()
         || caps.is_some_and(|c| !c.is_controllable);
-    let volume_raw = info.volume.min(MAX_SPOTIFY_VOLUME);
+    // A malformed raw reading is not a request for maximum gain.
+    let valid_volume = info.volume <= MAX_SPOTIFY_VOLUME;
+    let volume_raw = if valid_volume { info.volume } else { 0 };
     let volume_percent = spotify_volume_to_percent(volume_raw);
-    let supports_volume = !caps.is_some_and(|c| c.disable_volume);
+    let supports_volume = valid_volume && !caps.is_some_and(|c| c.disable_volume);
     let volume_steps = caps.map(|c| c.volume_steps).unwrap_or(0);
     let is_active = active_device_id.is_some_and(|active| active == id);
 
@@ -955,20 +961,42 @@ fn forget_narrator(uri: &str, artists: &mut Vec<NamedUri>, names: &mut String) {
     *names = format_all_artists(artists);
 }
 
+fn cluster_output(cluster: &Cluster, self_id: &str) -> Option<String> {
+    let raw = cluster.active_device_id.trim();
+    if raw.is_empty() || (!self_id.is_empty() && raw == self_id) {
+        // A controller may receive the Jam's player state with a single
+        // virtual speaker but no local active output. Never infer this
+        // from an ordinary remembered song or an ambiguous device list.
+        let in_jam = super::social_connect::is_spotify_jam_context(
+            cluster
+                .player_state
+                .as_ref()
+                .map(|state| state.context_uri.as_str()),
+        );
+        let mut social = cluster
+            .device
+            .iter()
+            .filter(|(_, d)| d.is_social_connect && !d.is_offline);
+        match (in_jam, social.next(), social.next()) {
+            (true, Some((key, device)), None) => Some(if device.device_id.trim().is_empty() {
+                key.trim().to_owned()
+            } else {
+                device.device_id.trim().to_owned()
+            }),
+            _ => None,
+        }
+    } else {
+        Some(raw.to_string())
+    }
+}
+
 pub fn cluster_to_player_snapshot(
     cluster: &Cluster,
     self_device_id: &str,
     now_ms: i64,
 ) -> PlayerSnapshot {
     let self_id = self_device_id.trim();
-    let active_device_id = {
-        let raw = cluster.active_device_id.trim();
-        if raw.is_empty() || (!self_id.is_empty() && raw == self_id) {
-            None
-        } else {
-            Some(raw.to_string())
-        }
-    };
+    let active_device_id = cluster_output(cluster, self_id);
 
     let mut devices: Vec<PlayerDevice> = cluster
         .device
@@ -979,7 +1007,11 @@ pub fn cluster_to_player_snapshot(
                 && (map_id.trim() == self_id || id_trimmed == self_id);
             let is_observer = info.device_type.enum_value() == Ok(DeviceType::OBSERVER);
             let is_hidden = info.capabilities.as_ref().is_some_and(|c| c.hidden);
-            !is_self && !is_observer && !is_hidden
+            let active_speaker = info.is_social_connect
+                && active_device_id
+                    .as_deref()
+                    .is_some_and(|id| id == map_id.trim() || id == id_trimmed);
+            !is_self && !is_observer && (!is_hidden || active_speaker)
         })
         .map(|(map_id, info)| parse_device(map_id, info, active_device_id.as_deref()))
         .collect();
@@ -1479,16 +1511,23 @@ pub async fn skip_to_queue_item(
     session: &Session,
     device_id: &str,
     target: &QueueTarget,
+    check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
     let changed = || PlayerError::command_failed("The queue changed. Choose the song again.");
     let cluster = read_cluster(session).await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
-    let state = cluster.player_state.as_ref()
-        .filter(|_| cluster.active_device_id.trim() == device_id.trim())
+    let state = cluster
+        .player_state
+        .as_ref()
+        .filter(|_| {
+            cluster_output(&cluster, session.device_id()).as_deref() == Some(device_id.trim())
+        })
         .ok_or_else(changed)?;
     let payload = queue_skip_json(state, target, Utc::now().timestamp_millis()).ok_or_else(changed)?;
+    check()?;
     send_connect_command(session, device_id, &payload).await?;
     if state.is_paused {
+        check()?;
         resume(session, device_id).await?;
     }
     Ok(())
@@ -1939,13 +1978,21 @@ pub async fn play_within_dj(
     session: &Session,
     target_device_id: &str,
     track_uri: &str,
+    check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<bool, PlayerError> {
     let track_uri = validate_spotify_uri(track_uri, "skip_to_uri")?;
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    check()?;
+    if cluster_output(&cluster, session.device_id()).is_some_and(|id| id != target_device_id.trim())
+    {
+        return Err(PlayerError::command_failed(
+            "The output changed. Try again.",
+        ));
+    }
     let Some(state) = cluster.player_state.as_ref().filter(|state| {
-        cluster.active_device_id.trim() == target_device_id.trim()
+        cluster_output(&cluster, session.device_id()).as_deref() == Some(target_device_id.trim())
             && state.track.is_some()
             && is_spotify_dj_context(Some(&state.context_uri), None)
     }) else {
@@ -1953,13 +2000,16 @@ pub async fn play_within_dj(
     };
     let now_ms = Utc::now().timestamp_millis();
     if let Some(payload) = build_go_to_json(state, track_uri, now_ms) {
+        check()?;
         send_connect_command(session, target_device_id, &payload).await?;
         return Ok(true);
     }
     // From an answer of earlier: it comes in between, and then the DJ goes on where it was.
     check_queue(state)?;
     let payload = build_queue_first_json(state, track_uri, now_ms);
+    check()?;
     send_connect_command(session, target_device_id, &payload).await?;
+    check()?;
     skip_next(session, target_device_id).await?;
     Ok(true)
 }
@@ -1970,13 +2020,21 @@ pub async fn play_now_preserving_queue(
     session: &Session,
     target_device_id: &str,
     track_uri: &str,
+    check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
     let track_uri = validate_spotify_uri(track_uri, "track_uri")?;
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
+    check()?;
+    if cluster_output(&cluster, session.device_id()).is_some_and(|id| id != target_device_id.trim())
+    {
+        return Err(PlayerError::command_failed(
+            "The output changed. Try again.",
+        ));
+    }
     if let Some(state) = cluster.player_state.as_ref().filter(|state| {
-        cluster.active_device_id.trim() == target_device_id.trim()
+        cluster_output(&cluster, session.device_id()).as_deref() == Some(target_device_id.trim())
             && state.track.is_some()
             && check_queue(state).is_ok()
     }) {
@@ -1984,9 +2042,12 @@ pub async fn play_now_preserving_queue(
             let _ = set_repeat(session, target_device_id, RepeatMode::Off).await;
         }
         let payload = build_queue_first_json(state, track_uri, Utc::now().timestamp_millis());
+        check()?;
         send_connect_command(session, target_device_id, &payload).await?;
+        check()?;
         skip_next(session, target_device_id).await?;
         if state.is_paused {
+            check()?;
             let _ = resume(session, target_device_id).await;
         }
         return Ok(());
@@ -2198,29 +2259,41 @@ fn check_queue(state: &PlayerState) -> Result<(), PlayerError> {
     }
 }
 
+/// An empty player has nothing in its queue either.
+pub(crate) fn change_empty_queue(change: &QueueChange<'_>) -> Result<bool, PlayerError> {
+    if change.new.is_empty() {
+        return Ok(false);
+    }
+    Err(PlayerError::command_failed(
+        "Nothing plays right now, so there is no queue yet. Play something first.",
+    ))
+}
+
 /// Changes the queue of the active device. Returns `true` if a command was sent to Spotify.
-pub async fn change_queue(session: &Session, change: QueueChange<'_>) -> Result<bool, PlayerError> {
+pub async fn change_queue(
+    session: &Session,
+    change: QueueChange<'_>,
+    allowed: impl FnOnce(&str) -> bool,
+) -> Result<bool, PlayerError> {
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
-    let state = cluster.player_state.as_ref();
-    let Some(state) = state.filter(|state| {
-        !cluster.active_device_id.trim().is_empty() && state.track.is_some()
-    }) else {
-        // An empty player has nothing in its queue either.
-        if change.new.is_empty() {
-            return Ok(false);
-        }
+    let output = cluster_output(&cluster, session.device_id()).unwrap_or_default();
+    if !allowed(&output) {
         return Err(PlayerError::command_failed(
-            "Nothing plays right now, so there is no queue yet. Play something first.",
+            "The queue or Jam changed. Try again.",
         ));
+    }
+    let state = cluster.player_state.as_ref();
+    let Some(state) = state.filter(|state| !output.is_empty() && state.track.is_some()) else {
+        return change_empty_queue(&change);
     };
     let Some(payload) = build_queue_change_json(state, change, Utc::now().timestamp_millis())
     else {
         return Ok(false);
     };
     check_queue(state)?;
-    send_connect_command(session, &cluster.active_device_id, &payload).await?;
+    send_connect_command(session, &output, &payload).await?;
     Ok(true)
 }
 
@@ -2305,6 +2378,62 @@ mod tests {
     fn everybodys_dj_plays_as_the_one_of_the_account() {
         assert_eq!(playable_context(&dj_uri(), "robin"), dj_uri());
         assert_eq!(playable_context("spotify:user:maya:dj", "robin"), dj_uri());
+    }
+
+    #[test]
+    fn only_a_jam_context_can_use_an_unambiguous_social_speaker_without_a_local_output() {
+        let mut cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                is_playing: true,
+                context_uri: "spotify:list:jam-list:session".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let speaker = DeviceInfo {
+            is_social_connect: true,
+            volume: 32768,
+            ..Default::default()
+        };
+        cluster
+            .device
+            .insert("social-connect-session".into(), speaker.clone());
+        let shown = cluster_to_player_snapshot(&cluster, "observer", 123);
+        assert!(shown.is_playing);
+        assert_eq!(shown.devices[0].volume_percent, 50);
+        cluster.device.insert("other".into(), speaker);
+        assert!(
+            cluster_to_player_snapshot(&cluster, "observer", 124)
+                .active_device_id
+                .is_none()
+        );
+        cluster.device.remove("other");
+        cluster
+            .player_state
+            .mut_or_insert_default()
+            .context_uri
+            .clear();
+        let ordinary = cluster_to_player_snapshot(&cluster, "observer", 125);
+        assert!(ordinary.active_device_id.is_none());
+        assert!(ordinary.resolve_target_device_id(None).is_none());
+    }
+
+    #[test]
+    fn invalid_connect_readings_disable_volume_but_zero_is_mute() {
+        for (raw, enabled, percent) in [(0, true, 0), (65_535, true, 100), (65_536, false, 0)] {
+            let device = parse_device(
+                "speaker",
+                &DeviceInfo {
+                    volume: raw,
+                    ..Default::default()
+                },
+                Some("speaker"),
+            );
+            assert_eq!(
+                (device.supports_volume, device.volume_percent),
+                (enabled, percent)
+            );
+        }
     }
 
     #[test]

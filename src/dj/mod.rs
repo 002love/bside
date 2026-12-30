@@ -66,6 +66,10 @@ pub trait DjSource: Send + Sync {
     fn account(&self) -> BoxFuture<'_, Option<String>>;
     fn player(&self) -> BoxFuture<'_, PlayerSnapshot>;
     fn changes(&self) -> broadcast::Receiver<PlayerSnapshot>;
+    /// An event queued before switching outputs may still describe a personal device.
+    fn for_output(&self, player: PlayerSnapshot) -> PlayerSnapshot {
+        player
+    }
     fn start(&self) -> BoxFuture<'_, Result<(), PlayerError>>;
     /// Only heard while [`DjNow::listens`]. May not be sent twice.
     fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>>;
@@ -109,6 +113,10 @@ impl DjSource for SpotifyDj {
 
     fn changes(&self) -> broadcast::Receiver<PlayerSnapshot> {
         self.player.subscribe()
+    }
+
+    fn for_output(&self, player: PlayerSnapshot) -> PlayerSnapshot {
+        self.player.for_output(player)
     }
 
     fn start(&self) -> BoxFuture<'_, Result<(), PlayerError>> {
@@ -395,7 +403,7 @@ impl DjHub {
             };
             let player = match received {
                 None | Some(Err(broadcast::error::RecvError::Closed)) => return,
-                Some(Ok(player)) => player,
+                Some(Ok(player)) => self.source.for_output(player),
                 Some(Err(broadcast::error::RecvError::Lagged(_))) => self.source.player().await,
             };
             self.observe(&player).await;
@@ -724,7 +732,7 @@ impl DjHub {
             let mut still_listens = true;
             for _ in 0..MAX_DRAIN {
                 match changes.try_recv() {
-                    Ok(player) => match player.dj {
+                    Ok(player) => match self.source.for_output(player).dj {
                         Some(dj) if dj.listens => {
                             before = dj;
                             still_listens = true;
@@ -803,7 +811,7 @@ impl DjHub {
         deadline: Instant,
     ) -> Option<PlayerSnapshot> {
         match tokio::time::timeout_at(deadline, changes.recv()).await.ok()? {
-            Ok(player) => Some(player),
+            Ok(player) => Some(self.source.for_output(player)),
             Err(broadcast::error::RecvError::Lagged(_)) => Some(self.source.player().await),
             Err(broadcast::error::RecvError::Closed) => None,
         }

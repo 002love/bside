@@ -1,9 +1,11 @@
 //! Native Spotify Jam (`social-connect/v2`) state management, event handling, and
 //! mapping into bside's unified [`JamState`] / [`JamLook`] representations.
 
+use std::collections::HashMap;
 use std::sync::Mutex as StdMutex;
+use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::follow::Sync;
 use super::{
@@ -15,7 +17,7 @@ use crate::spotify::social_connect::{
     SocialConnectMember, SocialConnectReason, SocialConnectSession, SocialConnectUpdate,
     is_inactive_background_session,
 };
-use crate::spotify::{PlayerSnapshot, RepeatMode, ServiceError};
+use crate::spotify::{PlayerSnapshot, ServiceError};
 
 /// An active native Spotify Jam tracked by bside.
 #[derive(Debug, Clone)]
@@ -38,41 +40,271 @@ pub enum SessionUpdateEffect {
     Ended(JamEnd),
 }
 
-/// Thread-safe holder for the current native Spotify Jam session (never held across `.await`).
+impl ActiveSpotifyJam {
+    pub fn shared_speaker(&self) -> bool {
+        !self.session.is_session_owner && self.session.is_listening == Some(false)
+    }
+
+    pub fn can_control(&self) -> bool {
+        self.session.is_session_owner
+            || !self
+                .session
+                .queue_only_mode
+                .unwrap_or(!self.session.is_controlling)
+    }
+
+    fn host_device(&self) -> Option<&str> {
+        self.session
+            .host_active_device_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                self.session
+                    .host_device_info
+                    .as_ref()?
+                    .device_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+            })
+    }
+
+    /// A guest's cluster can still describe their own output while joining. Only
+    /// expose playback if it belongs to this Jam. Never transfer to an idle player.
+    pub fn speaker_view(&self, mut snap: PlayerSnapshot) -> PlayerSnapshot {
+        if !self.shared_speaker() {
+            return snap;
+        }
+        let social = format!("social-connect-{}", self.session.session_id);
+        let host = self.host_device();
+        let active = snap.active_device_id.as_deref();
+        let target = active.filter(|id| {
+            *id == social
+                || Some(*id) == host
+                || (host.is_none()
+                    && !id.starts_with("social-connect-")
+                    && snap
+                        .devices
+                        .iter()
+                        .any(|d| d.is_social_connect && d.id == *id))
+        });
+        let speaker = target.map(str::to_owned);
+        if target.is_none() {
+            snap = PlayerSnapshot {
+                connected: snap.connected,
+                updated_at_ms: snap.updated_at_ms,
+                devices: snap.devices,
+                ..Default::default()
+            };
+        }
+        snap.devices.retain(|d| Some(&d.id) == speaker.as_ref());
+        for device in &mut snap.devices {
+            device.is_active = true;
+            device.supports_volume &=
+                !device.is_offline && self.session.volume_control_enabled == Some(true);
+        }
+        snap.active_device_id = speaker;
+        snap.restrictions.can_transfer = false;
+        snap
+    }
+}
+
+#[derive(Default)]
+struct State {
+    active: Option<ActiveSpotifyJam>,
+    // A buffered membership update must not re-open the Jam we just left.
+    departed: Option<String>,
+    // A previous speaker can still be active in Connect after leaving. It may also be
+    // one the guest uses without a Jam, so they get it back after a while.
+    former_hosts: HashMap<String, Instant>,
+    revision: u64,
+}
+
+const FORMER_HOST_FOR: Duration = Duration::from_secs(60);
+
+impl State {
+    fn leave_behind(&mut self, host: Option<&str>) {
+        self.former_hosts
+            .extend(host.map(|id| (id.to_owned(), Instant::now())));
+    }
+
+    fn is_former_host(&self, id: &str) -> bool {
+        self.former_hosts
+            .get(id)
+            .is_some_and(|left| left.elapsed() < FORMER_HOST_FOR)
+    }
+
+    fn take(&mut self) -> Option<ActiveSpotifyJam> {
+        self.revision += 1;
+        let old = self.active.take()?;
+        if old.shared_speaker() {
+            self.leave_behind(old.host_device());
+        }
+        self.departed = Some(old.session.session_id.clone());
+        Some(old)
+    }
+
+    fn adopt(&mut self, mut session: SocialConnectSession, fetched: bool) -> SessionUpdateEffect {
+        session.normalize();
+        let id = &session.session_id;
+        let previous = self.active.as_ref().filter(|a| a.session.session_id == *id);
+        let started_by_bside = previous.is_some_and(|a| a.started_by_bside);
+        if let Some(old) = previous {
+            if older(session.timestamp, old.session.timestamp) {
+                return SessionUpdateEffect::Unchanged;
+            }
+            session.queue_only_mode = session.queue_only_mode.or(old.session.queue_only_mode);
+            session.volume_control_enabled = session
+                .volume_control_enabled
+                .or(old.session.volume_control_enabled);
+            session.timestamp = session.timestamp.or(old.session.timestamp);
+            session.is_listening = session.is_listening.or(old.session.is_listening);
+            if !session.session_members.iter().any(|m| m.is_current_user)
+                && let Some(me) = old
+                    .session
+                    .session_members
+                    .iter()
+                    .find(|m| m.is_current_user && !m.id.is_empty())
+                && let Some(member) = session.session_members.iter_mut().find(|m| m.id == me.id)
+            {
+                member.is_current_user = true;
+            }
+            if !fetched {
+                session.host_device_info = session
+                    .host_device_info
+                    .or_else(|| old.session.host_device_info.clone());
+                session.host_active_device_id = session
+                    .host_active_device_id
+                    .or_else(|| old.session.host_active_device_id.clone());
+                if session.join_token().is_none() {
+                    session.join_session_token = old.session.join_token();
+                }
+            }
+        }
+        if is_inactive_background_session(&session, started_by_bside) {
+            if previous.is_some() && (session.is_active == Some(false) || !started_by_bside) {
+                self.take();
+                return SessionUpdateEffect::Ended(JamEnd::Over);
+            }
+            return SessionUpdateEffect::Unchanged;
+        }
+        let local_device_id = previous.and_then(|a| a.local_device_id.clone());
+        if let Some(old) = previous {
+            // The host can move playback while the old cluster is still visible.
+            if old.shared_speaker() {
+                let host = old.host_device().map(str::to_owned);
+                self.leave_behind(host.as_deref());
+            }
+        } else {
+            self.take();
+        }
+        self.active = Some(ActiveSpotifyJam {
+            session,
+            started_by_bside,
+            local_device_id,
+        });
+        self.revision += 1;
+        SessionUpdateEffect::Updated
+    }
+}
+
+fn older(incoming: Option<i64>, current: Option<i64>) -> bool {
+    matches!((incoming, current), (Some(a), Some(b)) if a > 0 && a < b)
+}
+
+/// Keep membership and its revision under the same lock. Never held across I/O.
 #[derive(Default)]
 pub struct SpotifyJam {
-    active: StdMutex<Option<ActiveSpotifyJam>>,
+    state: StdMutex<State>,
 }
 
 impl SpotifyJam {
-    pub fn active(&self) -> Option<ActiveSpotifyJam> {
-        self.active
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
             .lock()
             .unwrap_or_else(|broken| broken.into_inner())
-            .clone()
+    }
+
+    pub fn active(&self) -> Option<ActiveSpotifyJam> {
+        self.lock().active.clone()
+    }
+
+    /// Once the old speaker has disappeared from Connect it may become
+    /// available again as an ordinary device, including on another account.
+    pub(crate) fn observe_devices(&self, snap: &PlayerSnapshot) {
+        let mut state = self.lock();
+        if !snap.connected {
+            state.former_hosts.clear();
+        } else if !state
+            .active
+            .as_ref()
+            .is_some_and(ActiveSpotifyJam::shared_speaker)
+            && let Some(active) = &snap.active_device_id
+            && !state.is_former_host(active)
+            && !active.starts_with("social-connect-")
+            && !snap
+                .devices
+                .iter()
+                .any(|d| d.is_social_connect && d.id == *active)
+        {
+            state
+                .former_hosts
+                .retain(|host, _| snap.devices.iter().any(|d| d.id == *host));
+        }
+    }
+
+    pub(crate) fn former_speaker(&self, id: &str) -> bool {
+        let state = self.lock();
+        !state
+            .active
+            .as_ref()
+            .is_some_and(ActiveSpotifyJam::shared_speaker)
+            && (state.is_former_host(id) || id.starts_with("social-connect-"))
+    }
+
+    pub(crate) fn player_view(&self, mut snap: PlayerSnapshot) -> PlayerSnapshot {
+        let state = self.lock();
+        if let Some(jam) = state.active.as_ref().filter(|jam| jam.shared_speaker()) {
+            return jam.speaker_view(snap);
+        }
+        // Never reinterpret the last shared cluster as the guest's own player.
+        let personal =
+            |id: &str| !state.is_former_host(id) && !id.starts_with("social-connect-");
+        if snap.active_device_id.as_deref().is_some_and(|id| {
+            !personal(id)
+                || snap
+                    .devices
+                    .iter()
+                    .any(|d| d.id == id && d.is_social_connect)
+        }) {
+            snap = PlayerSnapshot {
+                connected: snap.connected,
+                updated_at_ms: snap.updated_at_ms,
+                devices: snap.devices,
+                ..Default::default()
+            };
+        }
+        snap.devices
+            .retain(|d| personal(&d.id) && !d.is_social_connect);
+        snap
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.lock().revision
     }
 
     pub fn is_active(&self) -> bool {
-        self.active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner())
-            .is_some()
+        self.lock().active.is_some()
     }
 
-    /// Returns `true` if the currently active Spotify Jam matches `token_or_session_id`.
     pub fn matches_token_or_id(&self, token_or_session_id: &str) -> bool {
         let target = token_or_session_id.trim();
-        if target.is_empty() {
-            return false;
-        }
-        let guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        guard.as_ref().is_some_and(|active| {
-            active.session.session_id == target
-                || active.session.join_token().as_deref() == Some(target)
-        })
+        !target.is_empty()
+            && self.lock().active.as_ref().is_some_and(|active| {
+                active.session.session_id == target
+                    || active.session.join_token().as_deref() == Some(target)
+            })
     }
 
     pub fn set_active(
@@ -82,172 +314,116 @@ impl SpotifyJam {
         local_device_id: Option<String>,
     ) {
         session.normalize();
-        let mut guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        let preserved_device = local_device_id.or_else(|| {
-            guard
-                .as_ref()
-                .filter(|prev| prev.session.session_id == session.session_id)
-                .and_then(|prev| prev.local_device_id.clone())
-        });
-        *guard = Some(ActiveSpotifyJam {
+        let mut state = self.lock();
+        state.revision += 1;
+        state.active = Some(ActiveSpotifyJam {
             session,
             started_by_bside,
-            local_device_id: preserved_device,
+            local_device_id,
         });
     }
 
     pub fn take(&self) -> Option<ActiveSpotifyJam> {
-        self.active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner())
-            .take()
+        self.lock().take()
     }
 
     pub fn clear(&self) -> bool {
-        self.take().is_some()
+        self.lock().take().is_some()
     }
 
-    pub fn set_queue_only_optimistic(&self, queue_only: bool) -> bool {
-        let mut guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        if let Some(active) = guard.as_mut()
-            && active.session.queue_only_mode != queue_only
-        {
-            active.session.queue_only_mode = queue_only;
-            return true;
+    pub fn set_queue_only_optimistic(&self, id: &str, queue_only: bool) {
+        let mut state = self.lock();
+        if let Some(active) = state.active.as_mut().filter(|a| a.session.session_id == id) {
+            active.session.queue_only_mode = Some(queue_only);
+            state.revision += 1;
+        }
+    }
+
+    pub fn remove_member_optimistic(&self, id: &str, member_id: &str) -> bool {
+        let mut state = self.lock();
+        if let Some(active) = state.active.as_mut().filter(|a| a.session.session_id == id) {
+            let members = &mut active.session.session_members;
+            let before = members.len();
+            members.retain(|m| m.id.trim() != member_id.trim());
+            if before != members.len() {
+                state.revision += 1;
+                return true;
+            }
         }
         false
     }
 
-    pub fn remove_member_optimistic(&self, member_id: &str) -> bool {
-        let mut guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-        if let Some(active) = guard.as_mut() {
-            let before = active.session.session_members.len();
-            active
-                .session
-                .session_members
-                .retain(|m| m.id.trim() != member_id.trim());
-            return active.session.session_members.len() != before;
-        }
-        false
-    }
-
-    /// Applies a live `social-connect/v2/session_update` Dealer push.
-    ///
-    /// When `bside_active` is `true`, an external Spotify Jam update will never clobber the
-    /// active bside Jam.
     pub fn apply_session_update(
         &self,
-        mut update: SocialConnectUpdate,
-        bside_active: bool,
-    ) -> SessionUpdateEffect {
-        update.normalize();
-
-        if update.reason.is_session_ended() {
-            let mut guard = self
-                .active
-                .lock()
-                .unwrap_or_else(|broken| broken.into_inner());
-            let Some(current) = guard.as_ref() else {
-                return SessionUpdateEffect::Unchanged;
-            };
-            let matches_current = update
-                .session
-                .as_ref()
-                .map(|s| s.session_id.trim())
-                .filter(|id| !id.is_empty())
-                .is_none_or(|id| id == current.session.session_id);
-            if !matches_current {
-                return SessionUpdateEffect::Unchanged;
-            }
-            *guard = None;
-            let ended = match update.reason {
-                SocialConnectReason::YouWereKicked => JamEnd::Removed,
-                _ => JamEnd::Over,
-            };
-            return SessionUpdateEffect::Ended(ended);
-        }
-
-        let Some(session) = update.session else {
-            return SessionUpdateEffect::Unchanged;
-        };
-
-        self.apply_candidate_session(session, bside_active)
-    }
-
-    /// Applies the result of `get_current_session(...)` (used on startup and reconnect).
-    pub fn apply_fetched_session(
-        &self,
-        fetched: Option<SocialConnectSession>,
-        bside_active: bool,
-    ) -> SessionUpdateEffect {
-        match fetched {
-            Some(mut session) => {
-                session.normalize();
-                self.apply_candidate_session(session, bside_active)
-            }
-            None => {
-                let mut guard = self
-                    .active
-                    .lock()
-                    .unwrap_or_else(|broken| broken.into_inner());
-                if guard.take().is_some() {
-                    SessionUpdateEffect::Ended(JamEnd::Over)
-                } else {
-                    SessionUpdateEffect::Unchanged
-                }
-            }
-        }
-    }
-
-    fn apply_candidate_session(
-        &self,
-        session: SocialConnectSession,
+        update: SocialConnectUpdate,
         bside_active: bool,
     ) -> SessionUpdateEffect {
         if bside_active {
             return SessionUpdateEffect::Unchanged;
         }
-
-        let mut guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|broken| broken.into_inner());
-
-        let same_session = guard
+        let mut state = self.lock();
+        let current = state.active.as_ref().map(|a| &a.session);
+        let id = update
+            .session
             .as_ref()
-            .is_some_and(|prev| prev.session.session_id == session.session_id);
-        let started_by_bside = guard
-            .as_ref()
-            .is_some_and(|prev| same_session && prev.started_by_bside);
-
-        if is_inactive_background_session(&session, started_by_bside) {
-            if same_session && (session.is_active == Some(false) || !started_by_bside) {
-                *guard = None;
-                return SessionUpdateEffect::Ended(JamEnd::Over);
+            .map(|s| s.session_id.trim())
+            .filter(|id| !id.is_empty());
+        let timestamp = update
+            .timestamp
+            .or_else(|| update.session.as_ref()?.timestamp);
+        if let Some(old) = current {
+            if id.is_some_and(|id| id != old.session_id) {
+                if older(timestamp, old.timestamp) {
+                    return SessionUpdateEffect::Unchanged;
+                }
+                if !matches!(
+                    update.reason,
+                    SocialConnectReason::YouJoined | SocialConnectReason::NewSession
+                ) {
+                    return SessionUpdateEffect::Unchanged;
+                }
+            } else if older(timestamp, old.timestamp) {
+                return SessionUpdateEffect::Unchanged;
             }
+        }
+        if update.reason.is_session_ended() {
+            if state.take().is_none() {
+                return SessionUpdateEffect::Unchanged;
+            }
+            return SessionUpdateEffect::Ended(match update.reason {
+                SocialConnectReason::YouWereKicked => JamEnd::Removed,
+                _ => JamEnd::Over,
+            });
+        }
+        let Some(mut session) = update.session else {
+            return SessionUpdateEffect::Unchanged;
+        };
+        if state.departed.as_ref() == Some(&session.session_id)
+            && current.is_none_or(|old| old.session_id != session.session_id)
+        {
+            // Even YOU_JOINED may be a buffered acknowledgement. A fresh
+            // REST snapshot or an explicit local join can reopen this Jam.
             return SessionUpdateEffect::Unchanged;
         }
+        session.timestamp = timestamp;
+        state.adopt(session, false)
+    }
 
-        let local_device_id = guard
-            .as_ref()
-            .filter(|_| same_session)
-            .and_then(|prev| prev.local_device_id.clone());
-
-        *guard = Some(ActiveSpotifyJam {
-            session,
-            started_by_bside,
-            local_device_id,
-        });
-        SessionUpdateEffect::Updated
+    pub fn apply_fetched_session(
+        &self,
+        fetched: Option<SocialConnectSession>,
+        bside_active: bool,
+        revision: u64,
+    ) -> SessionUpdateEffect {
+        let mut state = self.lock();
+        if bside_active || revision != state.revision {
+            return SessionUpdateEffect::Unchanged;
+        }
+        match fetched {
+            Some(session) => state.adopt(session, true),
+            None if state.take().is_some() => SessionUpdateEffect::Ended(JamEnd::Over),
+            None => SessionUpdateEffect::Unchanged,
+        }
     }
 }
 
@@ -289,8 +465,8 @@ pub fn map_session_to_jam_state(
         JamRole::Member
     };
 
-    let everyone_controls = !session.queue_only_mode;
-    let can_control = session.is_session_owner || !session.queue_only_mode;
+    let everyone_controls = !session.queue_only_mode.unwrap_or(!session.is_controlling);
+    let can_control = session.is_session_owner || everyone_controls;
 
     let members = ordered_members(session);
     let any_marked_you = members.iter().any(|m| m.is_current_user);
@@ -300,8 +476,8 @@ pub fn map_session_to_jam_state(
         .enumerate()
         .map(|(index, member)| {
             let is_host = session.is_member_owner(member);
-            let is_you = member.is_current_user
-                || (!any_marked_you && session.is_session_owner && is_host);
+            let is_you =
+                member.is_current_user || (!any_marked_you && session.is_session_owner && is_host);
             let name = {
                 let raw = member.effective_display_name().trim();
                 if raw.is_empty() {
@@ -310,8 +486,8 @@ pub fn map_session_to_jam_state(
                     raw.to_string()
                 }
             };
-            let guest_id = (!is_host && !member.id.trim().is_empty())
-                .then(|| member.id.trim().to_string());
+            let guest_id =
+                (!is_host && !member.id.trim().is_empty()).then(|| member.id.trim().to_string());
             JamPersonView {
                 id: Some((index + 1) as u32),
                 name,
@@ -379,13 +555,23 @@ pub fn map_session_to_jam_state(
         can_start_bside: false,
         can_start_spotify: true,
         can_start: true,
-        connection: JamConnection::Online,
+        connection: if !player.connected {
+            JamConnection::Reconnecting
+        } else if !session.is_session_owner
+            && session.is_listening == Some(false)
+            && player.active_device_id.is_none()
+        {
+            JamConnection::Connecting
+        } else {
+            JamConnection::Online
+        },
         message: None,
         ended: None,
         link: session.share_url(),
         name: session_display_name(session),
         everyone_controls,
         can_control,
+        shared_speaker: !session.is_session_owner && session.is_listening == Some(false),
         people,
         track,
         added_by: None,
@@ -473,86 +659,42 @@ pub fn service_error_to_party_error(err: ServiceError) -> PartyError {
 
 /// Builds a Connect player command payload suitable for `social_connect::send_session_command`.
 pub fn build_session_command(name: &str, body: &Value, now_ms: i64) -> Option<Value> {
-    let logging = json!({ "command_initiated_time": now_ms });
-    match name {
-        "pause" => Some(json!({
-            "command": {
-                "endpoint": "pause",
-                "logging_params": logging,
-            }
-        })),
-        "resume" => Some(json!({
-            "command": {
-                "endpoint": "resume",
-                "logging_params": logging,
-            }
-        })),
-        "next" => Some(json!({
-            "command": {
-                "endpoint": "skip_next",
-                "logging_params": logging,
-            }
-        })),
-        "previous" => Some(json!({
-            "command": {
-                "endpoint": "skip_prev",
-                "logging_params": logging,
-            }
-        })),
+    use crate::spotify::{ShuffleMode, player};
+    Some(match name {
+        "pause" | "resume" => player::build_simple_command_json(name, now_ms),
+        "next" => player::build_simple_command_json("skip_next", now_ms),
+        "previous" => player::build_simple_command_json("skip_prev", now_ms),
         "seek" => {
-            let pos = body["position_ms"].as_i64().unwrap_or(0).max(0);
-            Some(json!({
-                "command": {
-                    "endpoint": "seek_to",
-                    "value": pos,
-                    "logging_params": logging,
-                }
-            }))
+            player::build_seek_command_json(body["position_ms"].as_u64()?.try_into().ok()?, now_ms)
         }
         "queue" => {
             let uri = body["track_uri"].as_str()?.trim();
-            if uri.is_empty() {
+            if !uri.starts_with("spotify:track:") && !uri.starts_with("spotify:episode:") {
                 return None;
             }
-            Some(crate::spotify::player::build_add_to_queue_command_json(
-                uri, now_ms,
-            ))
+            player::build_add_to_queue_command_json(uri, now_ms)
         }
-        "shuffle" => {
-            let enabled = body["enabled"].as_bool().unwrap_or(false);
-            Some(json!({
-                "command": {
-                    "endpoint": "set_shuffling_context",
-                    "value": enabled,
-                    "logging_params": logging,
-                }
-            }))
-        }
-        "repeat" => {
-            let mode: RepeatMode = serde_json::from_value(body["mode"].clone()).ok()?;
-            let (repeating_context, repeating_track) = match mode {
-                RepeatMode::Off => (false, false),
-                RepeatMode::Context => (true, false),
-                RepeatMode::Track => (true, true),
-            };
-            Some(json!({
-                "command": {
-                    "endpoint": "set_options",
-                    "repeating_context": repeating_context,
-                    "repeating_track": repeating_track,
-                    "logging_params": logging,
-                }
-            }))
-        }
-        _ => None,
-    }
+        "shuffle" => player::build_shuffle_command_json(
+            ShuffleMode::new(
+                body["enabled"].as_bool()?,
+                body["smart"].as_bool().unwrap_or(false),
+            ),
+            false,
+            now_ms,
+        ),
+        "repeat" => player::build_repeat_command_json(
+            serde_json::from_value(body["mode"].clone()).ok()?,
+            now_ms,
+        ),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::spotify::social_connect::SocialConnectSessionType;
-    use crate::spotify::{NamedUri, PlayerContext, PlayerQueueItem, PlayerTrack};
+    use crate::spotify::{NamedUri, PlayerContext, PlayerQueueItem, PlayerTrack, RepeatMode};
 
     fn sample_member(
         id: &str,
@@ -562,6 +704,7 @@ mod tests {
         is_listening: bool,
     ) -> SocialConnectMember {
         SocialConnectMember {
+            playback_control: None,
             timestamp: Some(1_735_000_000_000),
             id: id.to_string(),
             username: name.to_lowercase(),
@@ -592,9 +735,9 @@ mod tests {
             is_session_owner: is_owner,
             is_active: Some(true),
             is_discoverable: true,
-            is_listening: true,
+            is_listening: Some(true),
             is_controlling: !queue_only_mode,
-            queue_only_mode,
+            queue_only_mode: Some(queue_only_mode),
             initial_session_type: SocialConnectSessionType::Remote,
             host_active_device_id: Some("dev-1".to_string()),
             host_device_info: None,
@@ -650,6 +793,127 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn slow_rest_and_buffered_dealer_updates_cannot_undo_join_and_leave() {
+        let jam = SpotifyJam::default();
+        let before = jam.revision();
+        let session = sample_session(false, true);
+        jam.set_active(session.clone(), true, Some("local".into()));
+        let joined = jam.revision();
+        assert_eq!(
+            jam.apply_fetched_session(None, false, before),
+            SessionUpdateEffect::Unchanged
+        );
+        let mut old = sample_session(false, false);
+        old.timestamp = Some(session.timestamp.unwrap() - 10);
+        for reason in [
+            SocialConnectReason::UserJoined,
+            SocialConnectReason::SessionDeleted,
+        ] {
+            let update = SocialConnectUpdate {
+                session: Some(old.clone()),
+                reason,
+                ..Default::default()
+            };
+            assert_eq!(
+                jam.apply_session_update(update, false),
+                SessionUpdateEffect::Unchanged
+            );
+        }
+        assert!(!jam.active().unwrap().can_control());
+        jam.take();
+        assert_eq!(
+            jam.apply_fetched_session(Some(session.clone()), false, joined),
+            SessionUpdateEffect::Unchanged
+        );
+        for reason in [
+            SocialConnectReason::UserJoined,
+            SocialConnectReason::YouJoined,
+            SocialConnectReason::NewSession,
+        ] {
+            let update = SocialConnectUpdate {
+                session: Some(session.clone()),
+                reason,
+                ..Default::default()
+            };
+            assert_eq!(
+                jam.apply_session_update(update, false),
+                SessionUpdateEffect::Unchanged
+            );
+        }
+        assert!(!jam.is_active());
+    }
+
+    #[test]
+    fn leaving_after_a_speaker_switch_protects_both_outputs() {
+        let jam = SpotifyJam::default();
+        let mut session = sample_session(false, false);
+        session.is_listening = Some(false);
+        jam.set_active(session.clone(), true, None);
+        session.host_active_device_id = Some("dev-2".into());
+        jam.apply_fetched_session(Some(session), false, jam.revision());
+        jam.take();
+        for id in ["dev-1", "dev-2"] {
+            let mut snap = sample_player(true);
+            snap.active_device_id = Some(id.into());
+            jam.observe_devices(&snap);
+            assert!(jam.player_view(snap).active_device_id.is_none());
+            assert!(jam.former_speaker(id));
+        }
+        // The same speaker may play for the guest alone later on.
+        for left in jam.lock().former_hosts.values_mut() {
+            *left -= FORMER_HOST_FOR;
+        }
+        let mut snap = sample_player(true);
+        snap.active_device_id = Some("dev-2".into());
+        assert_eq!(jam.player_view(snap).active_device_id.as_deref(), Some("dev-2"));
+        assert!(!jam.former_speaker("dev-2"));
+    }
+
+    #[test]
+    fn binary_membership_update_preserves_rest_only_permissions() {
+        use crate::spotify::social_connect::{SocialConnectEvent, parse_dealer_event};
+        use librespot_protocol::social_connect_v2::{Session, SessionUpdate, SessionUpdateReason};
+        use protobuf::{Message, MessageField};
+        let jam = SpotifyJam::default();
+        jam.set_active(sample_session(false, true), true, Some("observer".into()));
+        let bytes = SessionUpdate {
+            reason: SessionUpdateReason::USER_JOINED.into(),
+            session: MessageField::some(Session {
+                session_id: "sess-abc".into(),
+                is_controlling: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .write_to_bytes()
+        .unwrap();
+        let SocialConnectEvent::SessionUpdate(update) =
+            parse_dealer_event("social-connect/v2/session_update", &bytes).unwrap()
+        else {
+            panic!()
+        };
+        jam.apply_session_update(*update, false);
+        let active = jam.active().unwrap();
+        assert!(!active.can_control());
+        assert!(!active.shared_speaker());
+        assert_eq!(active.session.volume_control_enabled, Some(false));
+        assert_eq!(active.local_device_id.as_deref(), Some("observer"));
+        assert_eq!(active.session.join_token().as_deref(), Some("tok_xyz"));
+    }
+
+    #[test]
+    fn session_commands_use_the_same_seek_and_repeat_as_connect() {
+        let seek =
+            build_session_command("seek", &serde_json::json!({"position_ms": 42}), 0).unwrap();
+        assert_eq!(seek["command"]["position"], 42);
+        assert!(build_session_command("seek", &Value::Null, 0).is_none());
+        let repeat =
+            build_session_command("repeat", &serde_json::json!({"mode": "track"}), 0).unwrap();
+        assert_eq!(repeat["command"]["repeating_track"], true);
+        assert_eq!(repeat["command"]["repeating_context"], false);
     }
 
     #[test]
@@ -768,7 +1032,7 @@ mod tests {
             ..Default::default()
         };
 
-        let effect = holder.apply_fetched_session(Some(bg.clone()), false);
+        let effect = holder.apply_fetched_session(Some(bg.clone()), false, 0);
         assert_eq!(effect, SessionUpdateEffect::Unchanged);
         assert!(!holder.is_active());
 
@@ -809,7 +1073,11 @@ mod tests {
     #[test]
     fn session_ended_reasons_clear_state_and_report_removed_or_over() {
         let holder = SpotifyJam::default();
-        holder.set_active(sample_session(false, false), true, Some("dev-1".to_string()));
+        holder.set_active(
+            sample_session(false, false),
+            true,
+            Some("dev-1".to_string()),
+        );
         assert!(holder.is_active());
 
         let kicked = SocialConnectUpdate {

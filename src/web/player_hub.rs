@@ -9,6 +9,7 @@ use tokio::sync::{Notify, RwLock, broadcast, watch};
 
 use super::live::LiveFriendItem;
 use super::play_order::{PlayOrder, Step};
+use crate::jam::spotify::{ActiveSpotifyJam, SpotifyJam};
 use crate::library::LibraryHub;
 use crate::library::model::LIKED_SONGS_URI;
 use crate::listen_along::{
@@ -22,15 +23,48 @@ use crate::soloist::{SoloistManager, SoloistPhase, SoloistStateSnapshot};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::social_connect::SocialConnectEvent;
 use crate::spotify::{
-    Crossfade, HandOver, LyricsCache, LyricsQuery, PlayRequest, PlayerContext, PlayerError,
-    PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueueMove,
+    Crossfade, HandOver, LyricsCache, LyricsQuery, LyricsSyncType, PlayRequest, PlayerContext,
+    PlayerError, PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueueMove,
     QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle, TrackLyrics, TrackSource,
     build_lrclib_client, fetch_track_lyrics, lookup_track_by_uri, player as spotify_player,
     search_tracks,
 };
 
+const VOLUME_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Copies names and covers between two views of the same song and its queue.
+pub(super) fn carry_names(named: &PlayerSnapshot, into: &mut PlayerSnapshot) {
+    into.track.clone_from(&named.track);
+    if into.duration_ms == 0 {
+        into.duration_ms = named.duration_ms;
+    }
+    if into.context.as_ref().map(|c| &c.uri) == named.context.as_ref().map(|c| &c.uri) {
+        into.context.clone_from(&named.context);
+    }
+    for (row, named) in into.queue_next.iter_mut().zip(&named.queue_next) {
+        if row.uri == named.uri
+            && row.queue_id == named.queue_id
+            && row.context_uid == named.context_uid
+        {
+            row.clone_from(named);
+        }
+    }
+}
+
+/// Captured before any library lookup, settling delay or network read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QueueTarget {
+    generation: u64,
+    jam: Option<(String, bool)>,
+    device: Option<String>,
+}
+
 pub struct PlayerHub {
     latest: RwLock<PlayerSnapshot>,
+    jam: OnceLock<Arc<SpotifyJam>>,
+    // Keep a slow Connect fallback in the same FIFO as local writes to that device.
+    volume_writes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub(crate) refresh_player: Notify,
     lyrics_cache: LyricsCache,
     lrclib_client: reqwest::Client,
     tx: broadcast::Sender<PlayerSnapshot>,
@@ -51,6 +85,7 @@ pub struct PlayerHub {
     smart_shuffles: Mutex<HashMap<String, (SmartShuffle, Instant)>>,
     /// Held while the queue is read and written, and tracks the latest flushed removal generation.
     queue_changed: tokio::sync::Mutex<QueueChanged>,
+    queue_scope: Mutex<Option<QueueTarget>>,
     /// When a player was last told something.
     told_at: Mutex<Option<Instant>>,
     /// Songs that were just taken out of the queue. Spotify may show them for a moment longer.
@@ -121,6 +156,9 @@ impl PlayerHub {
         let (session_changes, _rx) = watch::channel(0u64);
         Self {
             latest: RwLock::new(PlayerSnapshot::default()),
+            jam: OnceLock::new(),
+            volume_writes: Mutex::default(),
+            refresh_player: Notify::new(),
             lyrics_cache: LyricsCache::new(),
             lrclib_client: build_lrclib_client(),
             tx,
@@ -134,6 +172,7 @@ impl PlayerHub {
             crossfade_surprise: Notify::new(),
             smart_shuffles: Mutex::default(),
             queue_changed: tokio::sync::Mutex::default(),
+            queue_scope: Mutex::default(),
             told_at: Mutex::default(),
             unwanted: Mutex::default(),
             clear_queue: Mutex::default(),
@@ -147,9 +186,14 @@ impl PlayerHub {
     /// The dashboard and party guests use the same in-memory lyrics cache.
     pub(super) async fn lyrics(
         &self,
-        query: LyricsQuery,
+        mut query: LyricsQuery,
         refresh: bool,
     ) -> anyhow::Result<TrackLyrics> {
+        // A song that has no name yet is called by its URI.
+        query.track_name = query
+            .track_name
+            .filter(|name| !name.starts_with("spotify:"));
+        let is_named = query.track_name.is_some() && query.artist_name.is_some();
         if self.is_offline() {
             return Ok(TrackLyrics::empty(query.track_uri));
         }
@@ -158,7 +202,10 @@ impl PlayerHub {
         }
         let session = self.active_session().await;
         let lyrics = fetch_track_lyrics(session.as_ref(), &self.lrclib_client, &query).await?;
-        self.lyrics_cache.put(lyrics.clone()).await;
+        // Without a name only Spotify was asked. LRCLIB may still know better.
+        if is_named || lyrics.sync_type == LyricsSyncType::Synced {
+            self.lyrics_cache.put(lyrics.clone()).await;
+        }
         Ok(lyrics)
     }
 
@@ -166,8 +213,45 @@ impl PlayerHub {
         self.offline
     }
 
+    pub(crate) fn attach_spotify_jam(&self, jam: Arc<SpotifyJam>) {
+        let _ = self.jam.set(jam);
+    }
+
+    fn shared_jam(&self) -> Option<ActiveSpotifyJam> {
+        self.jam
+            .get()?
+            .active()
+            .filter(ActiveSpotifyJam::shared_speaker)
+    }
+
+    pub(crate) fn uses_shared_speaker(&self) -> bool {
+        self.shared_jam().is_some()
+    }
+
+    /// A guest's library rearrangements should never reload the host's queue.
+    pub(crate) fn follows_library(&self) -> bool {
+        self.jam
+            .get()
+            .and_then(|jam| jam.active())
+            .is_none_or(|jam| jam.session.is_session_owner)
+    }
+
+    pub(crate) fn can_control_playback(&self) -> bool {
+        self.jam
+            .get()
+            .and_then(|jam| jam.active())
+            .is_none_or(|jam| jam.can_control())
+    }
+
+    pub(crate) fn for_output(&self, snap: PlayerSnapshot) -> PlayerSnapshot {
+        match self.jam.get() {
+            Some(jam) => jam.player_view(snap),
+            None => snap,
+        }
+    }
+
     pub async fn snapshot(&self) -> PlayerSnapshot {
-        self.latest.read().await.clone()
+        self.for_output(self.latest.read().await.clone())
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<PlayerSnapshot> {
@@ -279,7 +363,11 @@ impl PlayerHub {
         }
         {
             let mut guard = self.latest.write().await;
-            if !self.reconcile_clear_queue(&mut snapshot) {
+            if let Some(jam) = self.jam.get() {
+                jam.observe_devices(&snapshot);
+            }
+            self.select_queue(&snapshot);
+            if self.shared_jam().is_none() && !self.reconcile_clear_queue(&mut snapshot) {
                 self.reconcile_queue_order(&mut snapshot);
                 let unwanted = self.unwanted_songs();
                 if !unwanted.is_empty() {
@@ -294,6 +382,20 @@ impl PlayerHub {
             let _ = self.confirmed.send(snapshot.clone());
             let _ = self.tx.send(snapshot);
         }
+    }
+
+    /// Metadata may arrive after an optimistic command or a local volume event.
+    /// Never replay the old transport, devices or queue order along with it.
+    pub(crate) async fn publish_metadata(&self, enriched: PlayerSnapshot) {
+        let mut current = self.latest.write().await;
+        if current.active_device_id != enriched.active_device_id
+            || current.track_instance != enriched.track_instance
+            || current.track.as_ref().map(|t| &t.uri) != enriched.track.as_ref().map(|t| &t.uri)
+        {
+            return;
+        }
+        carry_names(&enriched, &mut current);
+        let _ = self.tx.send(current.clone());
     }
 
     fn with_crossfade<T>(&self, work: impl FnOnce(&mut Crossfade) -> T) -> T {
@@ -381,17 +483,40 @@ impl PlayerHub {
         self.crossfade_surprise.notified().await;
     }
 
-    async fn update_optimistic(
+    // Rollbacks, just like commands, belong to the output where they started.
+    async fn update_queue(
         &self,
+        target: &QueueTarget,
+        change: impl FnOnce(&mut PlayerSnapshot, i64),
+    ) {
+        let mut current = self.latest.write().await;
+        if !self.matches_target(target, current.active_device_id.as_deref()) {
+            return;
+        }
+        let now = Utc::now().timestamp_millis();
+        change(&mut current, now);
+        current.updated_at_ms = now;
+        let _ = self.tx.send(current.clone());
+    }
+
+    /// The command's HTTP response can arrive after Spotify has already
+    /// reported another track, output or volume. Keep that newer report.
+    async fn update_after(
+        &self,
+        confirmed: broadcast::Receiver<PlayerSnapshot>,
         mutator: impl FnOnce(&mut PlayerSnapshot, i64),
     ) -> PlayerSnapshot {
-        let now_ms = Utc::now().timestamp_millis();
         let mut guard = self.latest.write().await;
+        if !confirmed.is_empty() {
+            self.refresh_player.notify_one();
+            return self.for_output(guard.clone());
+        }
+        let now_ms = Utc::now().timestamp_millis();
         mutator(&mut guard, now_ms);
         guard.updated_at_ms = now_ms;
         let next = guard.clone();
         let _ = self.tx.send(next.clone());
-        next
+        self.for_output(next)
     }
 
     pub async fn set_session(&self, session: Option<Session>) {
@@ -532,7 +657,7 @@ impl PlayerHub {
             .iter()
             .find(|d| !d.is_offline && !d.is_restricted)
         {
-            let _ = self.transfer(&device.id, Some(false)).await;
+            self.transfer(&device.id, Some(false)).await?;
             return Ok(device.id.clone());
         }
 
@@ -566,8 +691,58 @@ impl PlayerHub {
         &self,
         requested_device_id: Option<&str>,
     ) -> Result<(Session, String), PlayerError> {
+        if !self.can_control_playback() {
+            return Err(PlayerError::new(
+                PlayerErrorCode::Refused,
+                "Only the host can control playback in this Jam.",
+            ));
+        }
+        self.resolve_output(requested_device_id).await
+    }
+
+    /// Pausing one's own player and going on needs nobody's permission. The speaker of
+    /// a host does.
+    async fn resolve_own_player(
+        &self,
+        requested_device_id: Option<&str>,
+    ) -> Result<(Session, String), PlayerError> {
+        if self.uses_shared_speaker() {
+            self.resolve_session_and_device(requested_device_id).await
+        } else {
+            self.resolve_output(requested_device_id).await
+        }
+    }
+
+    // Queue additions and volume use separate permissions from transport controls.
+    async fn resolve_output(
+        &self,
+        requested_device_id: Option<&str>,
+    ) -> Result<(Session, String), PlayerError> {
         let session = self.resolve_session_only().await?;
         let snap = self.snapshot().await;
+        if self.uses_shared_speaker() {
+            let target = snap
+                .active_device_id
+                .filter(|id| {
+                    requested_device_id.is_none_or(|req| req.trim().is_empty() || req.trim() == id)
+                })
+                .ok_or_else(|| PlayerError::no_active_device("Waiting for the Jam speaker."))?;
+            return Ok((session, target));
+        }
+        if let Some(id) = requested_device_id.map(str::trim)
+            && (self.former_speaker(id)
+                || self
+                    .latest
+                    .read()
+                    .await
+                    .devices
+                    .iter()
+                    .any(|d| d.is_social_connect && d.id == id))
+        {
+            return Err(PlayerError::no_active_device(
+                "The Jam speaker is no longer available.",
+            ));
+        }
         let soloist_dev = match self.soloist.read().await.clone() {
             Some(s) => s.client().device_id(),
             None => None,
@@ -606,6 +781,8 @@ impl PlayerHub {
         let (session, device_id) = self
             .resolve_session_and_device(req.device_id.as_deref())
             .await?;
+        let destination = self.queue_target().await;
+        let check = || self.check_playback_target(&destination, &device_id);
         self.changes_song_by_hand();
         if let Some(target) = &req.queue_item {
             // A click can follow a drag before the device has applied its new queue.
@@ -613,12 +790,13 @@ impl PlayerHub {
             if let Some(at) = changed.at {
                 tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
             }
-            spotify_player::skip_to_queue_item(&session, &device_id, target).await?;
+            check()?;
+            spotify_player::skip_to_queue_item(&session, &device_id, target, check).await?;
             self.lock_play_order().iter_mut().for_each(PlayOrder::skips);
             self.lock_queue_order().1 = None;
             return Ok((device_id, self.snapshot().await));
         }
-        let before = self.latest.read().await.clone();
+        let before = self.snapshot().await;
         let order = PlayOrder::of(&req, &before);
         let mut req = req;
         if let Some(order) = &order {
@@ -631,7 +809,8 @@ impl PlayerHub {
             }
         }
         match req.song_of_dj() {
-            Some(song) if spotify_player::play_within_dj(&session, &device_id, song).await? => {}
+            Some(song)
+                if spotify_player::play_within_dj(&session, &device_id, song, check).await? => {}
             // The DJ is off, and would begin with other songs.
             Some(song) => {
                 let alone = PlayRequest {
@@ -712,6 +891,9 @@ impl PlayerHub {
     }
 
     fn go_on_in(&self, playlist_uri: &str, songs: Vec<String>, is_own: bool, now: &PlayerSnapshot) {
+        if !self.follows_library() {
+            return;
+        }
         let mut current = self.lock_play_order();
         let before = current.as_ref().filter(|order| order.is_of(playlist_uri));
         let order = PlayOrder::going_on(playlist_uri.to_string(), songs, is_own, now, before);
@@ -727,6 +909,11 @@ impl PlayerHub {
     pub fn observe_order(&self, snapshot: &mut PlayerSnapshot) {
         if !snapshot.connected {
             // Nobody knows what is on until Spotify says so.
+            return;
+        }
+        if !self.follows_library() {
+            // The queue is the host's now, and would be edited as if it were in our order.
+            self.lock_play_order().iter_mut().for_each(PlayOrder::end);
             return;
         }
         let mut order = self.lock_play_order();
@@ -760,6 +947,14 @@ impl PlayerHub {
             let Some((mut now, queue)) = spotify_player::read_queue(&session).await? else {
                 return Ok(());
             };
+            if !self.follows_library()
+                || now
+                    .active_device_id
+                    .as_deref()
+                    .is_some_and(|id| self.former_speaker(id))
+            {
+                return Ok(());
+            }
             // Right after somebody did something, the player may still say what was before.
             let settles_in = self.settles_in();
             let next = {
@@ -834,9 +1029,20 @@ impl PlayerHub {
         is_needed: impl Fn(&PlayerSnapshot, &spotify_player::Queue, &HandOver) -> bool,
     ) -> Result<(), PlayerError> {
         let mut changed = self.queue_changed.lock().await;
+        if !self.follows_library() {
+            return Ok(());
+        }
         let Some((said, queue)) = spotify_player::read_queue(session).await? else {
             return Ok(());
         };
+        if !self.follows_library()
+            || said
+                .active_device_id
+                .as_deref()
+                .is_some_and(|id| self.former_speaker(id))
+        {
+            return Ok(());
+        }
         let over = {
             let mut order = self.lock_play_order();
             let Some(order) = order.as_mut() else {
@@ -892,6 +1098,9 @@ impl PlayerHub {
         let Some(request) = place.request(playlist_uri) else {
             return Ok(());
         };
+        if !self.follows_library() {
+            return Ok(());
+        }
         self.changes_song_by_hand();
         spotify_player::load_again(&session, &place.device_id, &request).await
     }
@@ -937,6 +1146,14 @@ impl PlayerHub {
         // Or a song that was just skipped would come back.
         tokio::time::sleep(self.settles_in()).await;
         let (mut now, server_ms) = spotify_player::read_player(session).await?;
+        if !self.follows_library()
+            || now
+                .active_device_id
+                .as_deref()
+                .is_some_and(|id| self.former_speaker(id))
+        {
+            return Ok(None);
+        }
         let read = Instant::now();
         self.observe_order(&mut now);
         if let (Some(order), Some(track)) = (self.lock_play_order().as_ref(), &mut now.track) {
@@ -950,7 +1167,7 @@ impl PlayerHub {
         &self,
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
-        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let (session, target_device_id) = self.resolve_own_player(device_id).await?;
         let updated = self.pause_on(&session, &target_device_id).await?;
         Ok((target_device_id, updated))
     }
@@ -959,7 +1176,7 @@ impl PlayerHub {
         &self,
         device_id: Option<&str>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
-        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let (session, target_device_id) = self.resolve_own_player(device_id).await?;
         let updated = self.resume_on(&session, &target_device_id).await?;
         Ok((target_device_id, updated))
     }
@@ -968,7 +1185,7 @@ impl PlayerHub {
         &self,
         device_id: Option<&str>,
     ) -> Result<(&'static str, String, PlayerSnapshot), PlayerError> {
-        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let (session, target_device_id) = self.resolve_own_player(device_id).await?;
         let snap = self.snapshot().await;
         // Even while Connect is catching up after wake, the first press must
         // silence music that the local player says is running.
@@ -988,6 +1205,7 @@ impl PlayerHub {
         session: &Session,
         device_id: &str,
     ) -> Result<PlayerSnapshot, PlayerError> {
+        let confirmed = self.subscribe_confirmed();
         let local_ok = match self.local_soloist_for(device_id).await {
             Some(client) => client.pause().await.is_ok(),
             None => false,
@@ -997,7 +1215,9 @@ impl PlayerHub {
             let may_pause = self.snapshot().await.restrictions.can_pause;
             was_paused = is_paused_already(spotify_player::pause(session, device_id).await, may_pause)?;
         }
-        let paused = self.update_optimistic(|snap, now_ms| pause_shown(snap, was_paused, now_ms));
+        let paused = self.update_after(confirmed, |snap, now_ms| {
+            pause_shown(snap, was_paused, now_ms)
+        });
         Ok(paused.await)
     }
 
@@ -1006,10 +1226,14 @@ impl PlayerHub {
         session: &Session,
         device_id: &str,
     ) -> Result<PlayerSnapshot, PlayerError> {
+        let confirmed = self.subscribe_confirmed();
         let playback = self.local_playback_for(device_id).await;
         let before = self.snapshot().await;
         let now_ms = Utc::now().timestamp_millis();
-        if let Some(request) = load_on_resume(&before, device_id, playback.as_ref(), now_ms) {
+        // A song of our choice would be one for everybody in the Jam.
+        let may_load = self.can_control_playback();
+        let request = load_on_resume(&before, device_id, playback.as_ref(), now_ms);
+        if let Some(request) = request.filter(|_| may_load) {
             spotify_player::play(session, device_id, &request).await?;
             // As with play(), wait for Spotify or Soloist to confirm the new playback.
             return Ok(self.snapshot().await);
@@ -1022,14 +1246,16 @@ impl PlayerHub {
             // A player that was restarted may have nothing to go on with. bside still knows.
             let snapshot = self.snapshot().await;
             let request = play_instead(&snapshot, device_id, &err, Utc::now().timestamp_millis());
-            let Some(request) = request else { return Err(err) };
+            let Some(request) = request.filter(|_| may_load) else {
+                return Err(err);
+            };
             log::info!("The player does not go on by itself, so it is told what to play");
             if spotify_player::play(session, device_id, &request).await.is_err() {
                 return Err(err);
             }
             return Ok(self.snapshot().await);
         }
-        let resumed = self.update_optimistic(|snap, now_ms| {
+        let resumed = self.update_after(confirmed, |snap, now_ms| {
             if snap.active_device_id.as_deref() != Some(device_id) || snap.track.is_none() {
                 return;
             }
@@ -1088,6 +1314,7 @@ impl PlayerHub {
             ));
         }
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let confirmed = self.subscribe_confirmed();
         let snap = self.snapshot().await;
         let clamped = if snap.duration_ms > 0 {
             position_ms.min(snap.duration_ms)
@@ -1102,12 +1329,20 @@ impl PlayerHub {
             spotify_player::seek(&session, &target_device_id, clamped).await?;
         }
         let updated = self
-            .update_optimistic(|s, now_ms| {
+            .update_after(confirmed, |s, now_ms| {
                 s.position_ms = clamped;
                 s.position_timestamp_ms = now_ms;
             })
             .await;
         Ok((clamped, target_device_id, updated))
+    }
+
+    fn volume_write(&self, device_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut writes = self
+            .volume_writes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        writes.entry(device_id.to_string()).or_default().clone()
     }
 
     pub async fn set_volume(
@@ -1121,18 +1356,43 @@ impl PlayerHub {
             ));
         }
         let pct = volume_percent as u8;
-        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let (session, target_device_id) = self.resolve_output(device_id).await?;
+        let write = self.volume_write(&target_device_id);
+        let _write = write.lock().await;
+        let confirmed = self.subscribe_confirmed();
+        let current = self.snapshot().await;
+        if !current
+            .devices
+            .iter()
+            .any(|d| d.id == target_device_id && d.supports_volume && !d.is_offline)
+        {
+            return Err(PlayerError::new(
+                PlayerErrorCode::Refused,
+                "This device cannot change volume.",
+            ));
+        }
         let local_ok = match self.local_soloist_for(&target_device_id).await {
             Some(client) => client.set_volume(pct).await.is_ok(),
             None => false,
         };
         if !local_ok {
-            spotify_player::set_volume(&session, &target_device_id, pct).await?;
+            // librespot waits out rate limits and dead connections without an end.
+            // Nobody could turn the music down meanwhile.
+            tokio::time::timeout(
+                VOLUME_WRITE_TIMEOUT,
+                spotify_player::set_volume(&session, &target_device_id, pct),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(PlayerError::command_failed(
+                    "Spotify did not change the volume in time. Try again.",
+                ))
+            })?;
         }
         let raw = spotify_player::percent_to_spotify_volume(pct);
         let dev_id_clone = target_device_id.clone();
         let updated = self
-            .update_optimistic(|s, _| {
+            .update_after(confirmed, |s, _| {
                 for device in &mut s.devices {
                     if device.id == dev_id_clone {
                         device.volume_percent = pct;
@@ -1141,6 +1401,9 @@ impl PlayerHub {
                 }
             })
             .await;
+        if !local_ok {
+            self.refresh_player.notify_one();
+        }
         Ok((pct, target_device_id, updated))
     }
 
@@ -1150,6 +1413,7 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(ShuffleMode, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let confirmed = self.subscribe_confirmed();
         let was_smart = self.latest.read().await.smart_shuffle;
         // The built-in player has no command of its own for Smart Shuffle.
         let is_plain = mode != ShuffleMode::Smart && !was_smart;
@@ -1161,7 +1425,7 @@ impl PlayerHub {
             spotify_player::set_shuffle(&session, &target_device_id, mode, was_smart).await?;
         }
         let updated = self
-            .update_optimistic(|s, _| {
+            .update_after(confirmed, |s, _| {
                 s.shuffle = mode.is_on();
                 s.smart_shuffle = mode == ShuffleMode::Smart;
             })
@@ -1175,6 +1439,7 @@ impl PlayerHub {
         device_id: Option<&str>,
     ) -> Result<(RepeatMode, String, PlayerSnapshot), PlayerError> {
         let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let confirmed = self.subscribe_confirmed();
         let local_ok = match self.local_soloist_for(&target_device_id).await {
             Some(client) => client.set_repeat(mode).await.is_ok(),
             None => false,
@@ -1183,7 +1448,7 @@ impl PlayerHub {
             spotify_player::set_repeat(&session, &target_device_id, mode).await?;
         }
         let updated = self
-            .update_optimistic(|s, _| {
+            .update_after(confirmed, |s, _| {
                 s.repeat_mode = mode;
             })
             .await;
@@ -1199,13 +1464,17 @@ impl PlayerHub {
         if uri.is_empty() {
             return Err(PlayerError::invalid_input("track_uri must not be empty"));
         }
-        let (session, target_device_id) = self.resolve_session_and_device(device_id).await?;
+        let target = self.queue_target().await;
+        let (session, target_device_id) = self.resolve_output(device_id).await?;
         let is_active = self.latest.read().await.active_device_id.as_ref() == Some(&target_device_id);
         let is_song = uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:");
-        if is_active && is_song && self.keeps_order() {
+        if is_active && is_song && self.shared_jam().is_none() && self.keeps_order() {
             // At the end of the queue it would only come after the songs that are there for the order.
             self.cancel_clear_queue();
-            match self.change_queue(&session, &[uri.to_string()]).await {
+            match self
+                .change_queue(&session, &target, &[uri.to_string()])
+                .await
+            {
                 Err(err) if err.code == PlayerErrorCode::Refused => {}
                 result => {
                     result?;
@@ -1219,11 +1488,134 @@ impl PlayerHub {
         {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
+        if self.queue_target().await != target {
+            return Err(PlayerError::command_failed("The queue changed. Try again."));
+        }
         self.cancel_clear_queue();
         spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
         changed.at = Some(Instant::now());
         self.clear_move_plan();
         Ok((uri.to_string(), target_device_id, self.snapshot().await))
+    }
+
+    fn former_speaker(&self, id: &str) -> bool {
+        self.jam.get().is_some_and(|jam| jam.former_speaker(id))
+    }
+
+    fn jam_destination(&self) -> Option<(String, bool)> {
+        let jam = self.jam.get()?.active()?;
+        let shared = jam.shared_speaker();
+        Some((jam.session.session_id, shared))
+    }
+
+    // Called with latest locked. Even with the very same local output, joining
+    // a Jam replaces the queue, so no old optimistic plan can be replayed.
+    fn select_queue(&self, current: &PlayerSnapshot) -> QueueTarget {
+        let target = QueueTarget {
+            generation: *self.session_changes.borrow(),
+            jam: self.jam_destination(),
+            device: current.active_device_id.clone(),
+        };
+        let mut scope = self
+            .queue_scope
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if scope.as_ref().is_some_and(|old| old != &target) {
+            self.lock_unwanted().songs.clear();
+            self.cancel_clear_queue();
+            self.lock_queue_order().1 = None;
+        }
+        *scope = Some(target.clone());
+        target
+    }
+
+    pub(crate) async fn queue_target(&self) -> QueueTarget {
+        let current = self.latest.read().await;
+        self.select_queue(&current)
+    }
+
+    fn check_playback_target(&self, target: &QueueTarget, device: &str) -> Result<(), PlayerError> {
+        if self.can_control_playback()
+            && self.matches_target(target, target.device.as_deref())
+            && target
+                .device
+                .as_deref()
+                .is_none_or(|active| active == device)
+            && !self.former_speaker(device)
+            && self
+                .latest
+                .try_read()
+                .is_ok_and(|snap| self.for_output(snap.clone()).active_device_id == target.device)
+        {
+            Ok(())
+        } else {
+            Err(PlayerError::command_failed(
+                "Playback or Jam permissions changed. Try again.",
+            ))
+        }
+    }
+
+    fn matches_target(&self, target: &QueueTarget, device: Option<&str>) -> bool {
+        target.generation == *self.session_changes.borrow()
+            && target.jam == self.jam_destination()
+            && target.device.as_deref() == device
+    }
+
+    async fn send_queue_change(
+        &self,
+        session: &Session,
+        target: &QueueTarget,
+        change: QueueChange<'_>,
+    ) -> Result<bool, PlayerError> {
+        let adding = !change.new.is_empty()
+            && !change.clear
+            && change.move_item.is_none()
+            && change.order.is_empty()
+            && change.unwanted.is_empty();
+        let allowed = |id: &str| {
+            self.matches_target(target, Some(id))
+                && (adding || self.can_control_playback())
+                && !self.former_speaker(id)
+        };
+        let active = self.snapshot().await.active_device_id;
+        if active.is_none()
+            && self.matches_target(target, None)
+            && !matches!(target.jam, Some((_, true)))
+        {
+            return spotify_player::change_empty_queue(&change);
+        }
+        if !active.as_deref().is_some_and(allowed) {
+            return Err(PlayerError::new(
+                PlayerErrorCode::Refused,
+                "The queue or Jam changed. Try again.",
+            ));
+        }
+        // Check again after Spotify returns the fresh cluster, just before sending.
+        spotify_player::change_queue(session, change, |id| {
+            allowed(id)
+                && self.latest.try_read().is_ok_and(|latest| {
+                    self.for_output(latest.clone()).active_device_id.as_deref() == Some(id)
+                })
+        })
+        .await
+    }
+
+    /// Shared edits never include the guest's local queue plans.
+    async fn edit_speaker_queue(
+        &self,
+        session: &Session,
+        target: &QueueTarget,
+        change: QueueChange<'_>,
+    ) -> Result<PlayerSnapshot, PlayerError> {
+        let mut changed = self.queue_changed.lock().await;
+        if let Some(at) = changed.at {
+            tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
+        }
+        if self.send_queue_change(session, target, change).await? {
+            changed.at = Some(Instant::now());
+            self.refresh_player.notify_one();
+        }
+        Ok(self.snapshot().await)
     }
 
     /// Takes a song out of the queue that somebody put there. It is gone from the screen at once.
@@ -1232,16 +1624,34 @@ impl PlayerHub {
         queue_id: &str,
         track_uri: &str,
     ) -> Result<PlayerSnapshot, PlayerError> {
+        let target = self.queue_target().await;
         let session = self.resolve_session_only().await?;
         let song: QueuedSong = (queue_id.to_string(), track_uri.to_string());
+        if matches!(target.jam, Some((_, true))) {
+            return self
+                .edit_speaker_queue(
+                    &session,
+                    &target,
+                    QueueChange {
+                        unwanted: &[song],
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
         let target_rev = self.add_unwanted(std::iter::once(song.clone()));
         self.prune_queue_order(&song);
         let before = self.snapshot().await;
-        let place = before.queue_next.iter().position(|item| is_queued_as(item, &song));
-        self.update_optimistic(|snap, _| leave_out(snap, std::slice::from_ref(&song)))
-            .await;
+        let place = before
+            .queue_next
+            .iter()
+            .position(|item| is_queued_as(item, &song));
+        self.update_queue(&target, |snap, _| {
+            leave_out(snap, std::slice::from_ref(&song))
+        })
+        .await;
         let Err(err) = self
-            .change_queue_with_move(&session, &[], None, None, false, Some(target_rev))
+            .change_queue_with_move(&session, &target, QueueChange::default(), Some(target_rev))
             .await
         else {
             return Ok(self.snapshot().await);
@@ -1251,7 +1661,7 @@ impl PlayerHub {
             .retain(|(unwanted, _)| *unwanted != song);
         if let Some(place) = place {
             let item = before.queue_next[place].clone();
-            self.update_optimistic(|snap, _| {
+            self.update_queue(&target, |snap, _| {
                 if !snap.queued().any(|item| is_queued_as(item, &song)) {
                     snap.queue_next.insert(place.min(snap.queue_next.len()), item);
                     snap.queued += 1;
@@ -1265,7 +1675,20 @@ impl PlayerHub {
     /// Takes out every song that somebody added to the queue, leaving what follows from the
     /// playlist or album untouched.
     pub async fn clear_queue(&self) -> Result<PlayerSnapshot, PlayerError> {
+        let target = self.queue_target().await;
         let session = self.resolve_session_only().await?;
+        if matches!(target.jam, Some((_, true))) {
+            return self
+                .edit_speaker_queue(
+                    &session,
+                    &target,
+                    QueueChange {
+                        clear: true,
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
         let before = self.snapshot().await;
         let known_queued = queued_songs(&before);
         let target_rev = self.add_unwanted(known_queued.iter().cloned());
@@ -1281,9 +1704,18 @@ impl PlayerHub {
             });
             version
         };
-        self.update_optimistic(|snap, _| clear_queued(snap)).await;
+        self.update_queue(&target, |snap, _| clear_queued(snap))
+            .await;
         match self
-            .change_queue_with_move(&session, &[], None, None, true, Some(target_rev))
+            .change_queue_with_move(
+                &session,
+                &target,
+                QueueChange {
+                    clear: true,
+                    ..Default::default()
+                },
+                Some(target_rev),
+            )
             .await
         {
             Ok(()) => {
@@ -1314,7 +1746,7 @@ impl PlayerHub {
                     let restored = before.queue_next;
                     let restored_count = before.queued;
                     if restored_count > 0 {
-                        self.update_optimistic(|snap, _| {
+                        self.update_queue(&target, |snap, _| {
                             if snap.queued == 0 {
                                 for (i, item) in restored.into_iter().enumerate().filter(|(_, t)| t.is_queued) {
                                     snap.queue_next.insert(i.min(snap.queue_next.len()), item);
@@ -1355,12 +1787,25 @@ impl PlayerHub {
             }
             None => None,
         };
+        let target = self.queue_target().await;
         let session = self.resolve_session_only().await?;
         let current = self.snapshot().await;
         let before_order = queued_songs(&current);
         let Some(new_order) = moved_order(&before_order, &song, before.as_ref()) else {
             return Ok(current);
         };
+        if matches!(target.jam, Some((_, true))) {
+            return self
+                .edit_speaker_queue(
+                    &session,
+                    &target,
+                    QueueChange {
+                        order: &new_order,
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
         let (version, prev_order) = {
             let mut guard = self.lock_queue_order();
             guard.0 += 1;
@@ -1373,10 +1818,18 @@ impl PlayerHub {
             });
             (version, prev)
         };
-        self.update_optimistic(|snap, _| reorder_queued(snap, &new_order))
+        self.update_queue(&target, |snap, _| reorder_queued(snap, &new_order))
             .await;
         match self
-            .change_queue_with_move(&session, &[], Some(&new_order), None, false, None)
+            .change_queue_with_move(
+                &session,
+                &target,
+                QueueChange {
+                    order: &new_order,
+                    ..Default::default()
+                },
+                None,
+            )
             .await
         {
             Ok(()) => {
@@ -1401,7 +1854,7 @@ impl PlayerHub {
                     }
                 };
                 if should_revert {
-                    self.update_optimistic(|snap, _| reorder_queued(snap, &before_order))
+                    self.update_queue(&target, |snap, _| reorder_queued(snap, &before_order))
                         .await;
                 }
                 Err(err)
@@ -1428,12 +1881,25 @@ impl PlayerHub {
             .map(|uri| uri.trim().to_string())
             .filter(|uri| !uri.is_empty());
 
+        let target = self.queue_target().await;
         let session = self.resolve_session_only().await?;
         let current = self.snapshot().await;
         let tracks = current.queue_next.iter().map(|item| (item.uri.as_str(), item.queue_id.as_deref()));
         let Some((from, to)) = mv.positions(tracks) else {
             return Ok(current);
         };
+        if matches!(target.jam, Some((_, true))) {
+            return self
+                .edit_speaker_queue(
+                    &session,
+                    &target,
+                    QueueChange {
+                        move_item: Some(&mv),
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
         let queued = current.queue_next.iter().take_while(|item| item.is_queued).count();
         if self.keeps_order() && (from >= queued || to > queued) {
             return Err(PlayerError::new(
@@ -1472,12 +1938,20 @@ impl PlayerHub {
             (version, prev)
         };
         self.cancel_clear_queue();
-        self.update_optimistic(|snap, _| {
+        self.update_queue(&target, |snap, _| {
             snap.queue_next = next_items;
         })
         .await;
         match self
-            .change_queue_with_move(&session, &[], None, Some(&mv), false, None)
+            .change_queue_with_move(
+                &session,
+                &target,
+                QueueChange {
+                    move_item: Some(&mv),
+                    ..Default::default()
+                },
+                None,
+            )
             .await
         {
             Ok(()) => {
@@ -1502,7 +1976,7 @@ impl PlayerHub {
                     }
                 };
                 if should_revert {
-                    self.update_optimistic(|snap, _| {
+                    self.update_queue(&target, |snap, _| {
                         snap.queue_next = before_items;
                         snap.queued = before_queued;
                     })
@@ -1519,49 +1993,82 @@ impl PlayerHub {
         if uri.is_empty() {
             return Err(PlayerError::invalid_input("track_uri must not be empty"));
         }
+        let destination = self.queue_target().await;
         let (session, target_device_id) = self.resolve_session_and_device(None).await?;
+        let check = || self.check_playback_target(&destination, &target_device_id);
         let mut changed = self.queue_changed.lock().await;
         if let Some(at) = changed.at {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
+        check()?;
         self.cancel_clear_queue();
         self.changes_song_by_hand();
-        spotify_player::play_now_preserving_queue(&session, &target_device_id, uri).await?;
+        spotify_player::play_now_preserving_queue(&session, &target_device_id, uri, check).await?;
         changed.at = Some(Instant::now());
         self.clear_move_plan();
         Ok(self.snapshot().await)
     }
 
     /// Puts several songs into the queue at once, behind what is there already.
-    pub async fn queue_songs(&self, uris: &[String]) -> Result<PlayerSnapshot, PlayerError> {
+    pub(crate) async fn queue_songs(
+        &self,
+        target: QueueTarget,
+        uris: &[String],
+    ) -> Result<PlayerSnapshot, PlayerError> {
         let session = self.resolve_session_only().await?;
+        if self.queue_target().await != target {
+            return Err(PlayerError::command_failed("The queue changed. Try again."));
+        }
+        if matches!(target.jam, Some((_, true))) {
+            return self
+                .edit_speaker_queue(
+                    &session,
+                    &target,
+                    QueueChange {
+                        new: uris,
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
         self.cancel_clear_queue();
-        self.change_queue(&session, uris).await?;
+        self.change_queue(&session, &target, uris).await?;
         self.clear_move_plan();
         Ok(self.snapshot().await)
     }
 
     /// One change after the other, and each one with all the songs that are unwanted or moved by
     /// then: otherwise the second of two quick ones would undo the first.
-    async fn change_queue(&self, session: &Session, new: &[String]) -> Result<(), PlayerError> {
-        self.change_queue_with_move(session, new, None, None, false, None)
-            .await
+    async fn change_queue(
+        &self,
+        session: &Session,
+        target: &QueueTarget,
+        new: &[String],
+    ) -> Result<(), PlayerError> {
+        self.change_queue_with_move(
+            session,
+            target,
+            QueueChange {
+                new,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
     }
 
     async fn change_queue_with_move(
         &self,
         session: &Session,
-        new: &[String],
-        explicit_order: Option<&[QueuedSong]>,
-        move_item: Option<&QueueMove>,
-        clear: bool,
+        target: &QueueTarget,
+        edit: QueueChange<'_>,
         target_unwanted_rev: Option<u64>,
     ) -> Result<(), PlayerError> {
         let mut changed = self.queue_changed.lock().await;
-        if new.is_empty()
-            && explicit_order.is_none()
-            && move_item.is_none()
-            && !clear
+        if edit.new.is_empty()
+            && edit.order.is_empty()
+            && edit.move_item.is_none()
+            && !edit.clear
             && target_unwanted_rev.is_some_and(|rev| changed.flushed_unwanted_rev >= rev)
         {
             return Ok(());
@@ -1570,20 +2077,19 @@ impl PlayerHub {
             tokio::time::sleep(SETTLES_IN.saturating_sub(at.elapsed())).await;
         }
         let wanted = self.wanted_order();
-        let order = match explicit_order {
-            Some(explicit) if wanted.is_empty() => explicit,
-            _ => &wanted,
+        let order = if wanted.is_empty() {
+            edit.order
+        } else {
+            &wanted
         };
         let (flush_rev, unwanted) = self.unwanted_snapshot(true);
         let change = QueueChange {
             unwanted: &unwanted,
-            clear,
             order,
-            move_item,
-            new,
             keeps_order: self.keeps_order(),
+            ..edit
         };
-        let sent = spotify_player::change_queue(session, change).await?;
+        let sent = self.send_queue_change(session, target, change).await?;
         if sent {
             changed.at = Some(Instant::now());
         }
@@ -1784,6 +2290,21 @@ impl PlayerHub {
         device_id: &str,
         play: Option<bool>,
     ) -> Result<(String, PlayerSnapshot), PlayerError> {
+        if self.uses_shared_speaker()
+            || self.former_speaker(device_id.trim())
+            || self
+                .latest
+                .read()
+                .await
+                .devices
+                .iter()
+                .any(|d| d.is_social_connect && d.id == device_id.trim())
+        {
+            return Err(PlayerError::new(
+                PlayerErrorCode::Refused,
+                "Leave the shared speaker before switching playback devices.",
+            ));
+        }
         let target_device_id = device_id.trim();
         if target_device_id.is_empty() {
             return Err(PlayerError::invalid_input("device_id must not be empty"));
@@ -2252,6 +2773,7 @@ impl PartyPlayerAdapter for HubPartyAdapter {
                     "Library is not available to resolve this playlist or album",
                 ));
             };
+            let target = self.player.queue_target().await;
             let (songs, total) = library
                 .playable_songs(uri.trim(), MAX_QUEUED_AT_ONCE)
                 .await
@@ -2259,7 +2781,7 @@ impl PartyPlayerAdapter for HubPartyAdapter {
             if songs.is_empty() {
                 return Err(PlayerError::invalid_input("There is nothing to play in it"));
             }
-            self.player.queue_songs(&songs).await?;
+            self.player.queue_songs(target, &songs).await?;
             Ok((songs, total))
         })
     }
@@ -2498,6 +3020,252 @@ mod tests {
         here.is_active = false;
         shown.active_device_id = Some("phone".to_string());
         assert_eq!(load_on_resume(&shown, "here", Some(&here), 5_000), None);
+    }
+
+    #[tokio::test]
+    async fn a_delayed_pause_reply_cannot_pause_the_new_output() {
+        let hub = PlayerHub::new(false);
+        hub.publish(fades_in(1)).await;
+        let confirmed = hub.subscribe_confirmed();
+        let mut next = fades_in(2);
+        next.active_device_id = Some("speaker".into());
+        hub.publish(next).await;
+        let shown = hub
+            .update_after(confirmed, |snap, now| pause_shown(snap, false, now))
+            .await;
+        assert!(shown.is_playing && !shown.is_paused);
+        assert!(hub.snapshot().await.is_playing);
+    }
+
+    #[tokio::test]
+    async fn personal_queue_clear_and_album_lookup_cannot_cross_into_a_speaker() {
+        let hub = PlayerHub::new(false);
+        hub.set_session(Some(Session::new(Default::default(), None)))
+            .await;
+        let jam = Arc::new(SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        let mut phone = fades_in(1);
+        phone.queue_next[0].is_queued = true;
+        phone.queue_next[0].queue_id = Some("mine".into());
+        phone.queued = 1;
+        hub.publish(phone).await;
+        let album_target = hub.queue_target().await;
+        let lock = hub.queue_changed.lock().await;
+        let clear = hub.clear_queue();
+        tokio::pin!(clear);
+        assert!(futures_util::poll!(&mut clear).is_pending());
+        assert_eq!(hub.snapshot().await.queued, 0);
+        jam.set_active(
+            crate::spotify::social_connect::SocialConnectSession {
+                session_id: "one".into(),
+                is_listening: Some(false),
+                host_active_device_id: Some("speaker".into()),
+                queue_only_mode: Some(false),
+                ..Default::default()
+            },
+            true,
+            None,
+        );
+        let mut speaker = fades_in(5);
+        speaker.active_device_id = Some("speaker".into());
+        hub.publish(speaker.clone()).await;
+        drop(lock);
+        assert_eq!(clear.await.unwrap_err().code, PlayerErrorCode::Refused);
+        assert_eq!(hub.snapshot().await.queue_next, speaker.queue_next);
+        assert!(
+            hub.queue_songs(album_target, &["spotify:track:9".into()])
+                .await
+                .is_err()
+        );
+        assert!(!hub.follows_library());
+        let target = hub.queue_target().await;
+        jam.set_queue_only_optimistic("one", true);
+        let session = hub.active_session().await.unwrap();
+        let clear = QueueChange {
+            clear: true,
+            ..Default::default()
+        };
+        assert!(
+            hub.send_queue_change(&session, &target, clear)
+                .await
+                .is_err()
+        );
+        jam.take();
+        assert!(
+            hub.queue_songs(target, &["spotify:track:9".into()])
+                .await
+                .is_err()
+        );
+        assert!(hub.follows_library());
+    }
+
+    #[tokio::test]
+    async fn a_stuck_phone_does_not_hold_back_the_volume_of_another_device() {
+        let hub = PlayerHub::new(false);
+        let phone = hub.volume_write("phone");
+        let _stuck = phone.lock().await;
+        assert!(hub.volume_write("phone").try_lock().is_err());
+        assert!(hub.volume_write("laptop").try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_queue_without_a_player_says_to_play_something_first() {
+        let hub = PlayerHub::new(false);
+        let session = Session::new(Default::default(), None);
+        hub.set_session(Some(session.clone())).await;
+        let target = hub.queue_target().await;
+        let song = ["spotify:track:song".to_string()];
+        let add = QueueChange { new: &song, ..Default::default() };
+        let err = hub.send_queue_change(&session, &target, add).await.unwrap_err();
+        assert!(err.message.contains("Play something first"), "{}", err.message);
+        let clear = QueueChange { clear: true, ..Default::default() };
+        assert!(!hub.send_queue_change(&session, &target, clear).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_restricted_guest_can_pause_their_own_player_but_not_the_speaker() {
+        let hub = PlayerHub::new(false);
+        hub.set_session(Some(Session::new(Default::default(), None)))
+            .await;
+        let jam = Arc::new(SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        for (listens_here, code) in [
+            // Nothing is open in this test, but nobody forbids it either.
+            (true, PlayerErrorCode::NoActiveDevice),
+            (false, PlayerErrorCode::Refused),
+        ] {
+            jam.set_active(
+                crate::spotify::social_connect::SocialConnectSession {
+                    session_id: "one".into(),
+                    is_listening: Some(listens_here),
+                    queue_only_mode: Some(true),
+                    ..Default::default()
+                },
+                true,
+                None,
+            );
+            assert_eq!(hub.pause(None).await.unwrap_err().code, code);
+            assert_eq!(hub.resume(None).await.unwrap_err().code, code);
+            assert_eq!(hub.toggle(None).await.unwrap_err().code, code);
+            let skipped = hub.next(None).await.unwrap_err();
+            assert_eq!(skipped.code, PlayerErrorCode::Refused);
+        }
+    }
+
+    #[tokio::test]
+    async fn own_listener_queue_ignores_a_clear_from_before_joining() {
+        let hub = PlayerHub::new(false);
+        hub.set_session(Some(Session::new(Default::default(), None)))
+            .await;
+        let jam = Arc::new(SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        let mut now = fades_in(1);
+        now.queue_next[0].is_queued = true;
+        now.queue_next[0].queue_id = Some("mine".into());
+        now.queued = 1;
+        hub.publish(now.clone()).await;
+        let lock = hub.queue_changed.lock().await;
+        let clear = hub.clear_queue();
+        tokio::pin!(clear);
+        assert!(futures_util::poll!(&mut clear).is_pending());
+        assert_eq!(hub.snapshot().await.queued, 0);
+        jam.set_active(
+            crate::spotify::social_connect::SocialConnectSession {
+                session_id: "one".into(),
+                is_listening: Some(true),
+                queue_only_mode: Some(false),
+                ..Default::default()
+            },
+            true,
+            None,
+        );
+        now.queue_next[0].queue_id = Some("theirs".into());
+        hub.publish(now.clone()).await;
+        drop(lock);
+        assert!(clear.await.is_err());
+        assert_eq!(hub.snapshot().await.queue_next, now.queue_next);
+        assert!(!hub.has_active_clear_queue());
+        assert!(hub.unwanted_songs().is_empty());
+    }
+
+    #[tokio::test]
+    async fn delayed_queue_commands_recheck_permissions_and_do_not_retry_a_departed_jam() {
+        let hub = PlayerHub::new(false);
+        hub.set_session(Some(Session::new(Default::default(), None)))
+            .await;
+        let jam = Arc::new(SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        jam.set_active(
+            crate::spotify::social_connect::SocialConnectSession {
+                session_id: "one".into(),
+                is_listening: Some(false),
+                host_active_device_id: Some("laptop".into()),
+                queue_only_mode: Some(false),
+                ..Default::default()
+            },
+            true,
+            None,
+        );
+        hub.publish(fades_in(1)).await;
+        let lock = hub.queue_changed.lock().await;
+        let skip = hub.play(PlayRequest {
+            queue_item: Some(spotify_player::QueueTarget {
+                uri: "spotify:track:2".into(),
+                index: 0,
+                uid: None,
+            }),
+            ..Default::default()
+        });
+        let play = hub.play_now("spotify:track:2");
+        tokio::pin!(skip, play);
+        assert!(futures_util::poll!(&mut skip).is_pending());
+        assert!(futures_util::poll!(&mut play).is_pending());
+        jam.set_queue_only_optimistic("one", true);
+        drop(lock);
+        assert_eq!(skip.await.unwrap_err().code, PlayerErrorCode::CommandFailed);
+        assert_eq!(play.await.unwrap_err().code, PlayerErrorCode::CommandFailed);
+        let lock = hub.queue_changed.lock().await;
+        let add = hub.add_to_queue("spotify:track:3", None);
+        tokio::pin!(add);
+        assert!(futures_util::poll!(&mut add).is_pending());
+        jam.take();
+        drop(lock);
+        assert_eq!(add.await.unwrap_err().code, PlayerErrorCode::CommandFailed);
+    }
+
+    #[tokio::test]
+    async fn leaving_while_a_speaker_clear_waits_cannot_clear_the_personal_queue() {
+        let hub = PlayerHub::new(false);
+        hub.set_session(Some(Session::new(Default::default(), None)))
+            .await;
+        let jam = Arc::new(SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        jam.set_active(
+            crate::spotify::social_connect::SocialConnectSession {
+                session_id: "one".into(),
+                is_listening: Some(false),
+                host_active_device_id: Some("laptop".into()),
+                queue_only_mode: Some(false),
+                ..Default::default()
+            },
+            true,
+            None,
+        );
+        hub.publish(fades_in(1)).await;
+        let lock = hub.queue_changed.lock().await;
+        let clear = hub.clear_queue();
+        tokio::pin!(clear);
+        assert!(futures_util::poll!(&mut clear).is_pending());
+        jam.take();
+        assert!(hub.snapshot().await.active_device_id.is_none());
+        assert!(hub.resolve_output(Some("laptop")).await.is_err());
+        let mut personal = fades_in(2);
+        personal.active_device_id = Some("phone".into());
+        hub.publish(personal).await;
+        drop(lock);
+        assert_eq!(clear.await.unwrap_err().code, PlayerErrorCode::Refused);
+        assert!(!hub.has_active_clear_queue());
+        assert_eq!(hub.snapshot().await.track, fades_in(2).track);
     }
 
     #[tokio::test]

@@ -482,6 +482,9 @@ impl SoloistManager {
             return;
         }
         let snap = self.snapshot().await;
+        if matches!(cmd, MediaCommand::SetVolume(101..)) {
+            return;
+        }
         let idle_volume = matches!(cmd, MediaCommand::SetVolume(_))
             && snap.phase == SoloistPhase::Ready && snap.playback.logged_in;
         if snap.playback.is_idle() && !idle_volume {
@@ -517,7 +520,22 @@ impl SoloistManager {
         let hub = self.player_hub.read().await.clone();
         let dev_id = self.client.device_id().or(snap.device_id);
 
-        if let (Some(hub), Some(dev_id)) = (hub, dev_id.as_deref()) {
+        // These keys belong to Soloist. They must never take playback back
+        // from the shared speaker, or bypass a host's limits via the socket.
+        let blocked = || {
+            hub.as_ref().is_some_and(|hub| {
+                // Pausing and the volume of one's own player are always allowed.
+                let is_own = matches!(
+                    resolved,
+                    MediaCommand::SetVolume(_) | MediaCommand::Pause | MediaCommand::Play
+                );
+                hub.uses_shared_speaker() || (!is_own && !hub.can_control_playback())
+            })
+        };
+        if blocked() {
+            return;
+        }
+        if let (Some(hub), Some(dev_id)) = (hub.as_ref(), dev_id.as_deref()) {
             let res = match resolved {
                 MediaCommand::Play => hub.resume(Some(dev_id)).await.map(drop),
                 MediaCommand::Pause => hub.pause(Some(dev_id)).await.map(drop),
@@ -525,9 +543,7 @@ impl SoloistManager {
                 MediaCommand::Previous => hub.previous(Some(dev_id)).await.map(drop),
                 MediaCommand::SeekTo(pos) => hub.seek(pos.max(0), Some(dev_id)).await.map(drop),
                 MediaCommand::SetVolume(pct) => {
-                    hub.set_volume(u16::from(pct.min(100)), Some(dev_id))
-                        .await
-                        .map(drop)
+                    hub.set_volume(u16::from(pct), Some(dev_id)).await.map(drop)
                 }
                 MediaCommand::SetShuffle(on) => {
                     let mode = ShuffleMode::new(on, false);
@@ -538,7 +554,7 @@ impl SoloistManager {
                     unreachable!("normalized above")
                 }
             };
-            if res.is_ok() {
+            if res.is_ok() || blocked() {
                 return;
             }
         }
@@ -551,7 +567,7 @@ impl SoloistManager {
             MediaCommand::Next => self.client.skip_next().await,
             MediaCommand::Previous => self.client.skip_prev().await,
             MediaCommand::SeekTo(pos) => self.client.seek(pos.max(0)).await,
-            MediaCommand::SetVolume(pct) => self.client.set_volume(pct.min(100)).await,
+            MediaCommand::SetVolume(pct) => self.client.set_volume(pct).await,
             MediaCommand::SetShuffle(on) => self.client.set_shuffle(on).await,
             MediaCommand::SetRepeat(mode) => self.client.set_repeat(mode).await,
             MediaCommand::TogglePlayPause | MediaCommand::Stop | MediaCommand::SeekBy(_) => {
@@ -1048,8 +1064,16 @@ impl SoloistManager {
             return Ok(snap);
         }
         let hub = self.player_hub.read().await.clone();
+        let check_target = || {
+            anyhow::ensure!(
+                !hub.as_ref().is_some_and(|hub| hub.uses_shared_speaker()),
+                "Leave the shared speaker before switching playback devices."
+            );
+            Ok::<_, anyhow::Error>(())
+        };
+        check_target()?;
         if let Some(device_id) = self.client.device_id()
-            && let Some(hub) = hub
+            && let Some(hub) = hub.as_ref()
             && hub.active_session().await.is_some()
         {
             let snap = hub.snapshot().await;
@@ -1060,6 +1084,7 @@ impl SoloistManager {
                 }
             }
         }
+        check_target()?;
         if let Err(err) = self.client.activate().await {
             self.note(&format!("The player did not take over: {err:#}"));
             let name = self.state.read().await.settings.device_name.clone();
@@ -1303,11 +1328,19 @@ impl SoloistManager {
         hub_active
     }
 
+    // A missing active device can mean the shared speaker has not reported
+    // yet. Reclaiming the local player then would take playback away from it.
+    // A guest who listens here keeps this player, whatever the host lets them control.
+    fn may_restore(hub: &PlayerHub) -> bool {
+        !hub.uses_shared_speaker()
+    }
+
     /// An explicit enable is a request to use this player. The same guard as on
     /// restart checks for another active device again immediately before activation.
     /// A remote server has no local hub to check, so leave that choice to the user.
     async fn select_after_setup(&self) {
         if let Some(hub) = self.player_hub.read().await.clone()
+            && Self::may_restore(&hub)
             && hub.snapshot().await.active_device_id.is_none()
         {
             self.reclaim_on_start.store(true, Ordering::SeqCst);
@@ -1330,6 +1363,11 @@ impl SoloistManager {
             .clone();
         let hub = self.player_hub.read().await.clone();
 
+        if hub.as_deref().is_some_and(|hub| !Self::may_restore(hub)) {
+            self.forget_interrupted();
+            self.finish_starting().await;
+            return;
+        }
         let (should_reclaim, wanted_music) = match &hub {
             Some(hub) => {
                 let snap = hub.snapshot().await;
@@ -1369,7 +1407,10 @@ impl SoloistManager {
 
         if !resumed && !self.client.is_active() {
             let another_took_over = match hub.as_ref() {
-                Some(hub) => resume::another_device_is_active(&hub.snapshot().await, device_id),
+                Some(hub) => {
+                    !Self::may_restore(hub)
+                        || resume::another_device_is_active(&hub.snapshot().await, device_id)
+                }
                 None => false,
             };
             if !another_took_over {
@@ -1414,7 +1455,7 @@ impl SoloistManager {
                 Some(hub) => hub.snapshot().await,
                 None => PlayerSnapshot::default(),
             };
-            if !music.is_wanted(&snap, now_ms()) {
+            if hub.is_some_and(|hub| !Self::may_restore(hub)) || !music.is_wanted(&snap, now_ms()) {
                 *self.interrupted.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 return false;
             }
@@ -1429,6 +1470,10 @@ impl SoloistManager {
                     if !self.client.is_active() {
                         let _ = self.client.activate().await;
                     }
+                    if hub.is_some_and(|hub| !Self::may_restore(hub)) {
+                        self.forget_interrupted();
+                        return false;
+                    }
                     if self.client.resume().await.is_err() {
                         continue;
                     }
@@ -1440,6 +1485,11 @@ impl SoloistManager {
             }
             // Without a PlayerHub only the player itself can load something.
             let Some(hub) = hub else { continue };
+            // What plays in this Jam is up to the host. Being selected is enough to follow.
+            if !hub.can_control_playback() {
+                self.forget_interrupted();
+                return false;
+            }
             let is_known = snap.active_device_id.as_deref() == Some(device_id)
                 || snap
                     .devices
@@ -1720,7 +1770,10 @@ impl SoloistManager {
         let settings = self.state.read().await.settings.clone();
         self.mutate(|s| {
             s.phase = SoloistPhase::Starting;
-            s.playback = SoloistPlaybackSnapshot::default();
+            s.playback = SoloistPlaybackSnapshot {
+                volume_percent: Some(settings.initial_volume),
+                ..Default::default()
+            };
             s.pairing_mode = None;
             s.pairing_attempt = 0;
             s.device_id = None;
@@ -3401,6 +3454,80 @@ mod tests {
             }
         });
         (port, commands, handle)
+    }
+
+    #[tokio::test]
+    async fn jam_permissions_apply_to_media_keys_timers_and_direct_activation() {
+        let (port, commands, server) = spawn_mock_activate_server().await;
+        let (dir, manager) = turned_off_with_a_key();
+        let hub = Arc::new(PlayerHub::new(false));
+        manager.attach_player_hub(hub.clone()).await;
+        let jam = Arc::new(crate::jam::spotify::SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        manager.client.set_port(Some(port));
+        manager.client.set_device_id(Some("id".into()));
+        manager
+            .mutate(|s| {
+                s.playback.is_active = true;
+                s.playback.is_playing = true;
+                s.playback.status = "playing".into();
+            })
+            .await;
+        let mut session = crate::spotify::social_connect::SocialConnectSession {
+            session_id: "one".into(),
+            is_listening: Some(true),
+            queue_only_mode: Some(true),
+            ..Default::default()
+        };
+        jam.set_active(session.clone(), true, None);
+        manager.handle_media_command(MediaCommand::Next).await;
+        assert!(commands.lock().unwrap().is_empty());
+        manager.handle_media_command(MediaCommand::Pause).await;
+        assert_eq!(*commands.lock().unwrap(), ["pause"]);
+        commands.lock().unwrap().clear();
+        // Restarting the player of a guest who listens here brings it back.
+        let playing = manager.snapshot().await.playback;
+        manager
+            .mutate(|s| s.playback = SoloistPlaybackSnapshot::default())
+            .await;
+        manager.reclaim_on_start.store(true, Ordering::SeqCst);
+        let song = PlayerSnapshot {
+            active_device_id: Some("id".into()),
+            is_playing: true,
+            track: Some(crate::spotify::PlayerTrack {
+                uri: "spotify:track:1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        *manager.interrupted.lock().unwrap() = Interrupted::of(&song, "id", now_ms());
+        assert!(manager.has_pending_reclaim());
+        manager
+            .reclaim_on_login("id", Duration::from_millis(20))
+            .await;
+        assert!(!manager.has_pending_reclaim());
+        assert_eq!(*commands.lock().unwrap(), ["activate"]);
+        commands.lock().unwrap().clear();
+        manager.mutate(|s| s.playback = playing).await;
+
+        session.is_listening = Some(false);
+        session.queue_only_mode = Some(false);
+        jam.set_active(session, true, None);
+        manager.select_after_setup().await;
+        assert!(!manager.has_pending_reclaim());
+        manager.reclaim_on_start.store(true, Ordering::SeqCst);
+        manager
+            .reclaim_on_login("id", Duration::from_millis(20))
+            .await;
+        assert!(!manager.has_pending_reclaim());
+        assert!(manager.activate().await.is_err());
+        assert!(hub.transfer("id", Some(true)).await.is_err());
+        assert!(commands.lock().unwrap().is_empty());
+        jam.take();
+        manager.handle_media_command(MediaCommand::Pause).await;
+        assert_eq!(*commands.lock().unwrap(), ["pause"]);
+        server.abort();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
