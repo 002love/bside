@@ -20,23 +20,7 @@ export const TILE_OPEN =
 export const COVER_FOCUS =
   'group-focus-visible/open:ring-2 group-focus-visible/open:ring-white/75 group-focus-visible/open:ring-offset-2 group-focus-visible/open:ring-offset-[var(--bg-canvas)]';
 
-const SHOWN =
-  'opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-has-[[data-tile-play]:focus-visible]/tile:opacity-100';
-
-/** Darkens the cover below the play sign. */
-export function TileShade({ className }: { className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('absolute inset-0 rounded-[4px] bg-black/50', SHOWN, className)}
-    />
-  );
-}
-
-/**
- * The play sign in the middle of a cover. It lies over the button that opens the tile instead of
- * inside it. Without a pointer it is not there for the finger, so the first press opens.
- */
+/** Sits above the cover button. A touch on the hidden control still opens the tile. */
 export function TilePlay({
   name,
   isPlaying,
@@ -51,16 +35,17 @@ export function TilePlay({
   return (
     <button
       type="button"
-      data-tile-play=""
       aria-label={label}
       title={label}
       onClick={onPlay}
       className={cn(
-        'pointer-events-none flex h-16 w-16 cursor-pointer items-center justify-center rounded-full text-white group-hover/tile:pointer-events-auto focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none',
-        SHOWN,
+        'pointer-events-none absolute right-3 bottom-3 flex size-12 cursor-pointer items-center justify-center rounded-full bg-white text-black shadow-lg',
+        'translate-y-2 opacity-0 transition-[opacity,translate] duration-150 ease-out motion-reduce:translate-y-0 motion-reduce:transition-none',
+        'group-hover/tile:pointer-events-auto group-hover/tile:translate-y-0 group-hover/tile:opacity-100',
+        'focus-visible:translate-y-0 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black focus-visible:outline-none',
       )}
     >
-      <Icon className="h-11 w-11" />
+      <Icon className="size-6" />
     </button>
   );
 }
@@ -107,7 +92,7 @@ export const LiveFaces = memo(function LiveFaces({
 
 /** The same in the corner of a cover. */
 export const TileFaces = memo(function TileFaces({ uri }: { uri: string }) {
-  return <LiveFaces uri={uri} className="absolute right-2.5 bottom-2.5" />;
+  return <LiveFaces uri={uri} className="absolute top-2.5 left-2.5" />;
 });
 
 /** Stands behind the name of a pinned playlist. */

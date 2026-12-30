@@ -11,7 +11,6 @@ import {
   TileCaption,
   TileFaces,
   TilePlay,
-  TileShade,
 } from '@/components/library/LibraryTileParts';
 import { ThingArt } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
@@ -75,14 +74,13 @@ export const LikedTile = memo(function LikedTile({
               </span>
             )}
           </span>
-          <LikedHeart className="h-10 w-10 shrink-0 text-white @3xl:h-12 @3xl:w-12" />
-          <TileShade />
+          <LikedHeart className="h-10 w-10 shrink-0 self-start text-white @3xl:h-12 @3xl:w-12" />
         </span>
         <span className="mt-3 block h-10 truncate text-[14px] leading-5 text-[var(--ink-secondary)]">
           {newest?.name && `Last added: ${newest.name}${by ? `, ${by}` : ''}`}
         </span>
       </button>
-      <span className="pointer-events-none absolute inset-x-0 top-0 flex h-[var(--tile)] items-center justify-center">
+      <span className="pointer-events-none absolute inset-x-0 top-0 h-[var(--tile)]">
         <TilePlay
           name="Liked Songs"
           isPlaying={isPlayingThis}
@@ -133,7 +131,6 @@ export const PlaylistTile = memo(function PlaylistTile({
             isStill
             className="aspect-square w-full"
           />
-          <TileShade />
           {!card.is_blend && <TileFaces uri={uri} />}
         </span>
         <TileCaption
@@ -143,7 +140,7 @@ export const PlaylistTile = memo(function PlaylistTile({
           isPinned={isPinned}
         />
       </button>
-      <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
+      <span className="pointer-events-none absolute inset-x-0 top-0 aspect-square">
         <TilePlay name={name} isPlaying={isPlayingThis} onPlay={handlePlay} />
         <button
           type="button"
@@ -157,7 +154,7 @@ export const PlaylistTile = memo(function PlaylistTile({
           <Pin
             aria-hidden="true"
             fill={isPinned ? 'currentColor' : 'none'}
-            className="h-5 w-5 rotate-45"
+            className="h-5 w-5 rotate-45 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]"
           />
         </button>
       </span>
