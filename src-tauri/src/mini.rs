@@ -66,6 +66,7 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(400., 144.)
         .background_color(Color(9, 9, 11, 255))
         .initialization_script("window.__bsideWindow = 'mini';")
+        .initialization_script(include_str!("context-menu.js"))
         .on_navigation(move |dest| dest.origin() == url.origin())
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     if super::webkit::is_software_renderer() {
