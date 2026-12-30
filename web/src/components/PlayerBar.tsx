@@ -482,7 +482,7 @@ export const PlayerBar = memo(function PlayerBar({
   onSetupPlayback,
 }: PlayerBarProps) {
   const jamState = jam?.isOn ? jam.state : null;
-  const { areForEveryone, canMove, canChangeModes } = jamButtons(jamState);
+  const { areForEveryone, canPause, canMove, canChangeModes } = jamButtons(jamState);
   const isFollowingJam = Boolean(jamState && jamState.role === 'member' && areForEveryone);
   const player = usePlayerStateSafe();
   const listenAlong = useListenAlongStateSafe();
@@ -615,15 +615,26 @@ export const PlayerBar = memo(function PlayerBar({
 
   // A phone at full volume must not set the unmute level on this computer.
   useEffect(() => {
-    if (volumeDeviceId && volumePercent != null && volumePercent > 0) {
-      lastNonZeroVolumeRef.current.set(volumeDeviceId, volumePercent);
+    if (!volumeDeviceId || !volumePercent) return;
+    const remember = () => lastNonZeroVolumeRef.current.set(volumeDeviceId, volumePercent);
+    if (volumePercent < 100) {
+      remember();
+      return;
     }
+    // Players report full volume for a moment when a song changes. Only believe it if it stays.
+    const timer = window.setTimeout(remember, 2000);
+    return () => window.clearTimeout(timer);
   }, [volumeDeviceId, volumePercent]);
+
+  const chooseVolume = (level: number) => {
+    if (volumeDeviceId && level > 0) lastNonZeroVolumeRef.current.set(volumeDeviceId, level);
+    void setVolume(level);
+  };
 
   const { togglePlay } = player;
   const showSetup = !track && !activeDevice && player.connected && offerBuiltInPlayer &&
     availableDevices.length === 0;
-  const canPlayPause = Boolean(track || activeDevice || showSetup);
+  const canPlayPause = canPause && Boolean(track || activeDevice || showSetup);
   const handlePlay = () => {
     if (showSetup) onOpenPlayerSettings?.();
     else void togglePlay();
@@ -667,9 +678,11 @@ export const PlayerBar = memo(function PlayerBar({
     const next = volumeFromPointer(e);
     setVolumeDrag(finished ? null : { ...volumeDrag, value: next });
     const now = Date.now();
-    if (finished || now - lastVolumeCommitAtRef.current >= 140) {
+    // Overshooting the end while dragging should not briefly blast the output.
+    if (finished || (next < 100 && now - lastVolumeCommitAtRef.current >= 140)) {
       lastVolumeCommitAtRef.current = now;
-      void setVolume(next);
+      if (finished) chooseVolume(next);
+      else void setVolume(next);
     }
   };
 
@@ -680,7 +693,6 @@ export const PlayerBar = memo(function PlayerBar({
   const handleToggleMute = () => {
     if (!supportsVolume || !volumeDeviceId) return;
     if (currentVolume > 0) {
-      lastNonZeroVolumeRef.current.set(volumeDeviceId, currentVolume);
       void setVolume(0);
     } else {
       void setVolume(lastNonZeroVolumeRef.current.get(volumeDeviceId) ?? 65);
@@ -807,10 +819,10 @@ export const PlayerBar = memo(function PlayerBar({
         if (!supportsVolume) return;
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
           e.preventDefault();
-          void setVolume(Math.min(100, currentVolume + 5));
+          chooseVolume(Math.min(100, currentVolume + 5));
         } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
           e.preventDefault();
-          void setVolume(Math.max(0, currentVolume - 5));
+          chooseVolume(Math.max(0, currentVolume - 5));
         }
       }}
       className={cn(

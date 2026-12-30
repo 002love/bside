@@ -258,6 +258,10 @@ export interface PlayerStore {
   commands: PlayerCommands;
 }
 
+function withVolume(device: PlayerDevice, percent: number): PlayerDevice {
+  return { ...device, volume_percent: percent, volume_raw: Math.round(percent * 65535 / 100) };
+}
+
 /**
  * Exclude volatile position/timestamp fields so periodic position heartbeats
  * do not replace PlayerStateContext or re-render state-only subscribers.
@@ -347,11 +351,13 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     expiresAtMs: number;
     trackUri: string | null;
   } | null>(null);
-  const optimisticVolumeRef = useRef<{
+  const volumeWrites = useRef(new Map<string, Promise<PlayerCommandResponse | null>>());
+  const volumeGuards = useRef(new Map<string, {
     targetPercent: number;
-    deviceId: string | null;
     expiresAtMs: number;
-  } | null>(null);
+    timer?: number;
+  }>());
+  const outputSeqRef = useRef(0);
   const optimisticRemovedRef = useRef<
     Map<string, { queueId: string; trackUri: string; expiresAtMs: number; inFlight: number }>
   >(new Map());
@@ -393,20 +399,29 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
   }, []);
 
   useEffect(() => {
+    const guards = volumeGuards.current;
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      for (const guard of guards.values()) window.clearTimeout(guard.timer);
+      guards.clear();
     };
   }, []);
 
   const applySnapshot = useCallback((rawNext: PlayerSnapshot) => {
     if (!mountedRef.current) return;
-    if (rawNext.updated_at_ms > lastServerUpdatedAtMsRef.current) {
+    if (!rawNext.connected || rawNext.updated_at_ms > lastServerUpdatedAtMsRef.current) {
       lastServerUpdatedAtMsRef.current = rawNext.updated_at_ms;
     }
     const nowMs = Date.now();
     let next = toBrowserClock(rawNext, clockAheadRef.current);
 
+    if (snapshotRef.current?.active_device_id !== next.active_device_id || !next.connected) {
+      outputSeqRef.current++;
+      optimisticSeekRef.current = null;
+      optimisticRemovedRef.current.clear();
+      optimisticClearRef.current = null;
+    }
     const seekGuard = optimisticSeekRef.current;
     if (seekGuard) {
       if (nowMs >= seekGuard.expiresAtMs || next.track?.uri !== seekGuard.trackUri) {
@@ -433,28 +448,17 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       }
     }
 
-    const volGuard = optimisticVolumeRef.current;
-    if (volGuard) {
-      if (nowMs >= volGuard.expiresAtMs) {
-        optimisticVolumeRef.current = null;
-      } else {
-        const targetId = volGuard.deviceId ?? next.active_device_id;
-        const matched = next.devices.find(
-          (d) => (targetId ? d.id === targetId : d.is_active),
-        );
-        if (matched && Math.abs(matched.volume_percent - volGuard.targetPercent) <= 2) {
-          optimisticVolumeRef.current = null;
-        } else if (matched) {
-          next = {
-            ...next,
-            devices: next.devices.map((d) =>
-              d.id === matched.id
-                ? { ...d, volume_percent: volGuard.targetPercent }
-                : d,
-            ),
-          };
-        }
-      }
+    // The command response and its SSE echo are optimistic too. Neither
+    // confirms the hardware level. Reconcile once the write has settled.
+    if (volumeGuards.current.size) {
+      next = {
+        ...next,
+        devices: next.devices.map((d) => {
+          const guard = volumeGuards.current.get(d.id);
+          if (!guard || nowMs >= guard.expiresAtMs || !d.supports_volume) return d;
+          return withVolume(d, guard.targetPercent);
+        }),
+      };
     }
 
     const clearGuard = optimisticClearRef.current;
@@ -492,7 +496,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     try {
       const data = await getPlayerState();
       if (isPlayerSnapshot(data)) {
-        if (streamedSeqRef.current === streamedBefore) {
+        if (streamedSeqRef.current === streamedBefore && (!data.connected || data.updated_at_ms >= lastServerUpdatedAtMsRef.current)) {
           applySnapshot(data);
         }
         return data;
@@ -588,6 +592,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       requested?: PlayCommandPayload,
     ): Promise<T | null> => {
       const seq = ++actionSeqRef.current;
+      const streamedBefore = streamedSeqRef.current;
       setPendingAction(actionName);
       setError(null);
 
@@ -595,6 +600,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
         const res = await executor();
         if (
           actionSeqRef.current === seq &&
+          streamedSeqRef.current === streamedBefore &&
           isPlayerSnapshot(res.player) &&
           res.player.updated_at_ms >= lastServerUpdatedAtMsRef.current
         ) {
@@ -633,7 +639,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     try {
       const data = await getPlayerState();
       if (isPlayerSnapshot(data)) {
-        if (streamedSeqRef.current === streamedBefore) {
+        if (streamedSeqRef.current === streamedBefore && (!data.connected || data.updated_at_ms >= lastServerUpdatedAtMsRef.current)) {
           applySnapshot(data);
         }
         return data;
@@ -706,12 +712,13 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       const clampedMs =
         prev && prev.duration_ms > 0 ? Math.min(targetMs, prev.duration_ms) : targetMs;
 
-      optimisticSeekRef.current = {
+      const guard = {
         targetMs: clampedMs,
         setAtMs: nowMs,
         expiresAtMs: nowMs + 2_200,
         trackUri: prev?.track?.uri ?? null,
       };
+      optimisticSeekRef.current = guard;
       if (prev) {
         const optimistic: PlayerSnapshot = {
           ...prev,
@@ -727,7 +734,7 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
           ...(deviceId ? { device_id: deviceId } : {}),
         }),
       ).then((res) => {
-        if (!res) {
+        if (!res && optimisticSeekRef.current === guard) {
           optimisticSeekRef.current = null;
           void fetchSnapshot();
         }
@@ -739,40 +746,52 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
 
   const setVolume = useCallback(
     (volumePercent: number, deviceId?: string) => {
-      const clampedPct = Math.min(100, Math.max(0, Math.round(volumePercent)));
-      const nowMs = Date.now();
       const prev = snapshotRef.current;
-      const targetId = deviceId ?? prev?.active_device_id ?? null;
-
-      optimisticVolumeRef.current = {
-        targetPercent: clampedPct,
-        deviceId: targetId,
-        expiresAtMs: nowMs + 2_200,
-      };
+      const targetId = deviceId ?? prev?.active_device_id ?? prev?.devices.find((d) => d.is_active)?.id;
+      if (!targetId || !Number.isFinite(volumePercent) || volumePercent < 0 || volumePercent > 100) {
+        return Promise.resolve(null);
+      }
+      const targetPercent = Math.round(volumePercent);
+      const guards = volumeGuards.current;
+      const writes = volumeWrites.current;
+      window.clearTimeout(guards.get(targetId)?.timer);
+      const guard = { targetPercent, expiresAtMs: Infinity, timer: undefined as number | undefined };
+      guards.set(targetId, guard);
       if (prev) {
-        const optimistic: PlayerSnapshot = {
+        commitSnapshot({
           ...prev,
-          devices: prev.devices.map((d) =>
-            (targetId ? d.id === targetId : d.is_active)
-              ? { ...d, volume_percent: clampedPct }
-              : d,
-          ),
-        };
-        commitSnapshot(optimistic);
+          devices: prev.devices.map((d) => d.id === targetId ? withVolume(d, targetPercent) : d),
+        });
       }
 
-      return runCommand('setVolume', () =>
-        apiSetVolume({
-          volume_percent: clampedPct,
-          ...(deviceId ? { device_id: deviceId } : {}),
-        }),
-      ).then((res) => {
-        if (!res) {
-          optimisticVolumeRef.current = null;
-          void fetchSnapshot();
+      // Keep at most one in-flight write per device. Skip intermediate
+      // slider positions superseded while the network was busy.
+      const prior = writes.get(targetId);
+      const write = async () => {
+        if (prior) await prior;
+        if (guards.get(targetId) !== guard) return null;
+        const res = await runCommand('setVolume', () =>
+          apiSetVolume({ volume_percent: targetPercent, device_id: targetId }),
+        );
+        if (guards.get(targetId) === guard) {
+          writes.delete(targetId);
+          if (!res) {
+            guards.delete(targetId);
+            void fetchSnapshot();
+          } else {
+            guard.expiresAtMs = Date.now() + 2_200;
+            guard.timer = window.setTimeout(() => {
+              if (guards.get(targetId) !== guard) return;
+              guards.delete(targetId);
+              void fetchSnapshot();
+            }, 2_200);
+          }
         }
         return res;
-      });
+      };
+      const pending = write();
+      writes.set(targetId, pending);
+      return pending;
     },
     [commitSnapshot, runCommand, fetchSnapshot],
   );
@@ -857,7 +876,9 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
         }
       }
 
+      const output = outputSeqRef.current;
       return runCommand('removeFromQueue', () => apiRemoveFromQueue(song)).then((res) => {
+        if (output !== outputSeqRef.current) return res;
         const entry = optimisticRemovedRef.current.get(key);
         if (entry) {
           const nextInFlight = Math.max(0, entry.inFlight - 1);
@@ -894,7 +915,9 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       }
     }
 
+    const output = outputSeqRef.current;
     return runCommand('clearQueue', () => apiClearQueue()).then((res) => {
+      if (output !== outputSeqRef.current) return res;
       const entry = optimisticClearRef.current;
       if (entry) {
         const nextInFlight = Math.max(0, entry.inFlight - 1);

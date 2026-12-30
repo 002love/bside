@@ -45,7 +45,7 @@ pub use dj::{
 pub use extensions::{SmartShuffle, Tuning, fetch_smart_shuffle};
 #[allow(unused_imports)]
 pub use feed::{
-    WebApiAuthError, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
+    WebApiAuthError, apply_known_names, enrich_activity, enrich_player_snapshot, fetch_buddylist, fetch_buddylist_raw,
     fetch_own_currently_playing, fetch_own_recently_played, is_web_api_auth_error,
 };
 #[allow(unused_imports)]

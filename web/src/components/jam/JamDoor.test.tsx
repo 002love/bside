@@ -224,6 +224,16 @@ describe('an invitation', () => {
     expect(jam.join).toHaveBeenLastCalledWith(SPOTIFY_LINK, { replace_active: true });
   });
 
+  it('lets a Spotify guest choose the host speaker without losing switch confirmation', async () => {
+    vi.mocked(lookIntoJam).mockResolvedValue({ ...LOOK, protocol: 'spotify' });
+    await open(SPOTIFY_LINK, { role: 'member', link: LINK });
+    const choices = dialog()!.querySelectorAll<HTMLInputElement>('input[type=radio]');
+    expect(choices[0].checked).toBe(true);
+    await click(choices[1]);
+    await click(button('Leave current Jam and join'));
+    expect(jam.join).toHaveBeenCalledWith(SPOTIFY_LINK, { shared_speaker: true, replace_active: true });
+  });
+
   it('identifies Spotify Jam invites even when look returns unknown', async () => {
     vi.mocked(lookIntoJam).mockResolvedValue({ ...LOOK, status: 'unknown', name: '', people: [], protocol: 'spotify' });
     await open(SPOTIFY_LINK);

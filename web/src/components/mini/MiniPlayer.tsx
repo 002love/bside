@@ -70,7 +70,7 @@ export default function MiniPlayer() {
   const vinyl = preset === 'vinyl';
   const jam = useJam();
   const room = jam.isOn ? jam.state : null;
-  const { canMove, canChangeModes, areForEveryone } = jamButtons(room);
+  const { canPause, canMove, canChangeModes, areForEveryone } = jamButtons(room);
   const member = room?.role === 'member' && areForEveryone;
   const along = useListenAlongState();
   const {
@@ -80,7 +80,7 @@ export default function MiniPlayer() {
     canSeek,
     seekHandlers,
     seekTrackRef,
-    canPlayPause,
+    canPlayPause: canToggle,
     isActivelyPlaying,
     playToggleBusy,
     handlePrevious,
@@ -88,6 +88,7 @@ export default function MiniPlayer() {
   const { track, activeDevice, restrictions } = player;
   const gone = useServerGone();
   const palette = useCoverAccent(track?.cover_url, track?.uri);
+  const canPlayPause = canToggle && canPause;
   const play = () => void player.togglePlay();
   useSpaceKey(play, canPlayPause && !picker && !dialog);
   const optionsButton = useRef<HTMLButtonElement>(null);

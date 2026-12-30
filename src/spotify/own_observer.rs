@@ -15,7 +15,7 @@ use librespot_protocol::{
     devices::DeviceType,
 };
 use protobuf::{Message, MessageField};
-use tokio::sync::{Mutex, broadcast, watch};
+use tokio::sync::{Mutex, Notify, broadcast, watch};
 
 use super::crossfade::{full_duration_ms, skipped_intro_ms};
 use super::models::{
@@ -42,10 +42,29 @@ const DELETE_STATE_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Default)]
 struct Times {
     clock: ServerClock,
+    changed_ms: i64,
+    server_ms: i64,
     /// When we asked for the cluster, if it is an answer.
     asked_ms: Option<i64>,
     /// How many seconds our clock is behind Spotify's, from signing in.
     behind_secs: i64,
+}
+
+impl Times {
+    // Registration replies and Dealer pushes share a timeline. The socket
+    // can already contain older pushes when the registration request returns.
+    fn accept(&mut self, cluster: &Cluster) -> bool {
+        let changed = cluster.changed_timestamp_ms;
+        let server = cluster.server_timestamp_ms;
+        if (changed > 0 && changed < self.changed_ms)
+            || (changed <= self.changed_ms && server > 0 && server < self.server_ms)
+        {
+            return false;
+        }
+        self.changed_ms = self.changed_ms.max(changed);
+        self.server_ms = self.server_ms.max(server);
+        true
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +85,7 @@ pub struct OwnPlaybackObserver {
     player_tx: broadcast::Sender<PlayerSnapshot>,
     social_connect_tx: broadcast::Sender<SocialConnectEvent>,
     shutdown_tx: watch::Sender<bool>,
+    refresh: Arc<Notify>,
     running: Arc<AtomicBool>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -101,6 +121,7 @@ impl OwnPlaybackObserver {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let running = Arc::new(AtomicBool::new(true));
 
+        let refresh = Arc::new(Notify::new());
         let loop_running = Arc::clone(&running);
         let observer_loop = run_observer_loop(
             session.clone(),
@@ -111,6 +132,7 @@ impl OwnPlaybackObserver {
             updates_tx,
             player_tx.clone(),
             social_connect_tx.clone(),
+            refresh.clone(),
             shutdown_rx,
         );
         let task = tokio::spawn(async move {
@@ -128,6 +150,7 @@ impl OwnPlaybackObserver {
             player_tx,
             social_connect_tx,
             shutdown_tx,
+            refresh,
             running,
             task: Mutex::new(Some(task)),
         }
@@ -154,6 +177,7 @@ impl OwnPlaybackObserver {
             player_tx,
             social_connect_tx,
             shutdown_tx,
+            refresh: Arc::default(),
             running: Arc::new(AtomicBool::new(running)),
             task: Mutex::new(None),
         }
@@ -198,6 +222,10 @@ impl OwnPlaybackObserver {
             .read()
             .ok()
             .and_then(|guard| guard.clone())
+    }
+
+    pub(crate) fn refresh_signal(&self) -> Arc<Notify> {
+        self.refresh.clone()
     }
 
     pub fn session(&self) -> &Session {
@@ -304,6 +332,23 @@ fn build_put_state_request(
     }
 }
 
+fn register(
+    session: &Session,
+    reason: PutStateReason,
+) -> futures_util::future::BoxFuture<'_, Result<(Cluster, i64), LibrespotError>> {
+    Box::pin(async move {
+        let asked = Utc::now().timestamp_millis();
+        let request = build_put_state_request(session.device_id(), reason, asked.max(0) as u64);
+        let bytes = tokio::time::timeout(
+            Duration::from_secs(15),
+            session.spclient().put_connect_state_request(&request),
+        )
+        .await
+        .map_err(|_| LibrespotError::unavailable("Connect registration timed out"))??;
+        Ok((Cluster::parse_from_bytes(&bytes)?, asked))
+    })
+}
+
 /// What Spotify says about the player right now, with everything a change of the queue needs.
 pub(super) async fn read_cluster(session: &Session) -> Result<Cluster, LibrespotError> {
     let now_ms = Utc::now().timestamp_millis().max(0) as u64;
@@ -323,6 +368,9 @@ fn apply_cluster_update(
     updates_tx: &watch::Sender<u64>,
     player_tx: &broadcast::Sender<PlayerSnapshot>,
 ) {
+    if !times.accept(cluster) {
+        return;
+    }
     let now_ms = Utc::now().timestamp_millis();
 
     let mut player_snap = cluster_to_player_snapshot(cluster, self_device_id, now_ms);
@@ -398,6 +446,7 @@ async fn run_observer_loop(
     updates_tx: watch::Sender<u64>,
     player_tx: broadcast::Sender<PlayerSnapshot>,
     social_connect_tx: broadcast::Sender<SocialConnectEvent>,
+    refresh: Arc<Notify>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let mut conn_id_stream = match session
@@ -441,6 +490,9 @@ async fn run_observer_loop(
         return;
     }
 
+    let mut registration = None;
+    let mut refreshing = false;
+    let mut retry_at = None;
     let mut has_connected = false;
     let mut times = Times::default();
 
@@ -467,42 +519,44 @@ async fn run_observer_loop(
                         };
                         has_connected = true;
 
-                        // Notify native Jam listeners when the Dealer connection is established or reset
-                        // so they can resync active Jam state with `get_current_session`.
-                        let _ = social_connect_tx.send(SocialConnectEvent::Reconnected);
-
-                        let now_ms = Utc::now().timestamp_millis().max(0) as u64;
-                        let req = build_put_state_request(session.device_id(), reason, now_ms);
-                        times.asked_ms = Some(now_ms as i64);
-                        match session.spclient().put_connect_state_request(&req).await {
-                            Ok(bytes) => match Cluster::parse_from_bytes(&bytes) {
-                                Ok(cluster) => {
-                                    times.behind_secs = session.time_delta();
-                                    apply_cluster_update(
-                                        &cluster,
-                                        &mut times,
-                                        session.device_id(),
-                                        &latest,
-                                        &latest_player,
-                                        &profile,
-                                        &updates_tx,
-                                        &player_tx,
-                                    );
-                                }
-                                Err(e) => {
-                                    eprintln!("[warn] Own playback observer failed to parse initial cluster: {e}");
-                                }
-                            },
-                            Err(e) => {
-                                eprintln!("[warn] Own playback observer put_connect_state_request failed: {e}");
-                            }
-                        }
+                        refreshing = false;
+                        retry_at = None;
+                        registration = Some(register(&session, reason));
                     }
                     Some(Err(e)) => {
                         eprintln!("[warn] Own playback observer connection-id error: {e}");
                     }
                     None => break,
                 }
+            }
+            _ = refresh.notified(), if has_connected && registration.is_none() && retry_at.is_none() => {
+                refreshing = true;
+                registration = Some(register(&session, PutStateReason::PICKER_OPENED));
+            }
+            result = async { registration.as_mut().expect("registered").await }, if registration.is_some() => {
+                registration = None;
+                match result {
+                    Ok((cluster, asked_ms)) => {
+                        times.asked_ms = Some(asked_ms);
+                        times.behind_secs = session.time_delta();
+                        apply_cluster_update(
+                            &cluster, &mut times, session.device_id(), &latest, &latest_player,
+                            &profile, &updates_tx, &player_tx,
+                        );
+                        if !refreshing {
+                            let _ = social_connect_tx.send(SocialConnectEvent::Reconnected);
+                        }
+                    }
+                    Err(err) if refreshing => log::debug!("Could not refresh Connect: {err}"),
+                    Err(err) => {
+                        log::warn!("Could not register playback observer: {err}");
+                        retry_at = Some(tokio::time::Instant::now() + Duration::from_secs(10));
+                    }
+                }
+            }
+            _ = async { tokio::time::sleep_until(retry_at.expect("retry scheduled")).await }, if retry_at.is_some() => {
+                retry_at = None;
+                registration = Some(register(&session, PutStateReason::NEW_CONNECTION));
             }
             maybe_cluster = cluster_stream.next() => {
                 match maybe_cluster {
@@ -894,6 +948,21 @@ mod tests {
 
     use super::cluster_to_activity;
     use crate::spotify::models::FriendActivity;
+
+    #[test]
+    fn delayed_registration_or_queued_old_push_cannot_rewind_connect() {
+        let mut times = super::Times::default();
+        let cluster = |changed_timestamp_ms, server_timestamp_ms| Cluster {
+            changed_timestamp_ms,
+            server_timestamp_ms,
+            ..Default::default()
+        };
+        assert!(times.accept(&cluster(200, 300)));
+        assert!(!times.accept(&cluster(190, 310)));
+        assert!(!times.accept(&cluster(200, 290)));
+        assert!(times.accept(&cluster(200, 320)));
+        assert!(times.accept(&cluster(330, 340)));
+    }
 
     #[test]
     fn a_planned_mix_does_not_shorten_the_song_we_write_down() {

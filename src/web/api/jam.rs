@@ -213,6 +213,8 @@ async fn stop_listening_along(state: &AppState) {
 pub(in crate::web) struct JoinBody {
     link: String,
     #[serde(default)]
+    shared_speaker: bool,
+    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     replace_active: bool,
@@ -341,7 +343,7 @@ pub(in crate::web) async fn api_jam_join(
             }
             let joined = state
                 .jam
-                .join_spotify(&token, state.soloist.as_ref())
+                .join_spotify(&token, body.shared_speaker, state.soloist.as_ref())
                 .await;
             if joined.is_ok() {
                 stop_listening_along(&state).await;
@@ -776,14 +778,131 @@ mod tests {
                 is_session_owner: is_owner,
                 is_active: Some(true),
                 is_discoverable: true,
-                is_listening: true,
+                is_listening: Some(true),
                 is_controlling: !queue_only_mode,
-                queue_only_mode,
+                queue_only_mode: Some(queue_only_mode),
                 initial_session_type: SocialConnectSessionType::Remote,
                 ..Default::default()
             }),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_restricted_guest_can_stop_their_own_player_but_not_the_speaker() {
+        let db_path = test_db("jam-sleep");
+        let (app, jam, hub) = build_app(&db_path, None, false);
+        let timer = json!({ "mode": "duration", "minutes": 30 });
+        for (listens_here, expected) in [(true, StatusCode::OK), (false, StatusCode::FORBIDDEN)] {
+            let mut update = external_spotify_update(false, true);
+            update.session.as_mut().unwrap().is_listening = Some(listens_here);
+            jam.apply_social_connect_update(update);
+            let path = "/api/player/sleep-timer";
+            let (status, body) = call_json(&app, "POST", path, Some(timer.clone())).await;
+            assert_eq!(status, expected, "{body}");
+            assert_eq!(jam.state().await.shared_speaker, !listens_here);
+            hub.publish(crate::spotify::PlayerSnapshot {
+                connected: true,
+                active_device_id: Some("mine".into()),
+                ..Default::default()
+            })
+            .await;
+            for (command, own_only) in [("pause", true), ("resume", true), ("next", false)] {
+                let path = format!("/api/player/{command}");
+                let (status, body) = call_json(&app, "POST", &path, Some(json!({}))).await;
+                let refused = !(listens_here && own_only);
+                assert_eq!(status == StatusCode::FORBIDDEN, refused, "{command}: {body}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_jam_never_exposes_unrelated_phone_and_tracks_speaker_volume() {
+        use crate::spotify::player::cluster_to_player_snapshot;
+        use crate::spotify::{PlayerQueueItem, PlayerTrack};
+        use librespot_protocol::connect::{Cluster, DeviceInfo};
+        let db_path = test_db("jam-speaker");
+        let (app, jam, hub) = build_app(&db_path, None, false);
+        let mut update = external_spotify_update(false, true);
+        let session = update.session.as_mut().unwrap();
+        session.is_listening = Some(false);
+        session.host_active_device_id = Some("host".into());
+        session.volume_control_enabled = Some(false);
+        jam.apply_social_connect_update(update.clone());
+        let snapshot = |id: &str, level| {
+            let mut cluster = Cluster {
+                active_device_id: id.into(),
+                ..Default::default()
+            };
+            cluster.device.insert(
+                id.into(),
+                DeviceInfo {
+                    volume: level,
+                    ..Default::default()
+                },
+            );
+            let mut snap = cluster_to_player_snapshot(&cluster, "observer", 123);
+            snap.track = Some(PlayerTrack {
+                uri: format!("spotify:track:{id}"),
+                ..Default::default()
+            });
+            snap.queue_next.push(PlayerQueueItem {
+                uri: format!("spotify:track:{id}2"),
+                ..Default::default()
+            });
+            snap.is_playing = true;
+            snap
+        };
+        hub.publish(snapshot("phone", 65535)).await;
+        assert!(hub.snapshot().await.devices.is_empty());
+        assert!(jam.state().await.track.is_none());
+        assert!(jam.state().await.queue.is_empty());
+        for command in [
+            "pause",
+            "toggle",
+            "next",
+            "queue/clear",
+            "queue/move",
+            "queue/remove",
+        ] {
+            let (code, _) = call_json(
+                &app,
+                "POST",
+                &format!("/api/player/{command}"),
+                Some(json!({})),
+            )
+            .await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "{command}");
+        }
+        let mut stale = snapshot("previous-room", 65535);
+        stale.devices[0].is_social_connect = true;
+        stale
+            .devices
+            .push(snapshot("host", 32768).devices.remove(0));
+        hub.publish(stale).await;
+        assert!(hub.snapshot().await.active_device_id.is_none());
+        assert!(hub.snapshot().await.track.is_none());
+        assert!(!hub.can_control_playback());
+        assert!(hub.uses_shared_speaker());
+        hub.publish(snapshot("host", 32768)).await;
+        let view = hub.snapshot().await;
+        assert_eq!(view.devices[0].volume_percent, 50);
+        assert!(!view.devices[0].supports_volume);
+        assert!(jam.state().await.is_playing);
+        assert_eq!(jam.state().await.queue[0].track.uri, "spotify:track:host2");
+        update.session.as_mut().unwrap().volume_control_enabled = Some(true);
+        jam.apply_social_connect_update(update.clone());
+        hub.publish(snapshot("host", 0)).await;
+        let view = hub.snapshot().await;
+        assert!(view.devices[0].supports_volume);
+        assert_eq!(view.devices[0].volume_percent, 0);
+        update.session.as_mut().unwrap().is_listening = Some(true);
+        jam.apply_social_connect_update(update);
+        hub.publish(snapshot("phone", 65535)).await;
+        assert_eq!(
+            hub.snapshot().await.active_device_id.as_deref(),
+            Some("phone")
+        );
     }
 
     #[tokio::test]

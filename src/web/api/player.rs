@@ -5,7 +5,7 @@ use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
-use futures_util::stream::Stream;
+use futures_util::stream::{self, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 
 use super::stream::{Events, answer, now_and_changes};
@@ -149,9 +149,32 @@ pub(in crate::web) async fn api_player_clock() -> impl IntoResponse {
 }
 
 pub(super) async fn events(state: &AppState) -> Events {
-    let changes = state.player.subscribe();
-    let now = player_snapshot_to_sse_event(&state.player.snapshot().await);
-    now_and_changes(now, changes, player_snapshot_to_sse_event)
+    // Membership and speaker permissions can change without a player event.
+    // Read the latest view even after lag, instead of replaying obsolete devices.
+    let player = state.player.clone();
+    let changes = player.subscribe();
+    let jam = state.jam.subscribe();
+    stream::unfold(
+        (player, changes, jam, None),
+        |(player, mut changes, mut jam, last)| async move {
+            loop {
+                let snap = player.snapshot().await;
+                if last.as_ref() != Some(&snap) {
+                    let event = player_snapshot_to_sse_event(&snap);
+                    return Some((Ok(event), (player, changes, jam, Some(snap))));
+                }
+                tokio::select! {
+                    change = changes.recv() => {
+                        if matches!(change, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                            return None;
+                        }
+                    }
+                    change = jam.changed() => if change.is_err() { return None; },
+                }
+            }
+        },
+    )
+    .boxed()
 }
 
 fn sleep_timer_to_sse_event(state: &SleepTimerState) -> Event {
@@ -384,7 +407,7 @@ pub(in crate::web) async fn api_player_order(
     Json(body): Json<PlayInOrder>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
     // In a Jam of somebody else, their player decides.
-    if !state.jam.is_member() {
+    if !state.jam.is_member() && state.player.follows_library() {
         match body.songs {
             Some(songs) => state
                 .player
@@ -405,7 +428,7 @@ pub(super) async fn tell_player(
     added: &[String],
     is_own: bool,
 ) {
-    if !state.player.keeps_order_of(playlist_uri) {
+    if !state.player.follows_library() || !state.player.keeps_order_of(playlist_uri) {
         return;
     }
     match state.library.songs_to_play(playlist_uri).await {
@@ -751,13 +774,14 @@ pub(in crate::web) async fn api_player_queue_all(
     State(state): State<AppState>,
     Json(body): Json<QueueAllBody>,
 ) -> Result<Json<QueueAllResponse>, (StatusCode, Json<ApiError>)> {
+    let target = state.player.queue_target().await;
     let songs = state.library.playable_songs(body.uri.trim(), MAX_QUEUED_AT_ONCE);
     let (songs, total) = songs.await.map_err(library_error_response)?;
     if songs.is_empty() {
         let err = PlayerError::invalid_input("There is nothing to play in it");
         return Err(player_error_response(err));
     }
-    let player = state.player.queue_songs(&songs).await;
+    let player = state.player.queue_songs(target, &songs).await;
     Ok(Json(QueueAllResponse {
         ok: true,
         player: player.map_err(player_error_response)?,

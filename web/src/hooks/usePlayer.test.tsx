@@ -98,6 +98,78 @@ afterEach(() => {
 });
 
 describe('PlayerProvider context split', () => {
+  it('keeps the streamed output when a personal command returns with the same timestamp', async () => {
+    let push!: (event: MessageEvent<string>) => void;
+    vi.stubGlobal('EventSource', class {
+      readyState = 1;
+      addEventListener(type: string, handler: typeof push) {
+        if (type === 'player') push = handler;
+      }
+      close() {}
+    });
+    let player!: ReturnType<typeof usePlayerState>;
+    function Probe() {
+      player = usePlayerState();
+      return null;
+    }
+    await act(async () => root.render(<PlayerProvider><Probe /></PlayerProvider>));
+    expect(player.activeDevice?.id).toBe('dev-1');
+    let release!: () => void;
+    const delayed = new Promise<void>((done) => { release = done; });
+    vi.mocked(fetch).mockImplementation(async () => {
+      await delayed;
+      return Response.json({ ok: true, device_id: 'dev-1', player: PLAYING_SNAPSHOT });
+    });
+    await act(async () => {
+      const pending = player.pause();
+      push(new MessageEvent('player', { data: JSON.stringify({
+        ...PLAYING_SNAPSHOT, active_device_id: null, devices: [], track: null,
+      }) }));
+      release();
+      await pending;
+    });
+    expect(player.activeDevice).toBeNull();
+    expect(player.track).toBeNull();
+  });
+
+  it('serializes slider writes, skips superseded levels and keeps a late failure behind mute', async () => {
+    let player!: ReturnType<typeof usePlayerState>;
+    function Probe() {
+      player = usePlayerState();
+      return null;
+    }
+    await act(async () => root.render(<PlayerProvider><Probe /></PlayerProvider>));
+    const sent: unknown[] = [];
+    let release!: () => void;
+    const delayed = new Promise<void>((done) => { release = done; });
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== '/api/player/volume') return Response.json(PLAYING_SNAPSHOT);
+      sent.push(JSON.parse(String(init?.body)));
+      if (sent.length === 1) {
+        await delayed;
+        throw new Error('timeout');
+      }
+      return Response.json({ ok: true, device_id: 'dev-1', player: PLAYING_SNAPSHOT });
+    });
+    let pending!: Promise<unknown>;
+    await act(async () => {
+      pending = Promise.all([player.setVolume(100), player.setVolume(75), player.setVolume(0)]);
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(sent).toEqual([{ device_id: 'dev-1', volume_percent: 100 }]);
+    expect(player.volumePercent).toBe(0);
+    await act(async () => {
+      release();
+      await pending;
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual({ device_id: 'dev-1', volume_percent: 0 });
+    expect(player.volumePercent).toBe(0);
+    expect(player.activeDevice?.volume_raw).toBe(0);
+    await act(async () => vi.advanceTimersByTimeAsync(2300));
+    expect(player.volumePercent).toBe(70);
+  });
+
   it('ticks usePlayerProgress without re-rendering usePlayerState consumers', async () => {
     let stateRenders = 0;
     let progressRenders = 0;
@@ -695,5 +767,11 @@ describe('PlayerProvider context split', () => {
       await pClear;
     });
     expect(history.at(-1)).toEqual(['ctx1']);
+
+    // The old clear guard must not hide a different speaker's queue.
+    await act(async () => {
+      source.emit('player', { ...initialSnap, active_device_id: 'speaker' });
+    });
+    expect(history.at(-1)).toEqual(['q1', 'q2', 'ctx1', 'q3']);
   });
 });
