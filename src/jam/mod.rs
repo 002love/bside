@@ -613,6 +613,9 @@ impl JamManager {
                 self.changed();
             }
             SessionUpdateEffect::Ended(end) => {
+                if let Some(hub) = self.player_hub() {
+                    hub.refresh_player.notify_one();
+                }
                 self.set_ended(Some(end));
                 self.changed();
             }
@@ -920,6 +923,8 @@ impl JamManager {
             && let Some(hub) = self.player_hub()
             && let Some(session) = hub.active_session().await
         {
+            // Also if whoever asked is gone before Spotify answers.
+            hub.refresh_player.notify_one();
             let dev_id = active
                 .local_device_id
                 .or(hub.local_device_id().await);

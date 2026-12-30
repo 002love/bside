@@ -130,9 +130,7 @@ impl State {
     }
 
     fn is_former_host(&self, id: &str) -> bool {
-        self.former_hosts
-            .get(id)
-            .is_some_and(|left| left.elapsed() < FORMER_HOST_FOR)
+        self.former_hosts.contains_key(id)
     }
 
     fn take(&mut self) -> Option<ActiveSpotifyJam> {
@@ -234,6 +232,10 @@ impl SpotifyJam {
     /// available again as an ordinary device, including on another account.
     pub(crate) fn observe_devices(&self, snap: &PlayerSnapshot) {
         let mut state = self.lock();
+        // Only forgotten with news from Connect. What is shown until then may still be the Jam.
+        state
+            .former_hosts
+            .retain(|_, left| left.elapsed() < FORMER_HOST_FOR);
         if !snap.connected {
             state.former_hosts.clear();
         } else if !state
@@ -252,6 +254,13 @@ impl SpotifyJam {
                 .former_hosts
                 .retain(|host, _| snap.devices.iter().any(|d| d.id == *host));
         }
+    }
+
+    /// When to ask Connect again, as an idle account sends no news by itself.
+    pub(crate) fn former_speaker_returns_in(&self) -> Option<Duration> {
+        let state = self.lock();
+        let left = state.former_hosts.values().min()?.elapsed();
+        Some(FORMER_HOST_FOR.saturating_sub(left))
     }
 
     pub(crate) fn former_speaker(&self, id: &str) -> bool {
@@ -868,6 +877,10 @@ mod tests {
         }
         let mut snap = sample_player(true);
         snap.active_device_id = Some("dev-2".into());
+        assert!(jam.player_view(snap.clone()).active_device_id.is_none());
+        assert_eq!(jam.former_speaker_returns_in(), Some(Duration::ZERO));
+        jam.observe_devices(&snap);
+        assert_eq!(jam.former_speaker_returns_in(), None);
         assert_eq!(jam.player_view(snap).active_device_id.as_deref(), Some("dev-2"));
         assert!(!jam.former_speaker("dev-2"));
     }

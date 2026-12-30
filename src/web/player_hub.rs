@@ -687,16 +687,21 @@ impl PlayerHub {
         }
     }
 
+    fn check_control(&self) -> Result<(), PlayerError> {
+        if self.can_control_playback() {
+            return Ok(());
+        }
+        Err(PlayerError::new(
+            PlayerErrorCode::Refused,
+            "Only the host can control playback in this Jam.",
+        ))
+    }
+
     async fn resolve_session_and_device(
         &self,
         requested_device_id: Option<&str>,
     ) -> Result<(Session, String), PlayerError> {
-        if !self.can_control_playback() {
-            return Err(PlayerError::new(
-                PlayerErrorCode::Refused,
-                "Only the host can control playback in this Jam.",
-            ));
-        }
+        self.check_control()?;
         self.resolve_output(requested_device_id).await
     }
 
@@ -783,6 +788,8 @@ impl PlayerHub {
             .await?;
         let destination = self.queue_target().await;
         let check = || self.check_playback_target(&destination, &device_id);
+        // Unlike `check`, this also lets music start on a device that was not active.
+        let may_play = || self.check_jam(&destination);
         self.changes_song_by_hand();
         if let Some(target) = &req.queue_item {
             // A click can follow a drag before the device has applied its new queue.
@@ -819,9 +826,9 @@ impl PlayerHub {
                     skip_to_uri: None,
                     ..req.clone()
                 };
-                spotify_player::play(&session, &device_id, &alone).await?;
+                spotify_player::play_if(&session, &device_id, &alone, may_play).await?;
             }
-            None => spotify_player::play(&session, &device_id, &req).await?,
+            None => spotify_player::play_if(&session, &device_id, &req, may_play).await?,
         }
         self.change_play_order(order);
         Ok((device_id, self.snapshot().await))
@@ -1230,11 +1237,10 @@ impl PlayerHub {
         let playback = self.local_playback_for(device_id).await;
         let before = self.snapshot().await;
         let now_ms = Utc::now().timestamp_millis();
-        // A song of our choice would be one for everybody in the Jam.
-        let may_load = self.can_control_playback();
         let request = load_on_resume(&before, device_id, playback.as_ref(), now_ms);
-        if let Some(request) = request.filter(|_| may_load) {
-            spotify_player::play(session, device_id, &request).await?;
+        // A song of our choice would be one for everybody in the Jam.
+        if let Some(request) = request.filter(|_| self.can_control_playback()) {
+            spotify_player::play_if(session, device_id, &request, || self.check_control()).await?;
             // As with play(), wait for Spotify or Soloist to confirm the new playback.
             return Ok(self.snapshot().await);
         }
@@ -1246,11 +1252,13 @@ impl PlayerHub {
             // A player that was restarted may have nothing to go on with. bside still knows.
             let snapshot = self.snapshot().await;
             let request = play_instead(&snapshot, device_id, &err, Utc::now().timestamp_millis());
-            let Some(request) = request.filter(|_| may_load) else {
+            let Some(request) = request.filter(|_| self.can_control_playback()) else {
                 return Err(err);
             };
             log::info!("The player does not go on by itself, so it is told what to play");
-            if spotify_player::play(session, device_id, &request).await.is_err() {
+            let playing =
+                spotify_player::play_if(session, device_id, &request, || self.check_control());
+            if playing.await.is_err() {
                 return Err(err);
             }
             return Ok(self.snapshot().await);
@@ -1491,11 +1499,38 @@ impl PlayerHub {
         if self.queue_target().await != target {
             return Err(PlayerError::command_failed("The queue changed. Try again."));
         }
+        // The host may have moved to another speaker before Connect says so.
+        if matches!(target.jam, Some((_, true)))
+            && self.snapshot().await.active_device_id.as_ref() != Some(&target_device_id)
+        {
+            return Err(PlayerError::command_failed(
+                "The Jam moved to another speaker. Try again.",
+            ));
+        }
         self.cancel_clear_queue();
         spotify_player::add_to_queue(&session, &target_device_id, uri).await?;
         changed.at = Some(Instant::now());
         self.clear_move_plan();
         Ok((uri.to_string(), target_device_id, self.snapshot().await))
+    }
+
+    /// Waits for a reason to ask Connect how things are.
+    pub(crate) async fn refresh_due(&self) {
+        let returns_in = self
+            .jam
+            .get()
+            .and_then(|jam| jam.former_speaker_returns_in());
+        let speaker_returns = async {
+            match returns_in {
+                // Not right again if Spotify did not answer the last time.
+                Some(rest) => tokio::time::sleep(rest.max(Duration::from_secs(5))).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = self.refresh_player.notified() => {}
+            () = speaker_returns => {}
+        }
     }
 
     fn former_speaker(&self, id: &str) -> bool {
@@ -1535,8 +1570,7 @@ impl PlayerHub {
     }
 
     fn check_playback_target(&self, target: &QueueTarget, device: &str) -> Result<(), PlayerError> {
-        if self.can_control_playback()
-            && self.matches_target(target, target.device.as_deref())
+        if self.check_jam(target).is_ok()
             && target
                 .device
                 .as_deref()
@@ -1547,6 +1581,17 @@ impl PlayerHub {
                 .try_read()
                 .is_ok_and(|snap| self.for_output(snap.clone()).active_device_id == target.device)
         {
+            Ok(())
+        } else {
+            Err(PlayerError::command_failed(
+                "Playback or Jam permissions changed. Try again.",
+            ))
+        }
+    }
+
+    /// Whether this is still the same Jam, or none, and the host still allows control.
+    fn check_jam(&self, target: &QueueTarget) -> Result<(), PlayerError> {
+        if self.can_control_playback() && self.matches_target(target, target.device.as_deref()) {
             Ok(())
         } else {
             Err(PlayerError::command_failed(
@@ -3152,6 +3197,27 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_speaker_of_a_left_jam_is_asked_about_again_without_any_news() {
+        let hub = PlayerHub::new(false);
+        let jam = Arc::new(SpotifyJam::default());
+        hub.attach_spotify_jam(jam.clone());
+        let long = Duration::from_secs(600);
+        assert!(tokio::time::timeout(long, hub.refresh_due()).await.is_err());
+        jam.set_active(
+            crate::spotify::social_connect::SocialConnectSession {
+                session_id: "one".into(),
+                is_listening: Some(false),
+                host_active_device_id: Some("kitchen".into()),
+                ..Default::default()
+            },
+            true,
+            None,
+        );
+        jam.take();
+        assert!(tokio::time::timeout(long, hub.refresh_due()).await.is_ok());
+    }
+
     #[tokio::test]
     async fn own_listener_queue_ignores_a_clear_from_before_joining() {
         let hub = PlayerHub::new(false);
@@ -3224,6 +3290,25 @@ mod tests {
         drop(lock);
         assert_eq!(skip.await.unwrap_err().code, PlayerErrorCode::CommandFailed);
         assert_eq!(play.await.unwrap_err().code, PlayerErrorCode::CommandFailed);
+        let target = hub.queue_target().await;
+        assert!(hub.check_jam(&target).is_err());
+        jam.set_queue_only_optimistic("one", false);
+        assert!(hub.check_jam(&target).is_ok());
+
+        // The host moves on while a song waits, and Connect still shows the old speaker.
+        let lock = hub.queue_changed.lock().await;
+        let add = hub.add_to_queue("spotify:track:3", None);
+        tokio::pin!(add);
+        assert!(futures_util::poll!(&mut add).is_pending());
+        let mut moved = jam.active().unwrap().session;
+        moved.host_active_device_id = Some("kitchen".into());
+        jam.apply_fetched_session(Some(moved.clone()), false, jam.revision());
+        drop(lock);
+        let err = add.await.unwrap_err();
+        assert!(err.message.contains("another speaker"), "{}", err.message);
+        moved.host_active_device_id = Some("laptop".into());
+        jam.apply_fetched_session(Some(moved), false, jam.revision());
+
         let lock = hub.queue_changed.lock().await;
         let add = hub.add_to_queue("spotify:track:3", None);
         tokio::pin!(add);
