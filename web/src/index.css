@@ -862,8 +862,8 @@
   animation: bsideOrbitCw 14s linear infinite;
 }
 
-/* A name stays upright and unobstructed, including when a photo fails to load. */
-.record-label:has(.record-initials) {
+/* Keep initials upright on small records. On the lyrics record they turn with the label. */
+.record-label-spin:has(.record-initials) {
   animation: none;
 }
 
