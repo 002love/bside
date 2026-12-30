@@ -484,6 +484,47 @@ describe('PlayerBar', () => {
     expect(onOpenPlayerSettings).toHaveBeenCalledTimes(2);
   });
 
+  it('does not turn a full-scale blip while muted into an unmute command', () => {
+    const setVolume = vi.fn();
+    for (const level of [4, 0, 100, 0]) {
+      player = { ...player, setVolume, activeDevice: { ...DEVICE, volume_percent: level } };
+      render();
+    }
+    click('Unmute');
+    expect(setVolume).toHaveBeenCalledWith(4, DEVICE.id);
+  });
+
+  it('keeps the previous level when mute is clicked during a full-scale blip', () => {
+    const setVolume = vi.fn();
+    for (const level of [4, 100, 0]) {
+      player = { ...player, setVolume, activeDevice: { ...DEVICE, volume_percent: level } };
+      render();
+      if (level === 100) click('Mute');
+    }
+    click('Unmute');
+    expect(setVolume).toHaveBeenLastCalledWith(4, DEVICE.id);
+  });
+
+  it('comes back at full volume if the device was really that loud', () => {
+    vi.useFakeTimers();
+    try {
+      const setVolume = vi.fn();
+      const show = (level: number) => {
+        player = { ...player, setVolume, activeDevice: { ...DEVICE, volume_percent: level } };
+        render();
+      };
+      show(4);
+      show(100);
+      act(() => void vi.advanceTimersByTime(2000));
+      click('Mute');
+      show(0);
+      click('Unmute');
+      expect(setVolume).toHaveBeenLastCalledWith(100, DEVICE.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('unmutes each device at its own level after switching from a loud phone', () => {
     const setVolume = vi.fn();
     const here = { ...DEVICE, volume_percent: 4 };
@@ -525,6 +566,13 @@ describe('PlayerBar', () => {
     render();
     send('pointerup', 100, 0);
     expect(setVolume).not.toHaveBeenCalled();
+
+    send('pointerdown', 70);
+    send('pointermove', 105);
+    expect(setVolume).not.toHaveBeenCalled();
+    send('pointerup', 30, 0);
+    expect(setVolume.mock.calls).toEqual([[30, 'phone']]);
+    setVolume.mockClear();
 
     // Deliberately moving the slider to the end is still allowed.
     send('pointerdown', 70);

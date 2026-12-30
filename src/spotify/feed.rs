@@ -662,6 +662,59 @@ pub async fn enrich_player_snapshot(
         }
     }
 
+    // Whether the context still needs a name depends on the names of its songs.
+    apply_known_names(snapshot, name_cache);
+    if resolve_context_name(session, snapshot, name_cache).await {
+        apply_known_names(snapshot, name_cache);
+    }
+}
+
+/// Returns whether anything was asked.
+async fn resolve_context_name(
+    session: &Session,
+    snapshot: &PlayerSnapshot,
+    name_cache: &mut NameCache,
+) -> bool {
+    if let Some(ctx) = snapshot.context.as_ref()
+        && !is_spotify_dj_context(Some(&ctx.uri), Some(&ctx.context_type))
+    {
+        let needs_playlist = playlist_id_from_uri(&ctx.uri)
+            .is_some_and(|pid| !name_cache.playlists.contains_key(&pid));
+        let needs_album = ctx.uri.starts_with("spotify:album:")
+            && !snapshot.track.as_ref().is_some_and(|t| {
+                t.album
+                    .as_ref()
+                    .is_some_and(|a| a.uri == ctx.uri && !a.name.is_empty())
+            })
+            && !name_cache.albums.contains_key(&ctx.uri);
+        let needs_artist = ctx.uri.starts_with("spotify:artist:")
+            && !snapshot.track.as_ref().is_some_and(|t| {
+                t.artists
+                    .iter()
+                    .any(|a| a.uri == ctx.uri && !a.name.is_empty())
+            })
+            && !name_cache.artists.contains_key(&ctx.uri);
+        if needs_playlist || needs_album || needs_artist {
+            let entry = LiveEntry {
+                user_uri: String::new(),
+                track_uri: snapshot
+                    .track
+                    .as_ref()
+                    .map(|t| t.uri.clone())
+                    .unwrap_or_default(),
+                context_uri: Some(ctx.uri.clone()),
+                playing: snapshot.is_playing,
+                timestamp_ms: snapshot.updated_at_ms,
+            };
+            resolve_missing_names(session, &[entry], name_cache).await;
+            return true;
+        }
+    }
+    false
+}
+
+/// Fills in what an earlier lookup already found, without asking Spotify.
+pub fn apply_known_names(snapshot: &mut PlayerSnapshot, name_cache: &NameCache) {
     if let Some(track) = snapshot.track.as_mut()
         && let Some(meta) = name_cache.get_track(&track.uri)
     {
@@ -720,41 +773,6 @@ pub async fn enrich_player_snapshot(
         }
     }
 
-    if let Some(ctx) = snapshot.context.as_ref()
-        && !is_spotify_dj_context(Some(&ctx.uri), Some(&ctx.context_type))
-    {
-        let needs_playlist = playlist_id_from_uri(&ctx.uri)
-            .is_some_and(|pid| !name_cache.playlists.contains_key(&pid));
-        let needs_album = ctx.uri.starts_with("spotify:album:")
-            && !snapshot.track.as_ref().is_some_and(|t| {
-                t.album
-                    .as_ref()
-                    .is_some_and(|a| a.uri == ctx.uri && !a.name.is_empty())
-            })
-            && !name_cache.albums.contains_key(&ctx.uri);
-        let needs_artist = ctx.uri.starts_with("spotify:artist:")
-            && !snapshot.track.as_ref().is_some_and(|t| {
-                t.artists
-                    .iter()
-                    .any(|a| a.uri == ctx.uri && !a.name.is_empty())
-            })
-            && !name_cache.artists.contains_key(&ctx.uri);
-        if needs_playlist || needs_album || needs_artist {
-            let entry = LiveEntry {
-                user_uri: String::new(),
-                track_uri: snapshot
-                    .track
-                    .as_ref()
-                    .map(|t| t.uri.clone())
-                    .unwrap_or_default(),
-                context_uri: Some(ctx.uri.clone()),
-                playing: snapshot.is_playing,
-                timestamp_ms: snapshot.updated_at_ms,
-            };
-            resolve_missing_names(session, &[entry], name_cache).await;
-        }
-    }
-
     if let Some(ctx) = snapshot.context.as_mut() {
         if let Some(pid) = playlist_id_from_uri(&ctx.uri)
             && let Some(info) = name_cache.playlists.get(&pid)
@@ -785,7 +803,7 @@ pub async fn enrich_player_snapshot(
                         && !artist.name.is_empty()
                     {
                         ctx.name = Some(artist.name.clone());
-                    } else if track.uri == ctx.uri {
+                    } else if track.uri == ctx.uri && !track.name.starts_with("spotify:") {
                         ctx.name = Some(track.name.clone());
                     }
                 }
@@ -1172,4 +1190,40 @@ pub async fn fetch_own_recently_played(
         user_name,
         user_image_url,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_names_show_at_once_and_a_uri_never_names_the_context() {
+        let uri = "spotify:track:song";
+        let mut raw = PlayerSnapshot {
+            track: Some(crate::spotify::PlayerTrack {
+                uri: uri.into(),
+                name: uri.into(),
+                ..Default::default()
+            }),
+            context: Some(crate::spotify::PlayerContext {
+                uri: uri.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut names = NameCache::default();
+        apply_known_names(&mut raw, &names);
+        assert_eq!(raw.context.as_ref().unwrap().name, None);
+        names.insert_track(
+            uri.into(),
+            FriendTrack {
+                uri: uri.into(),
+                name: "Bags".into(),
+                ..Default::default()
+            },
+        );
+        apply_known_names(&mut raw, &names);
+        assert_eq!(raw.track.unwrap().name, "Bags");
+        assert_eq!(raw.context.unwrap().name.as_deref(), Some("Bags"));
+    }
 }

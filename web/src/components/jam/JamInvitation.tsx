@@ -46,6 +46,7 @@ export function JamInvitation({
   onIn: () => void;
   onDone: () => void;
 }) {
+  const [sharedSpeaker, setSharedSpeaker] = useState(false);
   const [hasTried, setHasTried] = useState(false);
   const [step, setStep] = useState<'asking' | 'joining' | 'in'>('asking');
   const isCalm = useReducedMotion();
@@ -82,8 +83,12 @@ export function JamInvitation({
     setHasTried(true);
     setStep('joining');
     onBusy(true);
-    const ok = needsReplace
-      ? await jam.join(link, { replace_active: true })
+    const shared = inviteProtocol === 'spotify' && sharedSpeaker;
+    const ok = needsReplace || shared
+      ? await jam.join(link, {
+          ...(needsReplace && { replace_active: true }),
+          ...(shared && { shared_speaker: true }),
+        })
       : await jam.join(link);
     if (ok) {
       setStep('in');
@@ -124,6 +129,23 @@ export function JamInvitation({
           <Description look={look} link={link} protocol={inviteProtocol} />
         </div>
       </Dialog.Description>
+      {canJoin && inviteProtocol === 'spotify' && step !== 'in' && (
+        <fieldset disabled={isBusy} className="mt-4 flex flex-col gap-2 text-left text-[15px]">
+          <legend className="sr-only">Where to listen</legend>
+          {['Listen on my device', 'Use the host’s speaker'].map((label, index) => (
+            <label key={label} className="flex cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-4 py-3">
+              <input
+                type="radio"
+                name="jam-output"
+                checked={sharedSpeaker === (index === 1)}
+                onChange={() => setSharedSpeaker(index === 1)}
+                className="accent-[var(--accent-ember)]"
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      )}
       {canJoin && needsReplace && step !== 'in' && (
         <p className="mt-3 text-[15px] leading-relaxed text-white">
           {isHost
@@ -179,7 +201,9 @@ export function JamInvitation({
 
       {canJoin && (
         <p className="mt-3 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-          You need Spotify Premium.
+          {inviteProtocol === 'spotify' && sharedSpeaker
+            ? 'The host chooses who can control playback and volume.'
+            : 'You need Spotify Premium.'}
           {own.name && (
             <>
               {' '}

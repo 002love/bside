@@ -71,6 +71,25 @@ describe('useLyrics', () => {
     expect(asked()).toHaveLength(2);
   });
 
+  it('waits for the name of a song instead of asking with its URI', async () => {
+    vi.useFakeTimers();
+    try {
+      const unnamed = { ...song('raw-1'), name: 'spotify:track:raw-1' };
+      await render({ track: unnamed, enabled: true });
+      expect(asked()).toEqual([]);
+      expect(seen.result?.loading).toBe(true);
+      await render({ track: song('raw-1'), enabled: true });
+      expect(getTrackLyrics.mock.calls.map(([params]) => params.trackName)).toEqual(['raw-1']);
+
+      await render({ track: { ...song('raw-2'), name: 'spotify:track:raw-2' }, enabled: true });
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(asked()).toEqual(['spotify:track:raw-1', 'spotify:track:raw-2']);
+      expect(getTrackLyrics.mock.lastCall?.[0].trackName).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits for the lyrics that are already on their way', async () => {
     let arrive: (lyrics: TrackLyrics) => void = () => {};
     getTrackLyrics.mockImplementation(({ trackUri }) =>

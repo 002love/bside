@@ -140,8 +140,8 @@ fn reported_volume(ev: &Value) -> Option<u8> {
     (value <= 100).then_some(value as u8)
 }
 
-/// A state poll can update the meter. Only a volume change should make
-/// maximum volume the new startup level.
+/// A state poll during a track change can report unity. Only a volume
+/// change may raise live gain or the next startup level to maximum.
 pub(super) fn volume_to_remember(ev: &Value) -> Option<u8> {
     let level = reported_volume(ev)?;
     match ev["type"].as_str()? {
@@ -265,7 +265,7 @@ impl SoloistPlaybackSnapshot {
                 if let Some(status) = ev["status"].as_str() {
                     self.set_status(status, now_ms);
                 }
-                if let Some(vol) = reported_volume(ev) {
+                if let Some(vol) = volume_to_remember(ev) {
                     self.volume_percent = Some(vol);
                 }
                 let opts = &ev["options"];
@@ -667,10 +667,30 @@ mod tests {
     }
 
     #[test]
+    fn track_and_dj_state_polls_do_not_raise_live_gain_to_unity() {
+        let mut snap = SoloistPlaybackSnapshot::default();
+        for level in [32, 0] {
+            snap.apply_event(&json!({"type": "volume_changed", "volume": level}), 1);
+            for uri in ["spotify:track:new", "spotify:voice:clip"] {
+                snap.apply_event(&json!({"type": "track_changed", "item": {"uri": uri}}), 2);
+                for poll in [json!(100), Value::Null] {
+                    snap.apply_event(&json!({"type": "playback_state", "volume": poll}), 3);
+                    assert_eq!(snap.volume_percent, Some(level));
+                }
+            }
+        }
+        snap.apply_event(&json!({"type": "volume_changed", "volume": 100}), 4);
+        assert_eq!(snap.volume_percent, Some(100));
+        snap.apply_event(&json!({"type": "playback_state", "volume": 0}), 5);
+        assert_eq!(snap.volume_percent, Some(0));
+    }
+
+    #[test]
     fn invalid_volume_readings_never_turn_into_full_volume() {
         for kind in ["volume_changed", "playback_state"] {
             let mut snap = SoloistPlaybackSnapshot::default();
             for level in [0, 37, 100] {
+                snap.volume_percent = Some(level);
                 snap.apply_event(&json!({"type": kind, "volume": level}), 1);
                 for bad in [-1, 101, 256, 32768, 65535] {
                     snap.apply_event(&json!({"type": kind, "volume": bad}), 2);

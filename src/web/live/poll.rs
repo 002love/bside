@@ -20,7 +20,7 @@ use crate::listen_along::{ListenAlongManager, LiveTargetObservation};
 use crate::spotify::{
     ActivityEvent, FriendActivity, NameCache, OWN_SESSION_CHECK_INTERVAL, OwnPlaybackObserver,
     OwnSession, OwnSessionStatus, PlayerSnapshot, SocialConnectEvent, StreamConfig,
-    TransportPreference, UserProfileSnapshot, cached_username, enrich_activity,
+    TransportPreference, UserProfileSnapshot, apply_known_names, cached_username, enrich_activity,
     enrich_player_snapshot, fetch_user_followers, fetch_user_following, fetch_user_profile,
     spawn_activity_stream_with_targets,
 };
@@ -28,7 +28,7 @@ use crate::tracker::{ActivityOutcome, PlayTracker};
 use crate::web::MIN_POLL_INTERVAL_SECS;
 use crate::web::api::auth::has_cached_credentials;
 use crate::web::player_hub::{
-    PlayerHub, live_friend_to_observation, player_snapshot_to_observation,
+    PlayerHub, carry_names, live_friend_to_observation, player_snapshot_to_observation,
 };
 
 const DEFAULT_RESYNC_INTERVAL_SECS: u64 = 60;
@@ -177,18 +177,15 @@ async fn wait_own_update(rx: &mut Option<watch::Receiver<u64>>) -> bool {
     }
 }
 
-async fn wait_own_player_update(
-    rx: &mut Option<broadcast::Receiver<PlayerSnapshot>>,
+async fn latest_player_update(
+    rx: &mut broadcast::Receiver<PlayerSnapshot>,
 ) -> Option<PlayerSnapshot> {
-    match rx {
-        Some(r) => loop {
-            match r.recv().await {
-                Ok(snap) => return Some(snap),
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => return None,
-            }
-        },
-        None => std::future::pending().await,
+    loop {
+        match rx.recv().await {
+            Ok(snap) if rx.is_empty() => return Some(snap),
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
     }
 }
 
@@ -288,25 +285,128 @@ fn spawn_own_history_import(
     ))
 }
 
+const NAME_GRACE: Duration = Duration::from_millis(400);
+
+/// The first song, playing or queued, that Spotify gave no name for.
+fn unnamed_track(snap: &PlayerSnapshot) -> Option<String> {
+    let playing = snap.track.iter().map(|track| (&track.name, &track.uri));
+    let queued = snap.queue_next.iter().map(|row| (&row.name, &row.uri));
+    playing
+        .chain(queued)
+        .find(|(name, _)| name.starts_with("spotify:"))
+        .map(|(_, uri)| uri.clone())
+}
+
+fn same_metadata(a: &PlayerSnapshot, b: &PlayerSnapshot) -> bool {
+    a.active_device_id == b.active_device_id
+        && a.track_instance == b.track_instance
+        && a.track.as_ref().map(|t| &t.uri) == b.track.as_ref().map(|t| &t.uri)
+        && a.queue_next
+            .iter()
+            .map(|t| &t.uri)
+            .eq(b.queue_next.iter().map(|t| &t.uri))
+}
+
 /// Subscribes to a freshly started own-playback observer and publishes its current player.
-async fn attach_own_observer(
+/// Keep playback and Jam pushes independent of the friends feed and metadata
+/// lookups. Position and volume changes do not restart a slow name lookup.
+fn attach_own_observer(
     own: &OwnSession,
-    player_hub: &PlayerHub,
-    name_cache: &mut NameCache,
-) -> (
-    Option<watch::Receiver<u64>>,
-    Option<broadcast::Receiver<PlayerSnapshot>>,
-) {
+    hub: &Arc<PlayerHub>,
+    listen: &Arc<ListenAlongManager>,
+) -> (Option<watch::Receiver<u64>>, Option<AbortOnDrop>) {
     let (Some(session), Some(observer)) = (own.session(), own.observer()) else {
         return (None, None);
     };
-    let updates_rx = observer.subscribe_updates();
-    let player_rx = observer.subscribe_player();
-    let mut initial_player = observer.latest_player();
-    player_hub.observe_order(&mut initial_player);
-    enrich_player_snapshot(session, &mut initial_player, name_cache).await;
-    player_hub.publish(initial_player).await;
-    (Some(updates_rx), Some(player_rx))
+    let mut player_rx = observer.subscribe_player();
+    let mut social_rx = own.subscribe_social_connect();
+    let refresh = observer.refresh_signal();
+    let mut generation = hub.subscribe_session();
+    let mut snap = observer.latest_player();
+    let session = session.clone();
+    let hub = hub.clone();
+    let listen = listen.clone();
+    let task = tokio::spawn(async move {
+        let social = async {
+            while let Some(event) = wait_social_connect_event(&mut social_rx).await {
+                hub.publish_social_connect(event);
+            }
+        };
+        let refresh_player = async {
+            loop {
+                hub.refresh_player.notified().await;
+                // Give Connect time to settle, coalescing slider/Dealer bursts.
+                tokio::time::sleep(Duration::from_millis(450)).await;
+                refresh.notify_one();
+                tokio::time::sleep(Duration::from_millis(900)).await;
+            }
+        };
+        let playback = async {
+            let mut names = NameCache::default();
+            let mut waited_for = None;
+            'playback: loop {
+                hub.observe_order(&mut snap);
+                apply_known_names(&mut snap, &names);
+                let mut enriched = snap.clone();
+                let delayed;
+                {
+                    let lookup = enrich_player_snapshot(&session, &mut enriched, &mut names);
+                    tokio::pin!(lookup);
+                    // Most names arrive at once. Showing a URI first would only flicker,
+                    // but a slow lookup must not hold up the song itself.
+                    let unnamed = unnamed_track(&snap).filter(|uri| waited_for.as_ref() != Some(uri));
+                    delayed = if unnamed.is_some() {
+                        waited_for = unnamed;
+                        tokio::time::timeout(NAME_GRACE, &mut lookup).await.is_err()
+                    } else {
+                        futures_util::poll!(&mut lookup).is_pending()
+                    };
+                    if delayed {
+                        loop {
+                            let now = Utc::now().timestamp_millis();
+                            let obs = player_snapshot_to_observation(&snap, now);
+                            hub.publish(snap.clone()).await;
+                            listen.on_player_update(obs, now).await;
+                            tokio::select! {
+                                biased;
+                                () = &mut lookup => break,
+                                next = latest_player_update(&mut player_rx) => {
+                                    let Some(next) = next else { return };
+                                    let same = same_metadata(&snap, &next);
+                                    let known = std::mem::replace(&mut snap, next);
+                                    if !same {
+                                        continue 'playback;
+                                    }
+                                    carry_names(&known, &mut snap);
+                                    hub.observe_order(&mut snap);
+                                }
+                            }
+                        }
+                    }
+                }
+                if delayed {
+                    hub.publish_metadata(enriched).await;
+                } else {
+                    let now = Utc::now().timestamp_millis();
+                    let obs = player_snapshot_to_observation(&enriched, now);
+                    hub.publish(enriched).await;
+                    listen.on_player_update(obs, now).await;
+                }
+                let Some(next) = latest_player_update(&mut player_rx).await else {
+                    return;
+                };
+                snap = next;
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = generation.changed() => {}
+            _ = social => {}
+            _ = refresh_player => {}
+            _ = playback => {}
+        }
+    });
+    (Some(observer.subscribe_updates()), Some(AbortOnDrop(task)))
 }
 
 async fn sync_user_social_relations(
@@ -491,7 +591,6 @@ pub(in crate::web) fn spawn_live_stream(
                 None => None,
             };
             let mut own = OwnSession::new(cache_dir.clone());
-            let mut own_social_rx = own.subscribe_social_connect();
             own.ensure(
                 stored_profile.as_ref().map_or("", |p| p.display_name.as_str()),
                 stored_profile.as_ref().and_then(|p| p.image_url.as_deref()),
@@ -500,6 +599,8 @@ pub(in crate::web) fn spawn_live_stream(
             let mut own_check = tokio::time::interval(OWN_SESSION_CHECK_INTERVAL);
             own_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             player_hub.set_session(own.session().cloned()).await;
+            let (mut own_updates_rx, mut _own_player) =
+                attach_own_observer(&own, &player_hub, &listen_along);
             // Dropped (and aborted) when the session is replaced or this iteration of the loop ends.
             let mut _liked_sync = spawn_own_liked_sync(log_to_db, own.session(), &db_path, &live);
             let mut _history_import =
@@ -576,8 +677,6 @@ pub(in crate::web) fn spawn_live_stream(
             if let (Some(observer), Some(p)) = (own.observer(), account_profile.as_ref()) {
                 observer.update_profile(p.display_name.clone(), p.image_url.clone());
             }
-            let (mut own_updates_rx, mut own_player_rx) =
-                attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
 
             let mut profile_sync: Option<AbortOnDrop<Option<UserProfileSnapshot>>> = None;
             let mut friends_map: HashMap<String, FriendActivity> = HashMap::new();
@@ -680,8 +779,8 @@ pub(in crate::web) fn spawn_live_stream(
                                     spawn_own_history_import(log_to_db, own.session(), &db_path, &live);
                                 _crossfade_watch = own.session().map(watch_crossfade);
                                 _smart_shuffle_watch = own.session().map(watch_smart_shuffle);
-                                (own_updates_rx, own_player_rx) =
-                                    attach_own_observer(&own, &player_hub, &mut own_name_cache).await;
+                                (own_updates_rx, _own_player) =
+                                    attach_own_observer(&own, &player_hub, &listen_along);
                             }
                             OwnSessionStatus::Unavailable if had_session => {
                                 // Drop the dead session's controls and stale player state until
@@ -693,28 +792,6 @@ pub(in crate::web) fn spawn_live_stream(
                                 _crossfade_watch = None;
                             }
                             OwnSessionStatus::Unavailable => {}
-                        }
-                    }
-                    maybe_player = wait_own_player_update(&mut own_player_rx) => {
-                        match maybe_player {
-                            Some(mut player_snap) => {
-                                player_hub.observe_order(&mut player_snap);
-                                if let Some(session) = own.session() {
-                                    enrich_player_snapshot(session, &mut player_snap, &mut own_name_cache).await;
-                                }
-                                let now_ms = Utc::now().timestamp_millis();
-                                let obs = player_snapshot_to_observation(&player_snap, now_ms);
-                                player_hub.publish(player_snap).await;
-                                listen_along.on_player_update(obs, now_ms).await;
-                            }
-                            None => {
-                                own_player_rx = None;
-                            }
-                        }
-                    }
-                    maybe_social = wait_social_connect_event(&mut own_social_rx) => {
-                        if let Some(event) = maybe_social {
-                            player_hub.publish_social_connect(event);
                         }
                     }
                     updated = wait_own_update(&mut own_updates_rx) => {
@@ -987,6 +1064,57 @@ mod tests {
 
     use crate::spotify::{FriendTrack, FriendUser};
     use crate::web::tests::make_temp_db_path;
+
+    #[test]
+    fn volume_and_position_do_not_cancel_a_track_lookup() {
+        let first = PlayerSnapshot {
+            active_device_id: Some("speaker".into()),
+            track: Some(crate::spotify::PlayerTrack {
+                uri: "spotify:track:song".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut next = first.clone();
+        next.position_ms += 1_000;
+        next.is_paused = true;
+        next.updated_at_ms += 1_000;
+        assert!(same_metadata(&first, &next));
+        next.track.as_mut().unwrap().uri = "spotify:track:next".into();
+        assert!(!same_metadata(&first, &next));
+        next.track = first.track.clone();
+        next.active_device_id = Some("phone".into());
+        assert!(!same_metadata(&first, &next));
+    }
+
+    #[test]
+    fn a_new_position_keeps_the_names_that_are_known() {
+        let row = |name: &str| crate::spotify::PlayerQueueItem {
+            uri: "spotify:track:next".into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut raw = PlayerSnapshot {
+            track: Some(crate::spotify::PlayerTrack {
+                uri: "spotify:track:song".into(),
+                name: "spotify:track:song".into(),
+                ..Default::default()
+            }),
+            queue_next: vec![row("spotify:track:next")],
+            ..Default::default()
+        };
+        assert_eq!(unnamed_track(&raw).as_deref(), Some("spotify:track:song"));
+        let mut known = raw.clone();
+        known.track.as_mut().unwrap().name = "Bags".into();
+        known.queue_next = vec![row("Sofia")];
+        raw.position_ms = 5_000;
+        carry_names(&known, &mut raw);
+        assert_eq!(unnamed_track(&raw), None);
+        raw.queue_next.push(row("spotify:track:next"));
+        assert_eq!(unnamed_track(&raw).as_deref(), Some("spotify:track:next"));
+        assert_eq!(raw.queue_next[0].name, "Sofia");
+        assert_eq!(raw.position_ms, 5_000);
+    }
 
     #[test]
     fn log_poll_activities_returns_tracker_outcomes() {

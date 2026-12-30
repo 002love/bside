@@ -219,7 +219,14 @@ pub struct SocialConnectHostDeviceInfo {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SocialConnectMember {
-    #[serde(default, deserialize_with = "deserialize_opt_i64")]
+    #[serde(default, alias = "playbackControl")]
+    pub playback_control: Option<String>,
+    #[serde(
+        default,
+        alias = "joined_timestamp",
+        alias = "joinedTimestamp",
+        deserialize_with = "deserialize_opt_i64"
+    )]
     pub timestamp: Option<i64>,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub id: String,
@@ -341,7 +348,7 @@ pub struct SocialConnectSession {
         alias = "isListening",
         deserialize_with = "deserialize_null_default"
     )]
-    pub is_listening: bool,
+    pub is_listening: Option<bool>,
     #[serde(
         default,
         alias = "isControlling",
@@ -353,7 +360,7 @@ pub struct SocialConnectSession {
         alias = "queueOnlyMode",
         deserialize_with = "deserialize_null_default"
     )]
-    pub queue_only_mode: bool,
+    pub queue_only_mode: Option<bool>,
     #[serde(
         default,
         alias = "initialSessionType",
@@ -373,6 +380,18 @@ pub struct SocialConnectSession {
 impl SocialConnectSession {
     /// Derives `member.is_owner` from `session_owner_id` when Spotify omits it on members.
     pub fn normalize(&mut self) {
+        if let Some(mode) = self
+            .session_members
+            .iter()
+            .find(|m| m.is_current_user)
+            .and_then(|me| me.playback_control.as_deref())
+        {
+            if mode.eq_ignore_ascii_case("control") {
+                self.is_listening = Some(false);
+            } else if mode.eq_ignore_ascii_case("listen_and_control") {
+                self.is_listening = Some(true);
+            }
+        }
         let owner_id = self.session_owner_id.trim();
         if !owner_id.is_empty() {
             for member in &mut self.session_members {
@@ -455,8 +474,8 @@ pub fn is_inactive_background_session(
 pub fn is_spotify_jam_context(uri: Option<&str>) -> bool {
     uri.map(str::trim).is_some_and(|u| {
         u.len() > SPOTIFY_JAM_CONTEXT_PREFIX.len()
-            && u[..SPOTIFY_JAM_CONTEXT_PREFIX.len()]
-                .eq_ignore_ascii_case(SPOTIFY_JAM_CONTEXT_PREFIX)
+            && u.get(..SPOTIFY_JAM_CONTEXT_PREFIX.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SPOTIFY_JAM_CONTEXT_PREFIX))
     })
 }
 
@@ -620,9 +639,10 @@ fn from_proto_session(
         is_session_owner: proto.is_session_owner,
         is_active: None,
         is_discoverable: proto.is_discoverable,
-        is_listening: proto.is_listening,
+        // Proto3 elides false, including on partial membership pushes.
+        is_listening: proto.is_listening.then_some(true),
         is_controlling: proto.is_controlling,
-        queue_only_mode: false,
+        queue_only_mode: None,
         initial_session_type,
         host_active_device_id: proto
             .host_active_device_id
@@ -639,6 +659,7 @@ fn from_proto_member(
     proto: &librespot_protocol::social_connect_v2::SessionMember,
 ) -> SocialConnectMember {
     SocialConnectMember {
+        playback_control: None,
         timestamp: (proto.timestamp != 0).then_some(proto.timestamp),
         id: proto.id.clone(),
         username: proto.username.clone(),
@@ -886,7 +907,10 @@ fn parse_spotify_uri_token(input: &str) -> Option<String> {
         "spotify:jam:",
         "spotify://jam/",
     ] {
-        if trimmed.len() > prefix.len() && trimmed[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if trimmed
+            .get(..prefix.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        {
             let rest = &trimmed[prefix.len()..];
             let token = rest.split(['?', '#', '/']).next().unwrap_or_default();
             return sanitize_join_token(token);
@@ -1506,7 +1530,7 @@ mod tests {
         assert_eq!(session.is_active, Some(true));
         assert!(session.is_session_owner);
         assert!(session.is_discoverable);
-        assert!(!session.queue_only_mode);
+        assert_eq!(session.queue_only_mode, Some(false));
         assert_eq!(
             session.initial_session_type,
             SocialConnectSessionType::Remote
@@ -1588,7 +1612,7 @@ mod tests {
 
                 let sess = update.session.expect("session present");
                 assert_eq!(sess.session_id, "sess-camel-1");
-                assert!(sess.queue_only_mode);
+                assert_eq!(sess.queue_only_mode, Some(true));
                 assert_eq!(
                     sess.initial_session_type,
                     SocialConnectSessionType::RemoteV2

@@ -265,7 +265,7 @@ pub(in crate::web) async fn api_mix_playlist(
     let done = state.library.mix_playlist(&uri, mixed).await;
     done.map_err(library_error_response)?;
     // In a Jam of somebody else, their player decides. Mix itself is switched whatever ours says.
-    if !state.jam.is_member() {
+    if !state.jam.is_member() && state.player.follows_library() {
         let following = state.player.follow_mix(&uri, mixed);
         let problem = match tokio::time::timeout(PLAYER_FOLLOWS_IN, following).await {
             Ok(done) => done.err().map(|err| err.to_string()),
@@ -332,7 +332,7 @@ pub(in crate::web) async fn api_arrange_songs(
     let arranged = state.library.arrange_songs(&body.uri, &body.expected, &body.row_ids).await;
     arranged.map_err(library_error_response)?;
     // In a Jam of somebody else, their player decides.
-    if !state.jam.is_member() {
+    if !state.jam.is_member() && state.player.follows_library() {
         match state.player.load_new_order(&body.uri).await {
             Ok(true) => return Ok(Json(json!({ "ok": true }))),
             Ok(false) => {}

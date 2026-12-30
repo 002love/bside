@@ -276,6 +276,8 @@ pub struct JamState {
     pub everyone_controls: bool,
     /// Whether you may pause, skip and change the queue.
     pub can_control: bool,
+    /// Whether you hear a Spotify Jam from the speaker of the host. Then even a pause is theirs.
+    pub shared_speaker: bool,
     pub people: Vec<JamPersonView>,
     pub track: Option<JamTrack>,
     /// Who wanted to hear it, if it comes from the queue.
@@ -440,7 +442,7 @@ pub struct JamManager {
     joined: Mutex<Option<Joined>>,
     /// The same as in `joined`, for those who cannot wait.
     membership: StdMutex<Option<Arc<Membership>>>,
-    spotify: SpotifyJam,
+    spotify: Arc<SpotifyJam>,
     preferred_protocol: StdMutex<JamProtocol>,
     ended: StdMutex<Option<JamEnd>>,
     changes: watch::Sender<u64>,
@@ -456,7 +458,7 @@ impl JamManager {
             player_hub: StdMutex::default(),
             joined: Mutex::default(),
             membership: StdMutex::default(),
-            spotify: SpotifyJam::default(),
+            spotify: Arc::default(),
             preferred_protocol: StdMutex::new(JamProtocol::Bside),
             ended: StdMutex::default(),
             changes: watch::Sender::new(0),
@@ -465,6 +467,7 @@ impl JamManager {
 
     /// Attaches the live [`PlayerHub`] used for native Spotify Jam (`social-connect/v2`).
     pub fn attach_player_hub(&self, hub: Arc<PlayerHub>) {
+        hub.attach_spotify_jam(self.spotify.clone());
         let guard = self.player_hub.lock();
         *guard.unwrap_or_else(|broken| broken.into_inner()) = Some(hub);
     }
@@ -603,6 +606,9 @@ impl JamManager {
         match effect {
             SessionUpdateEffect::Unchanged => {}
             SessionUpdateEffect::Updated => {
+                if let Some(hub) = self.player_hub() {
+                    hub.refresh_player.notify_one();
+                }
                 self.set_ended(None);
                 self.changed();
             }
@@ -621,15 +627,27 @@ impl JamManager {
         let Some(hub) = self.player_hub() else {
             return;
         };
+        // Do not start a reconciliation midway through a join or leave.
+        let membership = self.joined.lock().await;
+        let session_generation = hub.subscribe_session();
         let Some(session) = hub.active_session().await else {
             return;
         };
-        let local_device_id = hub.local_device_id().await;
+        let revision = self.spotify.revision();
+        let local_device_id = match self.spotify.active().and_then(|a| a.local_device_id) {
+            Some(id) => Some(id),
+            None => hub.local_device_id().await,
+        };
+        drop(membership);
         match social_connect::get_current_session(&session, local_device_id.as_deref()).await {
             Ok(fetched) => {
-                let effect = self
-                    .spotify
-                    .apply_fetched_session(fetched, self.is_bside_jam());
+                let _joined = self.joined.lock().await;
+                if session_generation.has_changed().unwrap_or(true) {
+                    return;
+                }
+                let effect =
+                    self.spotify
+                        .apply_fetched_session(fetched, self.is_bside_jam(), revision);
                 self.finish_spotify_effect(effect);
             }
             Err(err) => {
@@ -697,8 +715,7 @@ impl JamManager {
             .await
             .map_err(service_error_to_party_error)?;
         self.spotify.set_active(sc_session, true, Some(device_id));
-        self.set_ended(None);
-        self.changed();
+        self.finish_spotify_effect(SessionUpdateEffect::Updated);
         Ok(())
     }
 
@@ -847,6 +864,7 @@ impl JamManager {
     pub async fn join_spotify(
         &self,
         token: &str,
+        shared_speaker: bool,
         fallback_soloist: Option<&Arc<SoloistManager>>,
     ) -> Result<(), PartyError> {
         let _joined = self.joined.lock().await;
@@ -877,21 +895,27 @@ impl JamManager {
                 "Connect your Spotify account to join a Spotify Jam.",
             )
         })?;
-        let device_id = hub
-            .ensure_active_device_id(fallback_soloist)
-            .await
-            .map_err(PartyError::from_player_error)?;
-        let sc_session = social_connect::join_session(&session, token, &device_id, true)
-            .await
-            .map_err(service_error_to_party_error)?;
+        let device_id = if shared_speaker {
+            // The observer is already registered. A controller needs no local output.
+            session.device_id().to_owned()
+        } else {
+            hub.ensure_active_device_id(fallback_soloist)
+                .await
+                .map_err(PartyError::from_player_error)?
+        };
+        let mut sc_session =
+            social_connect::join_session(&session, token, &device_id, !shared_speaker)
+                .await
+                .map_err(service_error_to_party_error)?;
+        sc_session.is_listening = Some(!shared_speaker);
         self.spotify.set_active(sc_session, true, Some(device_id));
-        self.set_ended(None);
-        self.changed();
+        self.finish_spotify_effect(SessionUpdateEffect::Updated);
         Ok(())
     }
 
     /// Leaves the Jam, or ends it for everyone if it is ours.
     pub async fn leave(&self) {
+        let mut membership = self.joined.lock().await;
         if let Some(active) = self.spotify.take()
             && let Some(hub) = self.player_hub()
             && let Some(session) = hub.active_session().await
@@ -913,8 +937,9 @@ impl JamManager {
             if let Err(err) = res {
                 log::warn!("Could not leave/end Spotify Jam cleanly: {err}");
             }
+            hub.refresh_player.notify_one();
         }
-        if let Some(joined) = self.joined.lock().await.take() {
+        if let Some(joined) = membership.take() {
             self.part_from(joined);
         }
         self.party.stop_jam().await;
@@ -1028,17 +1053,9 @@ impl JamManager {
             social_connect::set_queue_only_mode(&session, !everyone)
                 .await
                 .map_err(service_error_to_party_error)?;
-            self.spotify.set_queue_only_optimistic(!everyone);
+            self.spotify
+                .set_queue_only_optimistic(&active.session.session_id, !everyone);
             self.changed();
-            let dev_id = active.local_device_id.or(hub.local_device_id().await);
-            if let Ok(Some(refreshed)) =
-                social_connect::get_current_session(&session, dev_id.as_deref()).await
-            {
-                let effect = self
-                    .spotify
-                    .apply_fetched_session(Some(refreshed), self.is_bside_jam());
-                self.finish_spotify_effect(effect);
-            }
             return Ok(());
         }
         self.party.set_everyone_controls(everyone).await
@@ -1073,7 +1090,10 @@ impl JamManager {
             )
             .await
             .map_err(service_error_to_party_error)?;
-            if self.spotify.remove_member_optimistic(guest_id) {
+            if self
+                .spotify
+                .remove_member_optimistic(&active.session.session_id, guest_id)
+            {
                 self.changed();
             }
             return Ok(());
@@ -1103,8 +1123,9 @@ impl JamManager {
                 "Connect your Spotify account to queue songs.",
             )
         })?;
+        let target = hub.queue_target().await;
         let res = if play_now {
-            if !spotify_can_control(active) {
+            if !active.can_control() {
                 return Err(PartyError::new(
                     PartyErrorCode::NotAllowed,
                     "Only the host can change what is playing right now.",
@@ -1128,6 +1149,17 @@ impl JamManager {
                     .active_session()
                     .await
                     .ok_or_else(|| PartyError::from_player_error(err))?;
+                if target != hub.queue_target().await
+                    || !self.spotify.active().is_some_and(|now| {
+                        now.session.session_id == active.session.session_id
+                            && now.shared_speaker() == active.shared_speaker()
+                    })
+                {
+                    return Err(PartyError::new(
+                        PartyErrorCode::CommandFailed,
+                        "The Jam changed. Try again.",
+                    ));
+                }
                 let cmd = crate::spotify::player::build_add_to_queue_command_json(uri, now_ms());
                 social_connect::send_session_command(
                     &session,
@@ -1149,9 +1181,7 @@ impl JamManager {
                 "Connect your Spotify account to control playback.",
             )
         })?;
-        if !spotify_can_control(active)
-            && !matches!(act, JamAct::Listening(_) | JamAct::Leave)
-        {
+        if !active.can_control() && !matches!(act, JamAct::Listening(_) | JamAct::Leave) {
             return Err(PartyError::new(
                 PartyErrorCode::NotAllowed,
                 "Only the host can control playback in this Jam.",
@@ -1262,28 +1292,51 @@ impl JamManager {
         let member = self.member();
         let is_member = member.is_some();
         if !is_member && !self.party.is_jam() {
-            // For native Spotify Jam, playback and queue sync are handled natively by Spotify
-            // Connect, so let standard `/api/player/*` commands pass through cleanly whenever a
-            // local Connect device is active. Only fall back to `send_session_command` for a
-            // control-only member without an active local device.
             if let Some(active) = self.spotify.active()
                 && !active.session.is_session_owner
-                && let Some(hub) = self.player_hub()
             {
+                // Without this right a timer could not pause the host's speaker in the end.
+                // Better to say so now than to let it run out without any effect.
+                let is_own = !active.shared_speaker()
+                    && match name {
+                        "sleep-timer" => true,
+                        // Without a device of one's own this would go to the whole room.
+                        "pause" | "resume" | "toggle" => {
+                            let player = self.player_hub()?.snapshot().await;
+                            player.active_device_id.is_some()
+                        }
+                        _ => false,
+                    };
+                if !active.can_control()
+                    && !is_own
+                    && !matches!(name, "queue" | "queue/all" | "volume" | "transfer")
+                {
+                    return Some(Err(PartyError::new(
+                        PartyErrorCode::NotAllowed,
+                        "Only the host can control playback in this Jam.",
+                    )));
+                }
+                if active.shared_speaker() && name == "transfer" {
+                    return Some(Err(PartyError::new(
+                        PartyErrorCode::NotAllowed,
+                        "Leave the shared speaker before switching playback devices.",
+                    )));
+                }
+                let hub = self.player_hub()?;
                 let snap = hub.snapshot().await;
                 if snap.active_device_id.is_none() {
                     let effective_name = match name {
+                        "toggle" if active.shared_speaker() => {
+                            return Some(Err(PartyError::new(
+                                PartyErrorCode::NoActiveDevice,
+                                "Waiting for the host’s speaker to report playback.",
+                            )));
+                        }
                         "toggle" if snap.is_playing && !snap.is_paused => "pause",
                         "toggle" => "resume",
                         other => other,
                     };
                     if let Some(cmd) = build_session_command(effective_name, body, now_ms()) {
-                        if effective_name != "queue" && !spotify_can_control(&active) {
-                            return Some(Err(PartyError::new(
-                                PartyErrorCode::NotAllowed,
-                                "Only the host can control playback in this Jam.",
-                            )));
-                        }
                         let Some(session) = hub.active_session().await else {
                             return Some(Err(PartyError::new(
                                 PartyErrorCode::Unauthenticated,
@@ -1782,25 +1835,55 @@ impl JamManager {
     /// Watches `social-connect/v2` Dealer pushes, Spotify session reconnects, and `jam-list`
     /// contexts so external Spotify Jams are discovered and kept in sync automatically.
     async fn watch_spotify_jam(&self, hub: Arc<PlayerHub>) {
+        // A slow REST request must not block Dealer pushes. Coalesce bursts of
+        // invalidations and retry missed updates even when playback is paused.
+        let refresh = Notify::new();
+        let reconcile = async {
+            loop {
+                self.sync_current_spotify_session().await;
+                tokio::select! {
+                    _ = refresh.notified() => {}
+                    // Spotify says when a Jam begins. In one, a lost push matters more.
+                    _ = tokio::time::sleep(Duration::from_secs(
+                        if self.is_spotify_jam() { 30 } else { 300 },
+                    )) => {}
+                }
+            }
+        };
+        tokio::select! {
+            _ = reconcile => {}
+            _ = self.receive_spotify_events(&hub, &refresh) => {}
+        }
+    }
+
+    async fn receive_spotify_events(&self, hub: &PlayerHub, refresh: &Notify) {
         let mut social_rx = hub.subscribe_social_connect();
         let mut session_rx = hub.subscribe_session();
         let mut player_rx = hub.subscribe();
         let mut last_context_resync: Option<Instant> = None;
-
-        if hub.has_spotify_session().await {
-            self.sync_current_spotify_session().await;
-        }
 
         loop {
             tokio::select! {
                 event = social_rx.recv() => {
                     match event {
                         Ok(SocialConnectEvent::SessionUpdate(update)) => {
+                            let _joined = self.joined.lock().await;
+                            if update.session.as_ref().is_none_or(|s| s.session_id.is_empty()) {
+                                // An unscoped event may belong to a Jam we just left.
+                                refresh.notify_one();
+                                continue;
+                            }
+                            use social_connect::SocialConnectReason::{NewSession, YouJoined};
+                            let incomplete = matches!(update.reason, NewSession | YouJoined)
+                                || update.session.as_ref().is_none_or(|s| s.queue_only_mode.is_none() || s.is_listening.is_none());
                             self.apply_social_connect_update(*update);
+                            if incomplete {
+                                refresh.notify_one();
+                            }
                         }
                         Ok(SocialConnectEvent::Reconnected)
                         | Err(broadcast::error::RecvError::Lagged(_)) => {
-                            self.sync_current_spotify_session().await;
+                            refresh.notify_one();
                         }
                         Ok(
                             SocialConnectEvent::BroadcastStatusUpdate(_)
@@ -1817,7 +1900,7 @@ impl JamManager {
                         return;
                     }
                     if hub.has_spotify_session().await {
-                        self.sync_current_spotify_session().await;
+                        refresh.notify_one();
                         self.changed();
                     } else if self.spotify.clear() {
                         self.set_ended(None);
@@ -1836,7 +1919,7 @@ impl JamManager {
                             .is_none_or(|at| at.elapsed() >= SPOTIFY_CONTEXT_RESYNC_COOLDOWN)
                     {
                         last_context_resync = Some(Instant::now());
-                        self.sync_current_spotify_session().await;
+                        refresh.notify_one();
                     }
                 }
             }
@@ -1940,6 +2023,7 @@ impl JamManager {
             name: room.room_name,
             everyone_controls: jam.everyone_controls,
             can_control: true,
+            shared_speaker: false,
             people,
             added_by: jam.playing_added_by,
             track: player.track.map(|track| JamTrack {
@@ -1988,10 +2072,6 @@ impl JamManager {
             drift_ms: None,
         })
     }
-}
-
-fn spotify_can_control(active: &ActiveSpotifyJam) -> bool {
-    active.session.is_session_owner || !active.session.queue_only_mode
 }
 
 fn member_state(member: &Membership, preferred_protocol: JamProtocol) -> JamState {
