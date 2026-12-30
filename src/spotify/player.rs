@@ -1954,6 +1954,16 @@ pub async fn play(
     target_device_id: &str,
     req: &PlayRequest,
 ) -> Result<(), PlayerError> {
+    play_if(session, target_device_id, req, || Ok(())).await
+}
+
+/// Asks `check` right before the command goes out, as finding the DJ takes a while.
+pub async fn play_if(
+    session: &Session,
+    target_device_id: &str,
+    req: &PlayRequest,
+    check: impl Fn() -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
     let req = PlayRequest {
         context_uri: req
             .context_uri
@@ -1967,6 +1977,7 @@ pub async fn play(
         }
         _ => None,
     };
+    check()?;
     play_with_context_fallback(session, target_device_id, &req, context_url.as_deref()).await
 }
 

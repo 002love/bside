@@ -86,6 +86,20 @@ it('does not go back to an older state when an answer comes after the news', asy
   expect(jam().state?.name).toBe('newer');
 });
 
+it('does not go back when an earlier look at the Jam is answered after a later one', async () => {
+  const waiting: ((response: Response) => void)[] = [];
+  answers['/api/jam'] = () => new Promise((resolve) => waiting.push(resolve));
+  const look = () => document.dispatchEvent(new Event('visibilitychange'));
+  await act(async () => {
+    look();
+    look();
+  });
+  expect(waiting).toHaveLength(2);
+  await act(async () => waiting[1](Response.json(state('member', 'newer'))));
+  await act(async () => waiting[0](Response.json(state('member', 'older'))));
+  expect(jam().state?.name).toBe('newer');
+});
+
 it('says why something did not work and records HTTP status for 409 conflicts', async () => {
   const refusal = { error: 'Another Jam is active', code: 'conflict' };
   answers['/api/jam/join'] = () => Promise.resolve(Response.json(refusal, { status: 409 }));
