@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react';
 import { CrossfadeImage, type CrossfadeImageSize } from '@/components/CrossfadeImage';
+import { HorizonAvatar } from './HorizonAvatar';
 import { cn } from '@/lib/utils';
 import type { AvatarMap } from '@/types/api';
 
@@ -24,33 +25,6 @@ const SIZE_CLASSES = {
   '2xl': 'h-28 w-28',
 } as const;
 
-const FALLBACK_PALETTE = [
-  'bg-[#2b211c] text-[#f0c0a2]',
-  'bg-[#1e2633] text-[#b4ccf0]',
-  'bg-[#1f2e26] text-[#a7dec0]',
-  'bg-[#2d241c] text-[#ebd1aa]',
-  'bg-[#262033] text-[#cbbef0]',
-  'bg-[#301e25] text-[#f0b4c4]',
-] as const;
-
-function hashName(input: string): number {
-  let hash = 0;
-  for (let i = 0; i < input.length; i += 1) {
-    hash = (hash * 31 + input.charCodeAt(i)) >>> 0;
-  }
-  return hash;
-}
-
-function getInitials(name: string): string {
-  const cleaned = (name || '?').trim();
-  if (!cleaned) return '?';
-  const parts = cleaned.split(/[\s._-]+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
-  }
-  return cleaned.slice(0, 2).toUpperCase();
-}
-
 export function lookupAvatar(
   avatarMap: AvatarMap | undefined,
   userUri?: string | null,
@@ -72,7 +46,7 @@ export function lookupAvatar(
   return null;
 }
 
-/** Somebody's picture, or their initials, over all of the place it is in. */
+/** Fill the label or profile circle with a photo or a generated landscape. */
 export function AvatarPicture({
   name,
   imageUrl,
@@ -82,31 +56,11 @@ export function AvatarPicture({
 }: {
   name: string;
   imageUrl?: string | null;
-  /** Keep initials legible when the picture is the label of a spinning record. */
   onRecord?: boolean;
   disableCrossfade?: boolean;
   imageSize?: CrossfadeImageSize;
 }) {
-  const fallback = useMemo(
-    () => (
-      <span
-        className={cn(
-          '@container absolute inset-0 grid place-items-center rounded-full font-semibold leading-none select-none',
-          FALLBACK_PALETTE[hashName(name || '?') % FALLBACK_PALETTE.length],
-        )}
-      >
-        <span
-          className={cn(
-            'tracking-tight',
-            onRecord ? 'record-initials text-[length:28cqw]' : 'text-[length:clamp(36cqw,10px,47cqw)]',
-          )}
-        >
-          {getInitials(name)}
-        </span>
-      </span>
-    ),
-    [name, onRecord],
-  );
+  const fallback = useMemo(() => <HorizonAvatar name={name} />, [name]);
   return (
     <CrossfadeImage
       src={imageUrl}
