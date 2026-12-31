@@ -144,16 +144,20 @@ function useEndInSight(lastTurn: number | null) {
   }, [lastTurn]);
 
   useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
     const scroller = ref.current!;
+    let size = '';
+    const sizeNow = () => `${scroller.scrollHeight} ${scroller.clientHeight}`;
     const remember = () => {
+      // When the talk changes its height, the browser moves it by itself. That is nobody going up
+      // to read.
+      if (sizeNow() !== size) return;
       const { scrollTop, scrollHeight, clientHeight } = scroller;
       isAtEnd.current = scrollHeight - clientHeight - scrollTop < NEAR_END;
     };
     scroller.addEventListener('scroll', remember, { passive: true });
-    if (typeof ResizeObserver === 'undefined') {
-      return () => scroller.removeEventListener('scroll', remember);
-    }
     const observer = new ResizeObserver(() => {
+      size = sizeNow();
       if (isAtEnd.current && lastTurn !== null) scroller.scrollTop = scroller.scrollHeight;
     });
     observer.observe(scroller);
