@@ -8,8 +8,8 @@
 /* eslint-disable @typescript-eslint/ban-types */
 
 type ExtensionPreferences = {
-  /** bside Server URL - Base URL of your running bside server (local bside ui, Docker, or Tailscale). */
-  "serverUrl": string,
+  /** bside Server URL - Leave empty for the bside app, bside ui or Docker on this Mac. Fill in for a server elsewhere. */
+  "serverUrl"?: string,
   /** API Token - Optional Bearer token from bside Settings -> Links or --api-token / BSIDE_API_TOKEN. */
   "apiToken"?: string,
   /** Dashboard Password - Optional password if your bside dashboard is password-protected (used when API Token is not set). */

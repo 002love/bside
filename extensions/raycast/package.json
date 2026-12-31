@@ -16,11 +16,10 @@
     {
       "name": "serverUrl",
       "type": "textfield",
-      "required": true,
-      "default": "http://127.0.0.1:8787",
+      "required": false,
       "title": "bside Server URL",
-      "placeholder": "http://127.0.0.1:8787",
-      "description": "Base URL of your running bside server (local bside ui, Docker, or Tailscale)."
+      "placeholder": "Found automatically",
+      "description": "Leave empty for the bside app, bside ui or Docker on this Mac. Fill in for a server elsewhere."
     },
     {
       "name": "apiToken",
@@ -121,6 +120,6 @@
     "fix-lint": "ray lint --fix",
     "lint": "ray lint",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test test/client.test.ts"
+    "test": "node --experimental-strip-types --test test/*.test.ts"
   }
 }

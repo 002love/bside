@@ -19,7 +19,7 @@ Control your running [bside](https://github.com/002love/bside) server directly f
 ## Requirements
 
 - macOS with [Raycast](https://www.raycast.com) installed
-- A running `bside` HTTP server (`bside ui`, Docker, or a remote/Tailscale server)
+- A running bside: the desktop app, `bside ui`, Docker, or a remote/Tailscale server
 - Node.js 20+ (for installing/developing locally)
 
 ## Install locally
@@ -36,7 +36,7 @@ npm run dev
 
 Open the extension preferences in Raycast (**Configure Extension**):
 
-- **bside Server URL** (required, default `http://127.0.0.1:8787`) — base URL of your bside server, e.g. `http://127.0.0.1:8787` or `https://<machine>.<tailnet>.ts.net`.
+- **bside Server URL** (optional) — leave it empty for bside on this Mac: the extension finds the running desktop app by itself, and otherwise uses `http://127.0.0.1:8787` (`bside ui`, Docker). Fill it in for a server elsewhere, e.g. `https://<machine>.<tailnet>.ts.net`.
 - **API Token** (optional) — Bearer token configured via `bside Settings -> Links` or `--api-token` / `BSIDE_API_TOKEN`. Recommended for remote servers.
 - **Dashboard Password** (optional) — password if your bside dashboard is password-protected and no API Token is set. The extension unlocks automatically via `/api/password/unlock` and caches the session cookie locally in Raycast storage.
 
