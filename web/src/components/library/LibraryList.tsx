@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
-import { countOf, folderDetail } from '@/components/library/LibraryItems';
+import { folderDetail, playlistCount } from '@/components/library/LibraryItems';
 import type { ListRow } from '@/components/library/LibraryListRows';
 import { LiveFaces, PinSign } from '@/components/library/LibraryTileParts';
 import { setFolderOpen } from '@/components/library/openFolders';
@@ -36,7 +36,7 @@ export function rowWords({ item, isOpen }: ListRow, likedTotal: number | null): 
       return {
         kind: 'liked',
         name: 'Liked Songs',
-        detail: likedTotal === null ? '' : countOf(likedTotal, 'song'),
+        detail: likedTotal === null ? '' : playlistCount(LIKED_SONGS_URI, likedTotal),
         imageUrl: null,
         uri: LIKED_SONGS_URI,
       };

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { tellProblem } from '@/components/library/edit/notice';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { playlistLengths } from '@/components/library/playlistLength';
 import type { SongEdit } from '@/components/library/songEdits';
 import { createPartLoader, partsOf, type PartLoader } from '@/components/library/songParts';
 import {
@@ -44,6 +45,7 @@ export interface Songs extends Pick<Answer<unknown>, 'isLoading' | 'error' | 're
   /** As long as the list is, `null` for what is not loaded. `null` before the first answer. */
   songs: readonly (Song | null)[] | null;
   isComplete: boolean;
+  durationMs: number | null;
   /** Loads the songs from `start` up to `end`, unless they are there. */
   need: (start: number, end: number) => void;
   needAll: () => void;
@@ -258,11 +260,28 @@ export function useSongs(uri: string): Songs {
     setAttempt((n) => n + 1);
   }, [update]);
 
+  const isComplete =
+    held.shown !== null &&
+    !partsOf(0, total, total).some((offset) => offset > 0 && !held.shown?.parts.has(offset));
+  const durationMs = useMemo(() => {
+    if (!isComplete || !songs) return null;
+    let ms = 0;
+    for (const song of songs) {
+      if (!song || !(song.duration_ms > 0)) return null;
+      ms += song.duration_ms;
+    }
+    return ms;
+  }, [isComplete, songs]);
+  useEffect(() => {
+    if (!held.shown || !isCurrent || shift || !isComplete) return;
+    if (durationMs === null) playlistLengths.delete(held.shown.first);
+    else playlistLengths.set(held.shown.first, { ms: durationMs, touched });
+  }, [held.shown, isCurrent, shift, isComplete, durationMs, touched]);
+
   return {
     songs,
-    isComplete:
-      held.shown !== null &&
-      !partsOf(0, total, total).some((offset) => offset > 0 && !held.shown?.parts.has(offset)),
+    isComplete,
+    durationMs,
     need,
     needAll,
     remove,
