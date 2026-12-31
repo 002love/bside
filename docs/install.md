@@ -4,10 +4,12 @@ Only want to look around? <https://bside.dentry.rocks> runs in your browser, wit
 
 ## Desktop app
 
+The `bside.dentry.rocks` addresses in the commands below only redirect to the scripts in [`scripts/`](../scripts). If that server cannot be reached, take a script from GitHub directly: put `https://raw.githubusercontent.com/002love/bside/main/scripts/` in front of `install-app.sh` or `install-app.ps1` (desktop app), `install.sh` or `install.ps1` (CLI).
+
 ### macOS and Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.sh | sh
+curl -fsSL https://bside.dentry.rocks/install.sh | sh
 ```
 
 Downloads the latest desktop release for your system, verifies its SHA-256 checksum, and installs it:
@@ -27,7 +29,7 @@ Installs the app from the Windows Package Manager (`bside.bside`) for your user.
 Without winget, or to get the newest release right away, run this in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.ps1 | iex
+irm https://bside.dentry.rocks/install.ps1 | iex
 ```
 
 It downloads the latest Windows installer, verifies its SHA-256 checksum, clears Mark-of-the-Web, installs bside silently for your user, and launches it. Set `$env:BSIDE_VERSION` to pin a version or `$env:BSIDE_NO_OPEN = '1'` to skip launching it. Note: if Windows 11 **Smart App Control** is enabled, it can still block unsigned `.exe` installers until code signing is enabled ([Code signing policy](code-signing.md)).
@@ -56,7 +58,7 @@ Installers are attached to every [GitHub Release](https://github.com/002love/bsi
 ### macOS and Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.sh | sh
+curl -fsSL https://bside.dentry.rocks/cli.sh | sh
 ```
 
 Downloads the latest CLI release for your platform (x86_64 or arm64), verifies its SHA-256 checksum, and installs `bside` to `~/.local/bin`. Set `BSIDE_VERSION=v0.53.1` to pin a version or `BSIDE_INSTALL_DIR` to change the destination.
@@ -66,7 +68,7 @@ On Linux it needs glibc 2.35 and OpenSSL 3, so Ubuntu 22.04, Debian 12, Raspberr
 ### Windows (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/002love/bside/main/scripts/install.ps1 | iex
+irm https://bside.dentry.rocks/cli.ps1 | iex
 ```
 
 Installs `bside.exe` to `%LOCALAPPDATA%\bside\bin` and adds it to your user `PATH`. The same environment variables apply.

@@ -1,5 +1,5 @@
 # One-line installer for the bside desktop app (Windows):
-#   irm https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.ps1 | iex
+#   irm https://bside.dentry.rocks/install.ps1 | iex
 #
 # Optional environment variables:
 #   $env:BSIDE_VERSION  Release tag to install (e.g. v0.53.1). Defaults to latest release.

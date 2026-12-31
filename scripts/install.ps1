@@ -1,5 +1,5 @@
 # One-line installer for bside (Windows):
-#   irm https://raw.githubusercontent.com/002love/bside/main/scripts/install.ps1 | iex
+#   irm https://bside.dentry.rocks/cli.ps1 | iex
 #
 # Optional environment variables:
 #   $env:BSIDE_VERSION      Release tag to install (e.g. v0.1.0). Defaults to latest release.
