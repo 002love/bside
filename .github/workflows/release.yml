@@ -1045,7 +1045,7 @@ jobs:
         if: steps.winget-config.outputs.enabled == 'true'
         uses: vedantmgoyal9/winget-releaser@v2
         with:
-          identifier: 002love.bside
+          identifier: bside.bside
           release-tag: ${{ needs.prepare.outputs.tag }}
           installers-regex: 'x86_64-windows-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
