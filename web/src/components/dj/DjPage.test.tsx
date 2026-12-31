@@ -385,7 +385,7 @@ describe('the talk', () => {
     );
   });
 
-  it('shrinks the last line after speech and mutes it only on the next turn', async () => {
+  it('shrinks and mutes the last line when speech ends', async () => {
     talk.turns = [turn(1, { announces: 'SZA goes first.' })];
     player.track = { uri: 'spotify:media:1a' };
     await show();
@@ -394,6 +394,7 @@ describe('the talk', () => {
     expect(line().classList.contains('text-[27px]')).toBe(true);
     player.isPaused = true;
     await show();
+    expect(line().classList.contains('text-white')).toBe(true);
     expect(line().classList.contains('text-[27px]')).toBe(true);
 
     player.isPaused = false;
@@ -401,7 +402,7 @@ describe('the talk', () => {
     await show();
     expect(line().className).toContain('motion-safe:delay-[1750ms]');
     expect(line().classList.contains('text-[20px]')).toBe(true);
-    expect(line().classList.contains('text-white')).toBe(true);
+    expect(line().classList.contains('text-[var(--ink-muted)]')).toBe(true);
     expect(button('Pause 1a by SZA')?.style.width).toBe('104px');
 
     talk = { ...talk, turns: [...talk.turns, turn(2)] };
