@@ -1,23 +1,11 @@
 # Windows Package Manager (winget)
 
-Once `002love.bside` is published once to `microsoft/winget-pkgs`, every release updates it automatically from `.github/workflows/release.yml`.
-
-## One-time setup
-
-1. Install [wingetcreate](https://github.com/microsoft/winget-create) on Windows:
-   ```powershell
-   winget install Microsoft.WingetCreate
-   ```
-2. Generate and submit the initial manifest against the latest NSIS installer:
-   ```powershell
-   wingetcreate new https://github.com/002love/bside/releases/download/v<VERSION>/bside-v<VERSION>-x86_64-windows-setup.exe
-   ```
-   Use package identifier `002love.bside`, publisher `002love`, package name `bside`, license `MIT`, and per-user NSIS silent switch `/S`.
-3. Wait for the first pull request on `microsoft/winget-pkgs` to be merged.
-4. Create a **classic** GitHub Personal Access Token with the `public_repo` scope (fine-grained PATs cannot open cross-repo PRs to `microsoft/winget-pkgs`) and save it as the repository secret `WINGET_TOKEN`.
-
-After that, the `publish-winget` job in `.github/workflows/release.yml` opens a `winget-pkgs` PR for every new release automatically, and Windows users can install with:
+bside is in [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs/tree/master/manifests/b/bside/bside) as `bside.bside`, with the moniker `bside`:
 
 ```powershell
-winget install 002love.bside
+winget install bside
 ```
+
+The `publish-winget` job in `.github/workflows/release.yml` opens a `winget-pkgs` pull request for every new release. It needs the repository secret `WINGET_TOKEN` and does nothing without it.
+
+`WINGET_TOKEN` is a **classic** GitHub Personal Access Token with the `public_repo` scope (fine-grained tokens cannot open pull requests in `microsoft/winget-pkgs`). Its owner needs a fork of `winget-pkgs`.

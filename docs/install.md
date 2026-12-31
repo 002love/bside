@@ -16,13 +16,21 @@ Downloads the latest desktop release for your system, verifies its SHA-256 check
 
 Set `BSIDE_VERSION=v0.53.1` to pin a version or `BSIDE_NO_OPEN=1` to skip launching bside after install on macOS.
 
-### Windows (PowerShell)
+### Windows
+
+```powershell
+winget install bside
+```
+
+Installs the app from the Windows Package Manager (`bside.bside`) for your user. Then open it from the Start menu. A new release reaches winget after Microsoft has checked it, so it can be a little behind; the app [updates itself](#updating).
+
+Without winget, or to get the newest release right away, run this in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.ps1 | iex
 ```
 
-Downloads the latest Windows installer, verifies its SHA-256 checksum, clears Mark-of-the-Web, installs bside silently for your user, and launches it. Set `$env:BSIDE_VERSION` to pin a version or `$env:BSIDE_NO_OPEN = '1'` to skip launching it. Note: if Windows 11 **Smart App Control** is enabled, it can still block unsigned `.exe` installers until code signing is enabled ([Code signing policy](code-signing.md)).
+It downloads the latest Windows installer, verifies its SHA-256 checksum, clears Mark-of-the-Web, installs bside silently for your user, and launches it. Set `$env:BSIDE_VERSION` to pin a version or `$env:BSIDE_NO_OPEN = '1'` to skip launching it. Note: if Windows 11 **Smart App Control** is enabled, it can still block unsigned `.exe` installers until code signing is enabled ([Code signing policy](code-signing.md)).
 
 ### Direct installer downloads
 

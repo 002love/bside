@@ -5,7 +5,11 @@ import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { hasSeenDemoWelcome, rememberDemoWelcome } from '@/lib/demo';
-import { INSTALL_APP_UNIX_COMMAND, INSTALL_APP_WINDOWS_COMMAND } from '@/lib/project';
+import {
+  INSTALL_APP_UNIX_COMMAND,
+  INSTALL_APP_WINDOWS_COMMAND,
+  INSTALL_APP_WINGET_COMMAND,
+} from '@/lib/project';
 import { DemoStrip } from './DemoStrip';
 import { DemoWelcome } from './DemoWelcome';
 import { DownloadDialog } from './DownloadDialog';
@@ -164,9 +168,12 @@ describe('DownloadDialog', () => {
     visitWith('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', { writeText });
     reply({ message: 'rate limited' }, 403);
     await show();
-    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_WINDOWS_COMMAND);
+    expect([...document.querySelectorAll('code')].map((el) => el.textContent)).toEqual([
+      INSTALL_APP_WINGET_COMMAND,
+      INSTALL_APP_WINDOWS_COMMAND,
+    ]);
     await act(async () => button('Copy')?.click());
-    expect(writeText).toHaveBeenCalledWith(INSTALL_APP_WINDOWS_COMMAND);
+    expect(writeText).toHaveBeenCalledWith(INSTALL_APP_WINGET_COMMAND);
     expect(link('Download for Windows')?.href).toBe(
       'https://github.com/002love/bside/releases/latest',
     );
@@ -197,7 +204,10 @@ describe('DownloadDialog', () => {
 
     // Switching OS tab updates the one-line install command.
     await act(async () => button('Windows')?.click());
-    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_WINDOWS_COMMAND);
+    expect([...document.querySelectorAll('code')].map((el) => el.textContent)).toEqual([
+      INSTALL_APP_WINGET_COMMAND,
+      INSTALL_APP_WINDOWS_COMMAND,
+    ]);
 
     const windows = link('Download for Windows');
     expect(windows?.href).toBe(RELEASE + SETUP);
@@ -222,7 +232,10 @@ describe('DownloadDialog', () => {
 
     // Switching OS resets Copy button state so it doesn't show "Copied" for another OS command.
     await act(async () => button('Windows')?.click());
-    expect(document.querySelector('code')?.textContent).toBe(INSTALL_APP_WINDOWS_COMMAND);
+    expect([...document.querySelectorAll('code')].map((el) => el.textContent)).toEqual([
+      INSTALL_APP_WINGET_COMMAND,
+      INSTALL_APP_WINDOWS_COMMAND,
+    ]);
     expect(button('Copied')).toBeUndefined();
     expect(button('Copy')).toBeDefined();
 
