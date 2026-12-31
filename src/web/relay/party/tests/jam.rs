@@ -144,6 +144,7 @@ fn snapshot(own: Own, sim: &SimSpotify) -> PlayerSnapshot {
         volume_raw: 32_768,
         supports_volume: true,
         volume_steps: 64,
+        is_soloist: false,
     };
     PlayerSnapshot {
         connected: true,

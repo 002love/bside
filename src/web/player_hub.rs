@@ -1069,11 +1069,12 @@ impl PlayerHub {
         queue.hand_over(session, &over).await
     }
 
-    /// Only the built-in player is known to handle a prompt on playlist start.
-    /// A remote player can silently ignore it, so keep the two-step path there.
+    /// Only the player of bside is known to handle a prompt on playlist start. Others can
+    /// silently ignore it, so keep the two-step path there. It often runs on another machine than
+    /// this server: the desktop app brings it along and shows the server of the listener.
     pub(crate) async fn start_dj_with_request(&self, words: &str) -> Result<bool, PlayerError> {
         let (session, device_id) = self.resolve_session_and_device(None).await?;
-        if self.local_soloist_for(&device_id).await.is_none() || self.uses_shared_speaker() {
+        if !self.starts_dj_with_words(&device_id).await {
             return Ok(false);
         }
         let destination = self.queue_target().await;
@@ -1082,6 +1083,11 @@ impl PlayerHub {
         spotify_player::start_dj_with_request(&session, &device_id, words, may_play).await?;
         self.change_play_order(None);
         Ok(true)
+    }
+
+    async fn starts_dj_with_words(&self, device_id: &str) -> bool {
+        !self.uses_shared_speaker()
+            && self.snapshot().await.devices.iter().any(|d| d.id == device_id && d.is_soloist)
     }
 
     /// Tells the DJ what to play, on the player where it is on.
@@ -2577,6 +2583,7 @@ fn sync_soloist_device(snap: &mut PlayerSnapshot, soloist: &SoloistStateSnapshot
             volume_percent: volume,
             volume_raw: spotify_player::percent_to_spotify_volume(volume),
             volume_steps: 100,
+            is_soloist: true,
         });
         changed = true;
     }
@@ -2951,6 +2958,7 @@ impl PartyPlayerAdapter for HubPartyAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use librespot_protocol::connect::{Cluster, DeviceInfo};
     use crate::spotify::PlayerTrack;
 
     /// Song number `song` starts, five seconds before the last one is over.
@@ -3369,6 +3377,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_dj_starts_with_words_on_a_soloist_of_another_machine() {
+        // Nothing is attached here, as on a server that a desktop app with its own player shows.
+        let hub = PlayerHub::new(false);
+        let mut cluster = Cluster { active_device_id: "laptop".to_string(), ..Default::default() };
+        for (id, brand) in [("laptop", "Soloist"), ("phone", "apple")] {
+            let device = DeviceInfo {
+                can_play: true,
+                device_id: id.to_string(),
+                brand: brand.to_string(),
+                ..Default::default()
+            };
+            cluster.device.insert(id.to_string(), device);
+        }
+        hub.publish(spotify_player::cluster_to_player_snapshot(&cluster, "server", 0)).await;
+
+        assert!(hub.starts_dj_with_words("laptop").await);
+        assert!(!hub.starts_dj_with_words("phone").await);
+        assert!(!hub.starts_dj_with_words("gone").await);
+    }
+
+    #[tokio::test]
     async fn activation_reaches_the_dock_before_a_song_is_loaded() {
         let hub = PlayerHub::new(false);
         let mut shown = fades_in(0);
@@ -3387,6 +3416,7 @@ mod tests {
             volume_percent: 0,
             volume_raw: 0,
             volume_steps: 64,
+            is_soloist: false,
         });
         hub.publish(shown.clone()).await;
         let mut updates = hub.subscribe();
