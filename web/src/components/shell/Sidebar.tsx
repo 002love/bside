@@ -6,7 +6,7 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { NewButton } from '@/components/library/edit/FolderNew';
 import { LibraryTree } from '@/components/shell/LibraryTree';
 import { useRunning, type Running, type RunningParty } from '@/components/shell/running';
-import { SECTIONS, type SectionKey } from '@/components/shell/sections';
+import { DESKTOP_SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { NavKey } from '@/hooks/useAppRouter';
 import { cn } from '@/lib/utils';
@@ -40,8 +40,8 @@ export interface SidebarProps {
   onToggleFolder: (folderId: string) => void;
 }
 
-const LIBRARY = SECTIONS.find((section) => section.key === 'library')!;
-const PLACES = SECTIONS.filter((section) => section !== LIBRARY);
+const LIBRARY = DESKTOP_SECTIONS.find((section) => section.key === 'library')!;
+const PLACES = DESKTOP_SECTIONS.filter((section) => section !== LIBRARY);
 
 const FOCUS =
   'focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none';

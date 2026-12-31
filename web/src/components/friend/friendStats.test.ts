@@ -127,6 +127,13 @@ describe('findFriendPair', () => {
     expect(findFriendPair([pair('robin', 'robin')], me, twin)?.selfSide).toBe('b');
   });
 
+  it('trusts account IDs when names change or coincide', () => {
+    const ours = { ...pair('old', 'old'), friend_a_uri: mira.uri, friend_b_uri: me.uri };
+    const other = { ...pair('mira', 'robin'), friend_a_uri: 'spotify:user:other', friend_b_uri: me.uri };
+    expect(findFriendPair([other, ours], me, mira)).toEqual({ pair: ours, selfSide: 'b' });
+    expect(findFriendPair([other], me, mira)).toBeNull();
+  });
+
   it('accepts a lone pair when one side was renamed', () => {
     expect(findFriendPair([pair('mira (old)', 'robin')], me, mira)?.selfSide).toBe('b');
     expect(findFriendPair([pair('kim', 'lee')], me, mira)).toBeNull();

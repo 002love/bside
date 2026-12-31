@@ -1,7 +1,6 @@
 import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, Lock } from 'lucide-react';
-import { FriendMatch, type FriendMatchProps } from '@/components/friend/FriendMatch';
 import {
   findUsualHours,
   formatHour,
@@ -22,6 +21,7 @@ import {
 import { sameUser, type FriendPerson } from '@/components/friend/people';
 import type { ResourceView } from '@/components/friend/useScopedResource';
 import { RowSaveButton } from '@/components/library/edit/SaveButton';
+import { UserAvatar } from '@/components/UserAvatar';
 import { PixelEq } from '@/components/PixelEq';
 import { PlayableCover } from '@/components/PlaybackActions';
 import { PlaylistCover } from '@/components/PlaylistCover';
@@ -38,8 +38,6 @@ const COVER_CLASS = 'h-10 w-10';
 export interface FriendListeningProps {
   person: FriendPerson;
   overview: ResourceView<OverviewResponse> & { retry: () => void };
-  /** Null for yourself, or when we don't know who you are. */
-  match: Pick<FriendMatchProps, 'self' | 'overlap'> | null;
   /** The person's own color, for their chart. */
   accentColor: string;
   /** Color of the track playing now, for its "Now" marker. */
@@ -52,15 +50,12 @@ export interface FriendListeningProps {
 export function FriendListening({
   person,
   overview,
-  match,
   accentColor,
   liveColor,
   onOpenFriend,
   onSelectPlaylist,
   onOpenHistory,
 }: FriendListeningProps) {
-  const { openTrackMenu, contextMenu } = useTrackContextMenu();
-
   if (overview.failed) {
     return <LoadError what="their listening" onRetry={overview.retry} />;
   }
@@ -90,50 +85,9 @@ export function FriendListening({
     >
       <ListeningSummary stats={stats} days={overview.dataDays} />
 
-      {match && <FriendMatch person={person} {...match} />}
-
       <div className="grid grid-cols-1 gap-x-12 gap-y-8 @min-[850px]/page:grid-cols-2">
-        <TopList
-          title="Top tracks"
-          items={stats.top_tracks_detailed ?? []}
-          empty="No tracks yet."
-          renderItem={(track, index) => (
-            <TopTrackRow
-              key={track.track_uri || `${track.artist_name}-${track.track_name}`}
-              track={track}
-              rank={index + 1}
-              accentColor={accentColor}
-              onContextMenu={(event) =>
-                openTrackMenu(event, {
-                  trackUri: track.track_uri,
-                  trackName: track.track_name,
-                  artistNames: track.artist_name,
-                  coverUrl: track.cover_url,
-                  spotifyUrl: track.spotify_url,
-                })
-              }
-            />
-          )}
-        />
-        <TopList
-          title="Top artists"
-          items={stats.top_artists}
-          empty="No artists yet."
-          renderItem={([artist, plays], index) => (
-            <li key={artist} className={LIST_ROW_CLASS}>
-              <Rank value={index + 1} />
-              <div className="min-w-0 flex-1">
-                <span className={TITLE_CLASS}>
-                  <ArtistCredit name={artist} uri={stats.artist_links?.[artist]?.uri} />
-                </span>
-                <div className={cn(SUBTITLE_CLASS, 'tabular-nums')}>
-                  {formatShare(plays, stats.total_plays)}
-                </div>
-              </div>
-              <PlayCount plays={plays} />
-            </li>
-          )}
-        />
+        <TopTracks tracks={stats.top_tracks_detailed ?? []} accentColor={accentColor} />
+        <TopArtists stats={stats} />
       </div>
 
       <div className="grid grid-cols-1 gap-x-12 gap-y-8 border-t border-white/[0.07] pt-7 @min-[850px]/page:grid-cols-2">
@@ -147,7 +101,6 @@ export function FriendListening({
           accentColor={accentColor}
         />
       </div>
-      {contextMenu}
     </div>
   );
 }
@@ -160,7 +113,7 @@ export function RecentPlays({
   onSelectPlaylist,
   onOpenHistory,
   limit,
-}: Omit<FriendListeningProps, 'accentColor' | 'match'> & { limit?: number }) {
+}: Omit<FriendListeningProps, 'accentColor'> & { limit?: number }) {
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const recent = overview.data?.recent_listens
     .filter((l) => sameUser(l.user_uri, person.uri))
@@ -248,6 +201,62 @@ function ListeningSummary({ stats, days }: { stats: StatsSummary; days: number |
           ),
       )}
     </dl>
+  );
+}
+
+export function TopTracks({ tracks, accentColor }: { tracks: TopTrackStat[]; accentColor: string }) {
+  const { openTrackMenu, contextMenu } = useTrackContextMenu();
+  return (
+    <>
+      <TopList
+        title="Top tracks"
+        items={tracks}
+        empty="No tracks yet."
+        renderItem={(track, index) => (
+          <TopTrackRow
+            key={track.track_uri || `${track.artist_name}-${track.track_name}`}
+            track={track}
+            rank={index + 1}
+            accentColor={accentColor}
+            onContextMenu={(event) =>
+              openTrackMenu(event, {
+                trackUri: track.track_uri || undefined,
+                trackName: track.track_name,
+                artistNames: track.artist_name,
+                coverUrl: track.cover_url,
+                spotifyUrl: track.spotify_url,
+              })
+            }
+          />
+        )}
+      />
+      {contextMenu}
+    </>
+  );
+}
+
+export function TopArtists({ stats }: { stats: StatsSummary }) {
+  return (
+    <TopList
+      title="Top artists"
+      items={stats.top_artists}
+      empty="No artists yet."
+      renderItem={([artist, plays], index) => (
+        <li key={artist} className={LIST_ROW_CLASS}>
+          <Rank value={index + 1} />
+          <UserAvatar name={artist} imageUrl={stats.artist_links?.[artist]?.cover_url} size="lg" className={COVER_CLASS} />
+          <div className="min-w-0 flex-1">
+            <span className={TITLE_CLASS}>
+              <ArtistCredit name={artist} uri={stats.artist_links?.[artist]?.uri} />
+            </span>
+            <div className={cn(SUBTITLE_CLASS, 'tabular-nums')}>
+              {formatShare(plays, stats.total_plays)}
+            </div>
+          </div>
+          <PlayCount plays={plays} />
+        </li>
+      )}
+    />
   );
 }
 
@@ -366,14 +375,16 @@ function TopTrackRow({
         className={COVER_CLASS}
       />
       <TrackText track={track} />
-      <RowSaveButton
-        song={{
-          uri: track.track_uri,
-          name: track.track_name,
-          artistNames: track.artist_name,
-          coverUrl: track.cover_url,
-        }}
-      />
+      {track.track_uri && (
+        <RowSaveButton
+          song={{
+            uri: track.track_uri,
+            name: track.track_name,
+            artistNames: track.artist_name,
+            coverUrl: track.cover_url,
+          }}
+        />
+      )}
       <PlayCount plays={track.play_count} />
     </li>
   );

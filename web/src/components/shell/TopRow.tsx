@@ -6,7 +6,7 @@ import { Face } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { useRunning, type RunningParty } from '@/components/shell/running';
 import { SearchField, type SearchFieldProps } from '@/components/shell/SearchField';
-import { SECTIONS, type SectionKey } from '@/components/shell/sections';
+import { DESKTOP_SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { Named } from '@/components/shell/Sidebar';
 import { HistoryArrows, type HistoryArrowsProps } from '@/components/shell/TopBar';
 import { lookupAvatar } from '@/components/UserAvatar';
@@ -82,7 +82,7 @@ export const TopRow = memo(function TopRow({
           )}
         </button>
         <nav aria-label="Sections" className="flex gap-6">
-          {SECTIONS.map(({ key, label }) => (
+          {DESKTOP_SECTIONS.map(({ key, label }) => (
             <Word
               key={key}
               label={label}

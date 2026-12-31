@@ -41,7 +41,7 @@ import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { PagePlace } from '@/components/shell/PagePlace';
 import { PanelFrame } from '@/components/shell/PanelFrame';
-import { ScopeControl } from '@/components/shell/ScopeControl';
+import { sameUser } from '@/components/friend/people';
 import { SectionBar } from '@/components/shell/SectionBar';
 import { isSearchFieldShortcut, isSearchShortcut } from '@/components/shell/searchShortcut';
 import { Sidebar, type SidebarLayout } from '@/components/shell/Sidebar';
@@ -50,23 +50,23 @@ import { TopRow } from '@/components/shell/TopRow';
 import { WideFrame } from '@/components/shell/WideFrame';
 import { UpdateNotice } from '@/components/shell/UpdateNotice';
 import {
+  isProfileTab,
   isRoomPage,
   SECTIONS,
   sectionOf,
   tabBarSection,
   type SectionKey,
 } from '@/components/shell/sections';
-import { scopeFromUsers, scopeUsers, type StatsScope } from '@/components/shell/statsScope';
 import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { PlayerBar } from '@/components/PlayerBar';
-import { PopoverSurface } from '@/components/ui/popover';
 import { AppAccent } from '@/components/shell/AppAccent';
 import { PlaybackProvider } from '@/headless';
 import {
   extractGuestPartyCode,
   thingKeyOf,
   useAppRouter,
+  type ProfileTab,
   type LibraryKey,
   type NavKey,
 } from '@/hooks/useAppRouter';
@@ -137,8 +137,8 @@ const loadSearchPage = () => import('@/components/library/SearchPage');
 const loadDjPage = () => import('@/components/dj/DjPage');
 const loadPlaylistsTab = () => import('@/components/tabs/PlaylistsTab');
 const loadHistoryTab = () => import('@/components/tabs/HistoryTab');
-const loadOverviewTab = () => import('@/components/tabs/OverviewTab');
 const loadOverlapTab = () => import('@/components/tabs/OverlapTab');
+const loadOverviewTab = () => import('@/components/tabs/OverviewTab');
 const loadPartyTab = () => import('@/components/tabs/PartyTab');
 const loadJamTab = () => import('@/components/tabs/JamTab');
 const loadNowPlayingFullscreen = () => import('@/components/NowPlayingFullscreen');
@@ -154,9 +154,11 @@ const ROUTE_LOADERS: Partial<Record<NavKey | SectionKey, () => Promise<unknown>>
   'library-artists': loadLibraryPage,
   playlists: loadPlaylistsTab,
   history: loadHistoryTab,
-  you: loadOverviewTab,
-  overview: loadOverviewTab,
+  you: loadPersonTab,
+  overview: loadPersonTab,
+  taste: loadPersonTab,
   overlap: loadOverlapTab,
+  'friend-stats': loadOverviewTab,
   party: loadPartyTab,
   jam: loadJamTab,
   search: loadSearchPage,
@@ -182,10 +184,10 @@ function preloadRoute(routeOrTab: NavKey | SectionKey): void {
 
 const FriendsTab = lazy(() => loadFriendsTab().then((m) => ({ default: m.FriendsTab })));
 const ActivityTab = lazy(() => loadActivityTab().then((m) => ({ default: m.ActivityTab })));
+const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
 const OverviewTab = lazy(() => loadOverviewTab().then((m) => ({ default: m.OverviewTab })));
 const HistoryTab = lazy(() => loadHistoryTab().then((m) => ({ default: m.HistoryTab })));
 const PlaylistsTab = lazy(() => loadPlaylistsTab().then((m) => ({ default: m.PlaylistsTab })));
-const OverlapTab = lazy(() => loadOverlapTab().then((m) => ({ default: m.OverlapTab })));
 const PersonTab = lazy(() => loadPersonTab().then((m) => ({ default: m.PersonTab })));
 const PartyTab = lazy(() => loadPartyTab().then((m) => ({ default: m.PartyTab })));
 const JamTab = lazy(() => loadJamTab().then((m) => ({ default: m.JamTab })));
@@ -232,10 +234,6 @@ const DownloadDialog = lazy(() =>
 const FiltersPopover = lazy(() =>
   import('@/components/FiltersPopover').then((m) => ({ default: m.FiltersPopover })),
 );
-const ListenerPicker = lazy(() =>
-  import('@/components/ListenerPicker').then((m) => ({ default: m.ListenerPicker })),
-);
-
 /** How long a first visit waits to learn whether it needs the start screen. */
 const START_WAIT_MS = 1500;
 /** Delay before showing the logo on a slow start so fast responses (<200ms) never flash it. */
@@ -292,13 +290,14 @@ const LEFT_ROOM = '(min-width: 1100px)';
 const RIGHT_ROOM = '(min-width: 1280px)';
 const isLibraryKey = (tab: NavKey): tab is LibraryKey => LIBRARY_KEYS.includes(tab);
 /** Heavy core tabs kept mounted via React 19 <Activity> after first visit for instant switching. */
-const KEPT_ALIVE_TABS = new Set<NavKey>(['playlists', 'history', 'overview', 'overlap']);
+const KEPT_ALIVE_TABS = new Set<NavKey>(['playlists', 'history', 'friend-stats']);
 
 function AppShell() {
   const {
     activeTab,
     focusedContextUri,
     focusedFriendUri,
+    friendTab,
     jamLink,
     thingUri,
     searchText,
@@ -320,7 +319,7 @@ function AppShell() {
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [timeframe, setTimeframe] = useState<TimeframeKey>(DEFAULT_TIMEFRAME);
   const [refreshTick, setRefreshTick] = useState(0);
-  const [statsScope, setStatsScope] = useState<StatsScope>('me');
+  const [statsUsers, setStatsUsers] = useState<string[]>([]);
   const [visitedTabs, setVisitedTabs] = useState<Set<NavKey>>(() =>
     KEPT_ALIVE_TABS.has(activeTab) ? new Set([activeTab]) : new Set(),
   );
@@ -394,9 +393,9 @@ function AppShell() {
     [uncoverPage, routeToPlaylist],
   );
   const navigateFriend = useCallback(
-    (friendUri: string | null) => {
+    (friendUri: string | null, tab?: ProfileTab) => {
       uncoverPage();
-      routeToFriend(friendUri);
+      routeToFriend(friendUri, tab);
     },
     [uncoverPage, routeToFriend],
   );
@@ -667,14 +666,16 @@ function AppShell() {
   const section = sectionOf(activeTab);
   const sectionKey = section?.key ?? null;
 
-  // A section reopens on the page last used in it.
+  // Remember the last Library page across visits.
   const lastTabRef = useRef<Partial<Record<SectionKey, NavKey>>>({});
   useEffect(() => {
     if (sectionKey) lastTabRef.current[sectionKey] = activeTab;
   }, [sectionKey, activeTab]);
 
-  // Library and You each have their own filters; an open panel does not follow to the other one.
-  useEffect(() => setFiltersOpen(false), [sectionKey]);
+  const isGroupStats = activeTab === 'friend-stats';
+  const hasFilterPopover = isGroupStats || activeTab === 'playlists' || activeTab === 'history';
+  const hasFilters = hasFilterPopover || activeTab === 'overlap';
+  useEffect(() => setFiltersOpen(false), [activeTab]);
 
   const handleNavigateTab = useCallback(
     (tab: NavKey) => {
@@ -714,17 +715,11 @@ function AppShell() {
     });
   }, []);
 
-  const handleSetStatsScope = useCallback((next: StatsScope) => {
-    startTransition(() => {
-      setStatsScope(next);
-    });
-  }, []);
-
   const handleSelectSection = useCallback(
     (key: SectionKey) => {
       const target = SECTIONS.find((s) => s.key === key)!;
-      // Friends always opens with everyone: that is where one sees who plays.
-      const last = key === 'friends' ? undefined : lastTabRef.current[key];
+      // Only Library reopens its last page. Your picture always opens Overview.
+      const last = key === 'library' ? lastTabRef.current[key] : undefined;
       handleNavigateTab(last ?? target.tabs[0].value);
     },
     [handleNavigateTab],
@@ -733,7 +728,7 @@ function AppShell() {
   const handlePreloadSection = useCallback((key: SectionKey) => {
     const target = SECTIONS.find((s) => s.key === key);
     if (!target) return;
-    const last = key === 'friends' ? undefined : lastTabRef.current[key];
+    const last = key === 'library' ? lastTabRef.current[key] : undefined;
     preloadRoute(last ?? target.tabs[0].value);
   }, []);
 
@@ -772,7 +767,7 @@ function AppShell() {
 
   // Keyboard shortcuts: Ctrl/Cmd+, opens settings and Ctrl/Cmd+K opens the palette; outside
   // text fields, "/" focuses search, "Shift+F" toggles fullscreen now-playing, and a bare "f"
-  // toggles the filters of Library or You.
+  // toggles the filters in Library and Friends.
   const isAsked = startScreenOpen || downloadOpen || jamInvite !== null || jamLink !== null;
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -820,8 +815,7 @@ function AppShell() {
       if (!isFiltersShortcut(event)) return;
       // Only these two sections have filters, and the fullscreen view and the lyrics cover them.
       if (nowPlayingOpen || lyricsPageOpen) return;
-      if (sectionKey !== 'library' && sectionKey !== 'you') return;
-      if (isLibraryKey(activeTab) || activeTab === 'podcasts') return;
+      if (!hasFilters) return;
       event.preventDefault();
       setFiltersOpen((prev) => !prev);
     };
@@ -840,8 +834,7 @@ function AppShell() {
     filtersOpen,
     nowPlayingOpen,
     lyricsPageOpen,
-    sectionKey,
-    activeTab,
+    hasFilters,
     toggleNowPlaying,
   ]);
 
@@ -1163,10 +1156,6 @@ function AppShell() {
     summaries: friendsLoaded ? friends : null,
   });
 
-  const statsUsers = useMemo(
-    () => scopeUsers(statsScope, selfUri),
-    [statsScope, selfUri],
-  );
   const libraryPeople = useMemo(
     () => selectedUsers.map((uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri),
     [selectedUsers, friendOptions],
@@ -1232,25 +1221,14 @@ function AppShell() {
   const handleOpenHome = useCallback(() => handleNavigateTab('home'), [handleNavigateTab]);
   const handleOpenFriends = useCallback(() => handleNavigateTab('profiles'), [handleNavigateTab]);
   const handleOpenLibrary = useCallback(() => handleNavigateTab('library'), [handleNavigateTab]);
-  const handleOpenStatsFromAccount = useCallback(() => {
-    handleSetStatsScope('me');
-    handleNavigateTab('overview');
-  }, [handleSetStatsScope, handleNavigateTab]);
-
   const handleCloseNowPlaying = useCallback(() => setNowPlayingOpen(false), []);
   const handleCloseFilters = useCallback(() => setFiltersOpen(false), []);
   const handleToggleFilters = useCallback(() => setFiltersOpen((prev) => !prev), []);
-  const handleResetLibraryFilters = useCallback(() => {
-    setSelectedUsers([]);
+  const setFilterUsers = isGroupStats ? setStatsUsers : setSelectedUsers;
+  const handleResetFilters = useCallback(() => {
+    setFilterUsers([]);
     handleSetTimeframe(DEFAULT_TIMEFRAME);
-  }, [handleSetTimeframe]);
-
-  const handleListenerPickerChange = useCallback(
-    (users: string[]) => {
-      handleSetStatsScope(scopeFromUsers(users, selfUri));
-    },
-    [handleSetStatsScope, selfUri],
-  );
+  }, [setFilterUsers, handleSetTimeframe]);
 
   const handleOpenPartyFromSettings = useCallback(() => {
     setSettingsOpen(false);
@@ -1273,13 +1251,22 @@ function AppShell() {
     }
   }, [jamLink, closeJamDoor, handleNavigateTab]);
 
+  // Old links and clicks on your own face in a list also show the personal tabs.
+  const profileTab = isProfileTab(activeTab)
+    ? activeTab
+    : sameUser(focusedFriendUri, selfUri) ? friendTab ?? 'overview' : null;
+  const personUri = profileTab ? selfUri : focusedFriendUri;
+  const onOwnProfile = profileTab !== null;
+  const selectedSection = onOwnProfile ? 'you' : tabBarSection(activeTab);
+  const openOwnProfile = useCallback(() => handleNavigateTab('overview'), [handleNavigateTab]);
+
   const accountBadge = useCallback(
-    (layout: SidebarLayout) => (
+    (layout: SidebarLayout | 'row') => (
       <AccountBadge
         profile={visibleAccountProfile}
         liveItem={selfLiveItem}
-        onOpenProfile={handleOpenFriend}
-        onOpenStats={handleOpenStatsFromAccount}
+        active={onOwnProfile}
+        onOpenProfile={openOwnProfile}
         onConnectSpotify={handleOpenConnectSpotify}
         onSignedOut={handleSignedOut}
         onOpenSettings={handleOpenAccountSettings}
@@ -1289,8 +1276,8 @@ function AppShell() {
     [
       visibleAccountProfile,
       selfLiveItem,
-      handleOpenFriend,
-      handleOpenStatsFromAccount,
+      onOwnProfile,
+      openOwnProfile,
       handleOpenConnectSpotify,
       handleSignedOut,
       handleOpenAccountSettings,
@@ -1332,7 +1319,7 @@ function AppShell() {
     <Sidebar
       layout={layout}
       activeTab={activeTab}
-      activeSection={sectionKey}
+      activeSection={onOwnProfile ? 'you' : sectionKey}
       thingUri={thingUri}
       liveCount={liveFriends.length}
       party={party}
@@ -1385,7 +1372,7 @@ function AppShell() {
   const topRow = () => (
     <TopRow
       activeTab={activeTab}
-      activeSection={tabBarSection(activeTab)}
+      activeSection={selectedSection}
       party={party}
       jamListeners={jamListeners}
       arrows={arrows}
@@ -1399,7 +1386,7 @@ function AppShell() {
           onOpenNotes={openWhatsNew}
         />
       }
-      account={accountBadge('strip')}
+      account={accountBadge('row')}
       onSelectSection={handleSelectSection}
       onNavigate={handleNavigateTab}
       onPreloadSection={handlePreloadSection}
@@ -1427,14 +1414,13 @@ function AppShell() {
   const page = (
     <>
       {/* The page of one friend is about them, like that of an artist. */}
-      {section && !focusedFriendUri && (
+      {section && !personUri && !onOwnProfile && (
         <SectionBar
           section={section}
           activeTab={activeTab}
           onTabChange={handleNavigateTab}
           onPreloadTab={handlePreloadTab}
           hiddenOnPhones={focusedContextUri != null}
-          hasShortControls={section.key === 'library' || section.key === 'home'}
         >
           {section.key === 'home' ? (
             <StartButtons
@@ -1444,35 +1430,21 @@ function AppShell() {
               onOpenJam={openJam}
               onOpenParty={openParty}
             />
-          ) : section.key === 'friends' ? (
-            activeTab === 'activity' && (
-              <TimeControl value={timeframe} onChange={handleSetTimeframe} />
-            )
+          ) : activeTab === 'activity' || activeTab === 'overlap' ? (
+            <TimeControl value={timeframe} onChange={handleSetTimeframe} />
           ) : isLibraryKey(activeTab) ? (
             <LibrarySort view={activeTab} />
-          ) : activeTab === 'podcasts' ? null : section.key === 'library' ? (
+          ) : hasFilterPopover ? (
             <LibraryFilterButton
               buttonRef={filtersButtonRef}
               open={filtersOpen}
               timeframe={timeframe}
-              people={libraryPeople}
+              besideTitle={isGroupStats}
+              people={isGroupStats ? statsPeople : libraryPeople}
               onToggle={handleToggleFilters}
-              onReset={handleResetLibraryFilters}
+              onReset={handleResetFilters}
             />
-          ) : (
-            <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
-              <ScopeControl
-                scope={statsScope}
-                hasSelf={selfUri != null}
-                people={statsPeople}
-                pickerRef={filtersButtonRef}
-                pickerOpen={filtersOpen}
-                onChange={handleSetStatsScope}
-                onTogglePicker={handleToggleFilters}
-              />
-              <TimeControl value={timeframe} onChange={handleSetTimeframe} />
-            </div>
-          )}
+          ) : null}
         </SectionBar>
       )}
 
@@ -1517,10 +1489,10 @@ function AppShell() {
         </Activity>
       )}
 
-      {visitedTabs.has('overview') && (
-        <Activity mode={activeTab === 'overview' ? 'visible' : 'hidden'}>
+      {visitedTabs.has('friend-stats') && (
+        <Activity mode={isGroupStats ? 'visible' : 'hidden'}>
           <PagePlace stepKey={stepKey}>
-            <ErrorBoundary variant="route" resetKey="overview">
+            <ErrorBoundary variant="route" resetKey="friend-stats">
               <Suspense fallback={ROUTE_FALLBACK}>
                 <OverviewTab
                   selectedUsers={statsUsers}
@@ -1528,24 +1500,6 @@ function AppShell() {
                   refreshTick={refreshTick}
                   avatarMap={avatarMap}
                   onSelectPlaylist={handleSelectPlaylist}
-                  onOpenFriend={handleOpenFriend}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </PagePlace>
-        </Activity>
-      )}
-
-      {visitedTabs.has('overlap') && (
-        <Activity mode={activeTab === 'overlap' ? 'visible' : 'hidden'}>
-          <PagePlace stepKey={stepKey}>
-            <ErrorBoundary variant="route" resetKey="overlap">
-              <Suspense fallback={ROUTE_FALLBACK}>
-                <OverlapTab
-                  selectedUsers={statsUsers}
-                  days={days}
-                  refreshTick={refreshTick}
-                  avatarMap={avatarMap}
                   onOpenFriend={handleOpenFriend}
                 />
               </Suspense>
@@ -1597,16 +1551,46 @@ function AppShell() {
         </PagePlace>
       )}
 
+      {activeTab === 'overlap' && (
+        <PagePlace stepKey={stepKey}>
+          <div className="@container/page">
+            <div className="px-5 pb-12 @min-[600px]/page:px-8">
+              <OverlapTab
+                key={selfUri}
+                personName={friends.find((f) => f.is_self)?.user_name || accountProfile?.display_name || accountProfile?.username || ''}
+                showFilters={filtersOpen}
+                onToggleFilters={handleToggleFilters}
+                days={days}
+                refreshTick={refreshTick}
+              />
+            </div>
+          </div>
+        </PagePlace>
+      )}
+
       {activeTab === 'activity' && (
         <PagePlace stepKey={stepKey}>
           <ActivityTab days={days} />
         </PagePlace>
       )}
 
-      {focusedFriendUri && (
-        <PagePlace key={focusedFriendUri} stepKey={stepKey}>
+      {onOwnProfile && !personUri && (
+        <div className="flex flex-1 items-center justify-center">
+          {friendsLoaded && (
+            <button type="button" className="cursor-pointer rounded-full bg-white px-5 py-3 text-sm font-semibold text-black" onClick={handleOpenConnectSpotify}>
+              Connect Spotify
+            </button>
+          )}
+        </div>
+      )}
+      {personUri && (
+        <PagePlace key={personUri} stepKey={stepKey}>
           <PersonTab
-            uri={focusedFriendUri}
+            uri={personUri}
+            profileTab={profileTab ?? friendTab ?? 'overview'}
+            onProfileTabChange={onOwnProfile ? handleNavigateTab : (tab) => navigateFriend(personUri, tab)}
+            onAllMatches={() => handleNavigateTab('overlap')}
+            onOpenTaste={(uri) => navigateFriend(uri, 'taste')}
             days={days}
             timeControl={personTimeControl}
             refreshTick={refreshTick}
@@ -1739,14 +1723,15 @@ function AppShell() {
 
             {!nowPlayingOpen && (
               <MobileTabBar
-                activeSection={tabBarSection(activeTab)}
+                profile={visibleAccountProfile}
+                activeSection={selectedSection}
                 liveCount={liveFriends.length}
                 onSelectSection={handleSelectSection}
                 onPreloadSection={handlePreloadSection}
               />
             )}
 
-            {filtersOpen && sectionKey === 'library' && (
+            {filtersOpen && hasFilterPopover && (
               <Suspense fallback={null}>
                 <FiltersPopover
                   open
@@ -1756,32 +1741,11 @@ function AppShell() {
                   timeframe={timeframe}
                   onTimeframeChange={handleSetTimeframe}
                   friends={friendOptions}
-                  selectedUsers={selectedUsers}
-                  onSelectedUsersChange={setSelectedUsers}
+                  selectedUsers={isGroupStats ? statsUsers : selectedUsers}
+                  onSelectedUsersChange={setFilterUsers}
                 />
               </Suspense>
             )}
-            <PopoverSurface
-              open={filtersOpen && sectionKey === 'you'}
-              onClose={handleCloseFilters}
-              anchorRef={filtersButtonRef}
-              align="start"
-              preferredWidth={340}
-              role="dialog"
-              aria-label="Choose people"
-              className="flex flex-col overflow-hidden"
-            >
-              {filtersOpen && sectionKey === 'you' && (
-                <Suspense fallback={null}>
-                  <ListenerPicker
-                    friends={friendOptions}
-                    selectedUsers={statsUsers}
-                    onChange={handleListenerPickerChange}
-                    onDone={handleCloseFilters}
-                  />
-                </Suspense>
-              )}
-            </PopoverSurface>
             {paletteOpen && !isAsked && (
               <CommandPalette
                 onClose={() => setPaletteOpen(false)}

@@ -1,13 +1,11 @@
 import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Activity,
-  ChartNoAxesColumn,
-  Clock,
-  Disc3,
-  Flame,
-  Sparkles,
-} from 'lucide-react';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { ChartNoAxesColumn, Sparkles } from 'lucide-react';
+import { TopArtists, TopTracks } from '@/components/friend/FriendListening';
+import { LoadError, SectionHeading, SkeletonRows } from '@/components/friend/parts';
+import { sameUser } from '@/components/friend/people';
+import { useScopedResource } from '@/components/friend/useScopedResource';
+import { useCoverAccent } from '@/lib/extractColor';
 import {
   Area,
   AreaChart,
@@ -31,7 +29,6 @@ import { RollingNumber } from '@/components/RollingNumber';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { buildApiUrl, isOverview, overviewUrl } from '@/lib/pageRequests';
 import { describeChange, playsChange } from '@/lib/periodChange';
-import { cachedResource, DEFAULT_STALE_TIME_MS, isResourceFresh, loadResource } from '@/lib/resourceCache';
 import { placesOfRecord } from '@/lib/songPlaces';
 import { spotifyHistoryShare } from '@/lib/spotifyHistory';
 import {
@@ -45,6 +42,7 @@ import {
 import {
   buildUsersParam,
   type AvatarMap,
+  type OverviewResponse,
   type PreviousPeriodSummary,
   type StatsSummary,
   type TopTrackStat,
@@ -116,9 +114,9 @@ const RhythmCharts = memo(function RhythmCharts({ stats }: { stats: StatsSummary
   }, [stats]);
 
   return (
-    <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-0">
+    <div className="grid grid-cols-1 gap-8 @min-[800px]/page:grid-cols-2 @min-[800px]/page:gap-0">
       {/* Hourly Area Chart */}
-      <div className="lg:pr-8">
+      <div className="@min-[800px]/page:pr-8">
         <div className="mb-3 flex items-center justify-between">
           <span className="text-[13px] font-medium text-white">
             Plays by hour
@@ -179,7 +177,7 @@ const RhythmCharts = memo(function RhythmCharts({ stats }: { stats: StatsSummary
       </div>
 
       {/* Weekday Bar Chart */}
-      <div className="lg:border-l lg:border-white/[0.07] lg:pl-8">
+      <div className="@min-[800px]/page:border-l @min-[800px]/page:border-white/[0.07] @min-[800px]/page:pl-8">
         <div className="mb-3 flex items-center justify-between">
           <span className="text-[13px] font-medium text-white">
             Plays by weekday
@@ -263,30 +261,12 @@ const ListeningRhythmSection = memo(function ListeningRhythmSection({
   stats: StatsSummary;
   days: number | null;
 }) {
-  const [rhythmMode, setRhythmMode] = useState<RhythmMode>('charts');
-
-  const heatmapSubtitle =
-    days === 7
-      ? 'Hourly listening density across the last 7 days'
-      : days === 30
-        ? 'Daily listening calendar across the last 30 days'
-        : days === 90
-          ? 'Contribution activity across the last 90 days'
-          : 'All-time daily listening activity';
+  const [rhythmMode, setRhythmMode] = useState<RhythmMode>('heatmap');
 
   return (
-    <section className="border-b border-white/[0.07] px-6 py-8 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-6">
-        <div>
-          <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-            Listening rhythm
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-            {rhythmMode === 'charts'
-              ? 'Hourly cadence and weekday volume in local time'
-              : heatmapSubtitle}
-          </p>
-        </div>
+    <section className="border-y border-white/[0.07] py-7">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
+        <SectionHeading title="Listening rhythm" />
 
         <div
           role="tablist"
@@ -330,89 +310,104 @@ const ListeningRhythmSection = memo(function ListeningRhythmSection({
   );
 });
 
+/** The group page owns its query. The personal page already has it for the portrait and Overview. */
 export const OverviewTab = memo(function OverviewTab(props: OverviewTabProps) {
-  const { selectedUsers, days } = props;
+  const { selectedUsers, days, refreshTick } = props;
   const users = buildUsersParam(selectedUsers);
-  const include_friends = selectedUsers.length === 1 ? 0 : null;
-  const url = buildApiUrl('/api/overview', { users, days, include_friends });
-  const previousUrl = days == null
-    ? null
-    : buildApiUrl('/api/overview', { users, days: days * 2, include_friends });
+  const overview = useScopedResource({
+    owner: users ?? 'everyone',
+    url: overviewUrl(users, days),
+    days,
+    refreshTick,
+    isValid: isOverview,
+  });
 
   return (
-    <OverviewContent
-      key={url}
-      {...props}
-      url={url}
-      fullUrl={overviewUrl(users, days)}
-      previousUrl={previousUrl}
-    />
+    <div className="px-5 pb-12 @min-[600px]/page:px-8">
+      <ListeningStats {...props} overview={overview} />
+    </div>
   );
 });
 
+interface ListeningStatsProps extends OverviewTabProps {
+  overview: ReturnType<typeof useScopedResource<OverviewResponse>>;
+  personal?: boolean;
+}
+
+export function ListeningStats({ overview, personal, ...props }: ListeningStatsProps) {
+  if (overview.failed) return <LoadError what="listening stats" onRetry={overview.retry} />;
+  if (!overview.data) return <SkeletonRows count={5} />;
+  const { stats, friends_summary } = overview.data;
+  if (!stats.total_plays || (personal && !friends_summary.some((f) => sameUser(f.user_uri, props.selectedUsers[0])))) {
+    return (
+      <EmptyState
+        icon={ChartNoAxesColumn}
+        title="No plays in this period"
+        description="Try a longer period or listen to music with bside open."
+      />
+    );
+  }
+  return (
+    <div aria-busy={overview.stale} className={cn('transition-opacity', overview.stale && 'opacity-60')}>
+      <OverviewContent
+        {...props}
+        days={overview.dataDays}
+        data={overview.data}
+        personal={personal}
+      />
+    </div>
+  );
+}
+
+function MostPlayed({ track }: { track: TopTrackStat }) {
+  const palette = useCoverAccent(track.cover_url, track.track_uri || track.track_name);
+  return (
+    <div className="flex min-w-0 items-center gap-[clamp(14px,2.4cqw,26px)]">
+      <PlayableCover
+        src={track.cover_url}
+        trackUri={track.track_uri}
+        trackName={track.track_name}
+        accentColor={palette.accent}
+        size="xl"
+        className="size-[clamp(84px,14cqw,152px)] shrink-0 shadow-xl"
+      />
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium" style={{ color: palette.accent }}>
+          Most played · {track.play_count.toLocaleString()} {track.play_count === 1 ? 'play' : 'plays'}
+        </p>
+        <TrackLink
+          track={track}
+          className="mt-1 line-clamp-2 max-w-full text-left font-display [overflow-wrap:anywhere] text-[clamp(20px,3.2cqw,36px)] leading-tight font-bold tracking-[-0.035em] text-white hover:underline"
+        />
+        <p className="mt-1 truncate text-[15px] text-[var(--ink-secondary)]">
+          <ArtistCredit name={track.artist_name} uri={track.artist_uri} />
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function OverviewContent({
-  selectedUsers,
-  days,
-  refreshTick,
-  avatarMap,
-  onSelectPlaylist,
-  onOpenFriend,
-  url,
-  fullUrl,
-  previousUrl,
-}: OverviewTabProps & {
-  url: string;
-  fullUrl: string;
-  previousUrl: string | null;
-}) {
-  // Friend pages can prefetch a full overview for the same listener. Its stats
-  // are interchangeable, but all single-listener network requests stay compact.
-  const [data, setData] = useState(() =>
-    cachedResource(url, isOverview) ?? cachedResource(fullUrl, isOverview),
-  );
-  const [prevData, setPrevData] = useState(() =>
-    previousUrl && data?.previous_period === undefined ? cachedResource(previousUrl, isOverview) : null,
-  );
-  const [loading, setLoading] = useState(!data);
-  const lastRefresh = useRef(refreshTick);
+  selectedUsers, days, refreshTick, avatarMap, onSelectPlaylist, onOpenFriend, personal, data,
+}: Omit<ListeningStatsProps, 'overview'> & { data: OverviewResponse }) {
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const staleTimeMs = refreshTick > lastRefresh.current ? 0 : DEFAULT_STALE_TIME_MS;
-    lastRefresh.current = refreshTick;
-
-    async function load() {
-      const prefetched = url !== fullUrl && staleTimeMs > 0 &&
-        !isResourceFresh(url) && isResourceFresh(fullUrl)
-        ? cachedResource(fullUrl, isOverview)
-        : null;
-      const current = prefetched ?? await loadResource(url, isOverview, signal, { staleTimeMs });
-      if (signal.aborted) return;
-      setData(current);
-      setLoading(false);
-      // Older servers omit previous_period. An explicit null means no comparison.
-      if (previousUrl && current.previous_period === undefined) {
-        const previous = await loadResource(previousUrl, isOverview, signal, { staleTimeMs });
-        if (!signal.aborted) setPrevData(previous);
-      }
-    }
-
-    void load().catch(() => {
-      if (!signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [url, fullUrl, previousUrl, refreshTick]);
-
-  const stats = data?.stats;
+  const stats = data.stats;
+  const users = buildUsersParam(selectedUsers);
+  // Only older servers need a separate request for the previous period.
+  const previous = useScopedResource({
+    owner: users ?? 'everyone',
+    url: buildApiUrl('/api/overview', { users, days: days == null ? null : days * 2, include_friends: 0 }),
+    enabled: days != null && data.previous_period === undefined,
+    isValid: isOverview,
+    refreshTick,
+  });
 
   const trackCoverLookup = useMemo(() => {
     const map = new Map<
       string,
       { coverUrl: string | null; spotifyUrl: string; trackUri: string }
     >();
-    for (const listen of data?.recent_listens ?? []) {
+    for (const listen of data.recent_listens) {
       const key = `${listen.artist_name.toLowerCase()}||${listen.track_name.toLowerCase()}`;
       if (!map.has(key)) {
         map.set(key, {
@@ -423,17 +418,16 @@ function OverviewContent({
       }
     }
     return map;
-  }, [data?.recent_listens]);
+  }, [data.recent_listens]);
 
   const topTracks = useMemo<TopTrackStat[]>(() => {
-    if (!stats) return [];
     if (stats.top_tracks_detailed && stats.top_tracks_detailed.length > 0) {
       return stats.top_tracks_detailed;
     }
     return stats.top_tracks.map(([artist, track, plays]) => {
       const match = trackCoverLookup.get(`${artist.toLowerCase()}||${track.toLowerCase()}`);
       return {
-        track_uri: '',
+        track_uri: match?.trackUri ?? '',
         track_name: track,
         artist_name: artist,
         cover_url: match?.coverUrl ?? null,
@@ -448,75 +442,26 @@ function OverviewContent({
     () =>
       onePerson
         ? []
-        : (data?.friends_summary ?? []).filter((f) =>
+        : data.friends_summary.filter((f) =>
             matchesSelectedUsers(selectedUsers, f.user_uri, f.user_name),
           ),
-    [onePerson, data?.friends_summary, selectedUsers],
+    [onePerson, data.friends_summary, selectedUsers],
   );
   const recentListens = useMemo(
     () =>
-      (data?.recent_listens ?? []).filter((l) =>
+      data.recent_listens.filter((l) =>
         matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
       ),
-    [data?.recent_listens, selectedUsers],
+    [data.recent_listens, selectedUsers],
   );
-  const person = onePerson ? avatarMap[selectedUsers[0]] : undefined;
-  const whoListens = !person
-    ? 'People listen'
-    : person.isSelf
-      ? 'You listen'
-      : `${person.name} listens`;
-
-  if (loading && !stats) {
-    return (
-      <div className="w-full">
-        <div className="px-6 pt-1 pb-6 lg:px-8">
-          <div className="h-5 w-72 max-w-full rounded bg-white/[0.06]" />
-        </div>
-        <div className="px-6 lg:px-8">
-          <div className="grid grid-cols-2 border-y border-white/[0.08] divide-y divide-white/[0.07] lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="px-5 py-6 first:pl-0">
-                <div className="h-3 w-20 rounded bg-white/[0.05]" />
-                <div className="mt-4 h-8 w-24 rounded bg-white/[0.07]" />
-                <div className="mt-3 h-2.5 w-32 rounded bg-white/[0.04]" />
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="px-6 py-8 lg:px-8">
-          <div className="h-[240px] w-full rounded bg-white/[0.03]" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!stats || stats.total_plays === 0) {
-    return (
-      <div className="w-full">
-        <div className="px-6 py-8 lg:px-8">
-          <EmptyState
-            icon={ChartNoAxesColumn}
-            title={days == null || days >= 30 ? 'Your stats start here' : 'Nothing recorded in this period'}
-            description={
-              days == null || days >= 30
-                ? 'bside counts songs while it’s running. Play some music and the first numbers appear here.'
-                : 'bside counts songs while it’s running. A longer period may have more.'
-            }
-          />
-        </div>
-      </div>
-    );
-  }
-
-  const doubled = data.previous_period === undefined ? prevData?.stats : data.previous_period;
+  const doubled = data.previous_period === undefined
+    ? previous.stale ? null : previous.data?.stats
+    : data.previous_period;
   const usualHours = findUsualHours(stats.hourly);
   const historyShare = spotifyHistoryShare(stats);
 
   const judgedPlays = stats.skipped_plays + stats.completed_plays;
   const completionRate = judgedPlays > 0 ? (stats.completed_plays / judgedPlays) * 100 : null;
-  const maxTopTrack = topTracks[0]?.play_count ?? 1;
-  const maxTopArtist = stats.top_artists[0]?.[1] ?? 1;
   const maxContext = stats.context_breakdown[0]?.[1] ?? 1;
   const playsWithSource = stats.context_breakdown.reduce((sum, [, plays]) => sum + plays, 0);
   const maxDecade = stats.release_decades[0]?.[1] ?? 1;
@@ -526,260 +471,65 @@ function OverviewContent({
     (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
     null;
 
-  const kpiItems: {
-    id: string;
-    label: string;
-    value: string | number;
-    subtext: string;
-    tooltip: string;
-    icon: typeof Activity;
-  }[] = [
-    {
-      id: 'plays',
-      label: 'Total plays',
-      value: stats.total_plays,
-      subtext: [
-        `${stats.active_days} active ${stats.active_days === 1 ? 'day' : 'days'}`,
-        stats.session_count > 0 && `${stats.session_count.toLocaleString()} sessions`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      tooltip:
-        'Tracks played in the selected time window and listener filter. Skipped tracks are not counted.',
-      icon: Activity,
-    },
-    {
-      id: 'time',
-      label: 'Listening time',
-      value: formatTotalTime(stats.total_listened_ms),
-      subtext: stats.avg_session_ms
-        ? `Avg session ${formatTotalTime(stats.avg_session_ms)} · ${formatMinutesTotal(stats.total_listened_ms)}`
-        : `${formatMinutesTotal(stats.total_listened_ms)} total`,
-      tooltip: 'Estimated total playback time based on actual listened duration per play.',
-      icon: Clock,
-    },
-    {
-      id: 'tracks',
-      label: 'Unique tracks',
-      value: stats.unique_tracks,
-      subtext:
-        `${stats.unique_artists.toLocaleString()} artists`,
-      tooltip:
-        'How many different tracks and artists were played.',
-      icon: Disc3,
-    },
-    {
-      id: 'completion',
-      label: completionRate != null ? 'Completion & streak' : 'Listening streak',
-      value:
-        completionRate != null
-          ? `${completionRate.toFixed(0)}%`
-          : `${stats.current_streak_days}d`,
-      subtext:
-        completionRate != null
-          ? `${stats.current_streak_days}d streak · Best ${stats.longest_streak_days}d · ${stats.skipped_plays} skipped`
-          : `Best streak ${stats.longest_streak_days}d`,
-      tooltip:
-        'Share of judged plays listened to completion (excluding mid-track pauses), paired with consecutive active days.',
-      icon: Flame,
-    },
+  const details = [
+    ['Active days', stats.active_days.toLocaleString()],
+    ['Sessions', stats.session_count.toLocaleString()],
+    ['Average session', stats.avg_session_ms ? formatTotalTime(stats.avg_session_ms) : null],
+    ['Current streak', `${stats.current_streak_days}d`],
+    ['Best streak', `${stats.longest_streak_days}d`],
+    ['Completed', completionRate != null ? `${completionRate.toFixed(0)}%` : null],
+    ['Skipped', stats.skipped_plays.toLocaleString()],
   ];
-
   return (
     <div className="w-full">
-      <p className="max-w-[60ch] px-6 pt-1 pb-6 text-[18px] leading-relaxed text-[var(--ink-secondary)] lg:px-8">
-        <span className="font-semibold text-white tabular-nums">
-          {stats.total_plays.toLocaleString()} {stats.total_plays === 1 ? 'play' : 'plays'}
-        </span>{' '}
-        {formatPeriod(days, stats.first_played_ms)}
-        {historyShare && `, ${historyShare}`}
-        {days != null && doubled && (
-          <PeriodChange stats={stats} doubled={doubled} days={days} />
-        )}
-        .
-        {usualHours && ` ${whoListens} mostly ${formatUsualHours(usualHours)}.`}
-      </p>
-
-      {/* Hairline KPI Strip — Zero Card Boxes */}
-      <section className="px-6 lg:px-8">
-        <div className="grid grid-cols-2 border-y border-white/[0.08] divide-y divide-white/[0.07] lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
-          {kpiItems.map((item, index) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.id}
-                className={cn(
-                  'flex flex-col justify-between py-6',
-                  index % 2 === 0 ? 'pr-5' : 'pl-5',
-                  'lg:px-6 lg:first:pl-0 lg:last:pr-0',
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[13px] font-medium text-[var(--ink-secondary)]">
-                      {item.label}
-                    </span>
-                    <InfoTooltip iconOnly content={item.tooltip} />
-                  </div>
-                  <Icon className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                </div>
-
-                <div className="mt-3.5 text-[26px] font-semibold whitespace-nowrap sm:text-[32px] leading-none tracking-[-0.03em] text-white tabular-nums">
-                  <RollingNumber value={item.value} />
-                </div>
-
-                <p className="mt-2.5 text-[13px] text-[var(--ink-secondary)] tabular-nums">
-                  {item.subtext}
-                </p>
-              </div>
-            );
-          })}
+      <section className="grid items-center gap-x-10 gap-y-5 pt-1 pb-8 @min-[700px]/page:grid-cols-2">
+        <div>
+          <p className="text-[14px] text-[var(--ink-secondary)]">
+            Listening time {formatPeriod(days, stats.first_played_ms)}
+          </p>
+          <p
+            className="mt-1 font-display text-[clamp(38px,6.3cqw,74px)] leading-[1.1] font-bold tracking-[-0.055em] text-white"
+            title={formatMinutesTotal(stats.total_listened_ms)}
+          >
+            <RollingNumber value={formatTotalTime(stats.total_listened_ms)} />
+          </p>
+          <p className="mt-3 text-[15px] leading-relaxed text-[var(--ink-secondary)]">
+            <span className="font-semibold text-white">{stats.total_plays.toLocaleString()} {stats.total_plays === 1 ? 'play' : 'plays'}</span>
+            {historyShare && `, ${historyShare}`}
+            {days != null && doubled && <PeriodChange stats={stats} doubled={doubled} days={days} />}
+          </p>
+          <p className="text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+            {stats.unique_tracks.toLocaleString()} {stats.unique_tracks === 1 ? 'track' : 'tracks'} by{' '}
+            {stats.unique_artists.toLocaleString()} {stats.unique_artists === 1 ? 'artist' : 'artists'}
+          </p>
         </div>
+        {topTracks[0] && <MostPlayed track={topTracks[0]} />}
       </section>
 
-      {/* Listening Rhythm & Heatmap — Painted directly on #09090b */}
+      <div className="grid min-w-0 grid-cols-1 gap-x-12 gap-y-7 pb-8 @min-[850px]/page:grid-cols-2">
+        <TopTracks tracks={topTracks} accentColor="var(--accent-ember)" />
+        <TopArtists stats={stats} />
+      </div>
       <ListeningRhythmSection stats={stats} days={days} />
-
-      {/* Top Tracks & Top Artists — 2-col Full-Width Borderless Ranked Lists */}
-      <section
-        className="grid grid-cols-1 gap-10 border-b border-white/[0.07] px-6 py-8 lg:grid-cols-2 lg:px-8"
-        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 680px' }}
-      >
-        {/* Top Tracks */}
-        <div className="flex flex-col">
-          <div className="pb-4">
-            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-              Top tracks
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Most played songs in the selected timeframe
-            </p>
-          </div>
-
-          <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-            {topTracks.length === 0 ? (
-              <p className="py-8 text-xs text-[var(--ink-muted)]">No tracks yet.</p>
-            ) : (
-              topTracks.map((track, idx) => {
-                const pct = Math.max(4, (track.play_count / maxTopTrack) * 100);
-                const rowKey =
-                  track.track_uri || `${track.artist_name}-${track.track_name}-${idx}`;
-
-                return (
-                  <div
-                    key={rowKey}
-                    onContextMenu={(e) =>
-                      openTrackMenu(e, {
-                        trackUri: track.track_uri || undefined,
-                        trackName: track.track_name,
-                        artistNames: track.artist_name,
-                        coverUrl: track.cover_url,
-                        spotifyUrl: track.spotify_url || undefined,
-                      })
-                    }
-                    className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <PlayableCover
-                          disableCrossfade
-                          src={track.cover_url}
-                          trackUri={track.track_uri || undefined}
-                          trackName={track.track_name}
-                          size="sm"
-                          hoverZoom
-                        />
-                        <div className="min-w-0">
-                          <TrackLink track={track} className="block max-w-full cursor-pointer truncate text-[13px] font-medium text-white hover:underline" />
-                          <div className="truncate text-xs text-[var(--ink-secondary)]">
-                            <ArtistCredit name={track.artist_name} uri={track.artist_uri} />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        {track.track_uri && (
-                          <RowSaveButton
-        song={{
-          uri: track.track_uri,
-          name: track.track_name,
-          artistNames: track.artist_name,
-          coverUrl: track.cover_url,
-        }}
-      />
-                        )}
-                        <span className="min-w-7 text-right text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                          {track.play_count.toLocaleString()}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-2 ml-8 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
-                      <div
-                        style={{ width: `${pct}%` }}
-                        className="h-full rounded-full bg-[var(--accent-ember)]/85"
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Top Artists */}
-        <div className="flex flex-col">
-          <div className="pb-4">
-            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-              Top artists
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Highest rotation artists across listens
-            </p>
-          </div>
-
-          <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-            {stats.top_artists.length === 0 ? (
-              <p className="py-8 text-xs text-[var(--ink-muted)]">No artists yet.</p>
-            ) : (
-              stats.top_artists.map(([artist, plays], idx) => {
-                const pct = Math.max(4, (plays / maxTopArtist) * 100);
-                return (
-                  <div key={artist} className="group -mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span className="truncate text-[13px] font-medium text-white">
-                          <ArtistCredit name={artist} uri={stats.artist_links?.[artist]?.uri} />
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                        {plays.toLocaleString()}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 ml-8 h-[3px] overflow-hidden rounded-full bg-white/[0.05]">
-                      <div
-                        style={{ width: `${pct}%` }}
-                        className="h-full rounded-full bg-[var(--accent-ember)]/75"
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </section>
+      <div className="border-b border-white/[0.07] py-7">
+        {usualHours && (
+          <p className="mb-5 text-[16px] font-medium text-white">
+            {personal ? 'You listen mostly' : 'Most plays are'} {formatUsualHours(usualHours)}.
+          </p>
+        )}
+        <dl className="flex flex-wrap gap-x-[clamp(24px,4cqw,64px)] gap-y-5">
+          {details.map(([label, value]) => value && (
+            <div key={label}>
+              <dt className="text-[13px] text-[var(--ink-secondary)]">{label}</dt>
+              <dd className="mt-1 text-[20px] font-semibold tracking-tight text-white tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
 
       {/* Listening Sources & Release Decades */}
       <section
-        className="grid grid-cols-1 gap-10 border-b border-white/[0.07] px-6 py-8 lg:grid-cols-2 lg:px-8"
+        className="grid grid-cols-1 gap-10 border-b border-white/[0.07] py-8 @min-[800px]/page:grid-cols-2"
         style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 340px' }}
       >
         <div>
@@ -887,9 +637,9 @@ function OverviewContent({
       </section>
 
       {/* Listeners & Recent Listens */}
-      {(friendsSummary.length > 0 || recentListens.length > 0) && (
+      {!personal && (friendsSummary.length > 0 || recentListens.length > 0) && (
         <section
-          className="grid grid-cols-1 gap-10 px-6 py-8 lg:grid-cols-2 lg:px-8"
+          className={cn('grid gap-10 py-8', friendsSummary.length > 0 && '@min-[850px]/page:grid-cols-2')}
           style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 560px' }}
         >
           {friendsSummary.length > 0 && (
@@ -1053,13 +803,13 @@ function OverviewContent({
 
                       <div className="flex shrink-0 items-center gap-3">
                         <RowSaveButton
-        song={{
-          uri: listen.track_uri,
-          name: listen.track_name,
-          artistNames: listen.artist_name,
-          coverUrl: listen.cover_url,
-        }}
-      />
+                          song={{
+                            uri: listen.track_uri,
+                            name: listen.track_name,
+                            artistNames: listen.artist_name,
+                            coverUrl: listen.cover_url,
+                          }}
+                        />
                         <span className="min-w-[60px] text-right text-[12px] tabular-nums text-[var(--ink-muted)]">
                           {formatRelativeTime(listen.played_at_ms)}
                         </span>

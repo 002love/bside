@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { FriendPage, type FriendTab } from '@/components/friend/FriendPage';
+import type { ProfileTab } from '@/hooks/useAppRouter';
+import { FriendPage } from '@/components/friend/FriendPage';
 import {
   buildPeople,
   findPerson,
@@ -19,6 +20,11 @@ import type { AvatarMap, LiveSnapshot, PublicProfile, StoredProfile } from '@/ty
 
 export interface PersonTabProps {
   uri: string;
+  /** The current page of the profile, when controlled by the app router. */
+  profileTab?: ProfileTab | null;
+  onAllMatches?: () => void;
+  onOpenTaste?: (uri: string) => void;
+  onProfileTabChange?: (tab: ProfileTab) => void;
   days: number | null;
   /** The period, at the end of the row with the pages about the person. */
   timeControl?: ReactNode;
@@ -55,13 +61,15 @@ function isPublicProfile(value: unknown): value is PublicProfile {
 /** The page of one person. */
 export function PersonTab({
   uri,
+  profileTab,
+  onProfileTabChange,
   refreshTick,
   avatarMap,
   liveSnapshot,
   selfUri,
   ...page
 }: PersonTabProps) {
-  const [tab, setTab] = useState<FriendTab>('overview');
+  const [tab, setTab] = useState<ProfileTab>('overview');
   const profiles = useScopedResource({
     owner: 'circle',
     url: PROFILES_URL,
@@ -127,10 +135,16 @@ export function PersonTab({
     <motion.div
       key={person.uri}
       {...APPEAR}
-      style={{
-        background: `linear-gradient(180deg, ${portrait.wash} 0px, ${portrait.washMid} 155px, transparent 380px)`,
-      }}
+      className="relative isolate"
     >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 -z-10 h-[184px] w-full max-w-[600px] sm:h-[340px]"
+        style={{
+          background: `radial-gradient(ellipse 85% 68% at 15% 30%, ${portrait.wash}, ${portrait.washMid} 57%, transparent)`,
+          maskImage: 'linear-gradient(transparent, rgba(0,0,0,0.78) 18%, black 31%)',
+        }}
+      />
       <ThingPage>
         {!person.profile && remote.failed && (
           <LoadError what="this Spotify profile" onRetry={remote.retry} />
@@ -138,8 +152,8 @@ export function PersonTab({
         <FriendPage
           person={person}
           self={self}
-          tab={tab}
-          onTabChange={setTab}
+          tab={profileTab ?? tab}
+          onTabChange={profileTab && onProfileTabChange ? onProfileTabChange : setTab}
           personPalette={portrait}
           heroPalette={palette}
           refreshTick={refreshTick}

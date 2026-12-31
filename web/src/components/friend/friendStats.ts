@@ -2,6 +2,10 @@ import { sameUser } from '@/components/friend/people';
 import { formatContextLabel, isSingleTrackContext } from '@/lib/utils';
 import type { FriendPairOverlap } from '@/types/api';
 
+export function genrePercent(share: number) {
+  return share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`;
+}
+
 export interface UsualHours {
   /** First hour of the window, 0-23. */
   start: number;
@@ -132,17 +136,22 @@ function hasName(person: PairPerson, name: string): boolean {
   return person.names.some((candidate) => sameUser(candidate, name));
 }
 
-/**
- * Finds your pair with a friend in an overlap report. Pairs only carry display names, ordered
- * by name and then by URI, so names decide first and that ordering settles the rest (same
- * names, or a rename we have not seen yet).
- */
+/** Older reports only carry display names, ordered by name and then by URI. */
 export function findFriendPair(
   pairs: readonly FriendPairOverlap[],
   self: PairPerson,
   friend: PairPerson,
 ): FriendPairMatch | null {
   for (const pair of pairs) {
+    if (pair.friend_a_uri && pair.friend_b_uri) {
+      if (sameUser(self.uri, pair.friend_a_uri) && sameUser(friend.uri, pair.friend_b_uri)) {
+        return { pair, selfSide: 'a' };
+      }
+      if (sameUser(self.uri, pair.friend_b_uri) && sameUser(friend.uri, pair.friend_a_uri)) {
+        return { pair, selfSide: 'b' };
+      }
+      continue;
+    }
     const selfIsA = hasName(self, pair.friend_a) && hasName(friend, pair.friend_b);
     const selfIsB = hasName(self, pair.friend_b) && hasName(friend, pair.friend_a);
     if (selfIsA && selfIsB) {
@@ -156,6 +165,7 @@ export function findFriendPair(
   // Only a lone pair is certain to be this one.
   if (pairs.length !== 1) return null;
   const [pair] = pairs;
+  if (pair.friend_a_uri && pair.friend_b_uri) return null;
   if (hasName(self, pair.friend_a) || hasName(friend, pair.friend_b)) {
     return { pair, selfSide: 'a' };
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SECTIONS, isRoomPage, sectionOf, tabBarSection } from './sections';
+import { DESKTOP_SECTIONS, SECTIONS, isRoomPage, sectionOf, tabBarSection } from './sections';
 
 describe('sectionOf', () => {
   it('puts every page in the section that lists it', () => {
@@ -7,7 +7,7 @@ describe('sectionOf', () => {
       for (const tab of section.tabs) expect(sectionOf(tab.value)?.key).toBe(section.key);
     }
     expect(sectionOf('history')?.key).toBe('library');
-    expect(sectionOf('overlap')?.key).toBe('you');
+    expect(sectionOf('overlap')?.key).toBe('friends');
   });
 
   it('has no section for pages opened from Home or the player', () => {
@@ -21,13 +21,22 @@ describe('sectionOf', () => {
     }
     expect(sectionOf('album')).toBeNull();
     expect(tabBarSection('search')).toBeNull();
-    expect(tabBarSection('overlap')).toBe('you');
+    expect(tabBarSection('overlap')).toBe('friends');
   });
 
   it('knows the pages that fill the whole room', () => {
     expect(isRoomPage('jam')).toBe(true);
     expect(isRoomPage('party')).toBe(true);
     expect(isRoomPage('profiles')).toBe(false);
+  });
+
+  it('keeps You in the mobile bar only, separate from the group statistics', () => {
+    expect(DESKTOP_SECTIONS.map((section) => section.key)).toEqual(['home', 'friends', 'library']);
+    expect(SECTIONS.map((section) => section.key)).toEqual(['home', 'friends', 'library', 'you']);
+    expect(tabBarSection('friend-stats')).toBe('friends');
+    for (const tab of ['overview', 'listening', 'taste', 'connections'] as const) {
+      expect(tabBarSection(tab)).toBe('you');
+    }
   });
 
   it('lists each page once', () => {

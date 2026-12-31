@@ -7,6 +7,7 @@ import type { TimeframeKey } from '@/types/api';
 export interface LibraryFilterButtonProps {
   buttonRef: RefObject<HTMLButtonElement | null>;
   open: boolean;
+  besideTitle?: boolean;
   timeframe: TimeframeKey;
   /** Names of the people the library is limited to; empty means everyone. */
   people: string[];
@@ -18,6 +19,7 @@ export interface LibraryFilterButtonProps {
 export function LibraryFilterButton({
   buttonRef,
   open,
+  besideTitle,
   timeframe,
   people,
   onToggle,
@@ -27,7 +29,7 @@ export function LibraryFilterButton({
   const changed = people.length > 0 || timeframe !== DEFAULT_TIMEFRAME;
 
   return (
-    <div className="flex min-w-0 items-center max-sm:w-full">
+    <div className={cn('flex min-w-0 items-center', besideTitle ? 'max-sm:max-w-[calc(100%-8rem)]' : 'max-sm:w-full')}>
       <button
         ref={buttonRef}
         type="button"
@@ -41,8 +43,11 @@ export function LibraryFilterButton({
         )}
       >
         <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate">
-          {describePeople(people)} · {period}
+        <span className={cn('min-w-0 truncate', besideTitle && 'max-sm:text-[13px]')}>
+          <span className={cn(besideTitle && !people.length && 'max-[365px]:sr-only')}>
+            {describePeople(people)} ·{' '}
+          </span>
+          {period}
         </span>
       </button>
       {changed && (

@@ -288,7 +288,7 @@ function SevenDayHeatmap({ stats }: { stats: StatsSummary }) {
   }, [stats]);
 
   return (
-    <div className="grid grid-cols-1 gap-8 xl:grid-cols-[auto_1fr] xl:items-start">
+    <div className="grid grid-cols-1 gap-8 @min-[1040px]/page:grid-cols-[auto_1fr] @min-[1040px]/page:items-start">
       {/* Compact fixed-proportion 7×24 grid (never stretches on ultrawide) */}
       <div className="min-w-0">
         <div className="mb-3 flex items-center justify-between gap-4">
@@ -336,7 +336,7 @@ function SevenDayHeatmap({ stats }: { stats: StatsSummary }) {
       </div>
 
       {/* Hairline-separated 7-day summary */}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/[0.07] pt-5 sm:grid-cols-4 xl:grid-cols-1 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-8">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/[0.07] pt-5 sm:grid-cols-4 @min-[1040px]/page:grid-cols-1 @min-[1040px]/page:border-t-0 @min-[1040px]/page:border-l @min-[1040px]/page:pt-0 @min-[1040px]/page:pl-8">
         <SummaryMetric
           label="Peak hour"
           value={peakHour.plays > 0 ? formatHourRange(peakHour.hour) : '—'}
@@ -447,7 +447,7 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
 
   const firstDay = cells.find((cell) => cell.inRange);
   return (
-    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,440px)_1fr] lg:items-start">
+    <div className="grid grid-cols-1 gap-8 @min-[800px]/page:grid-cols-[minmax(0,440px)_1fr] @min-[800px]/page:items-start">
       {/* Left: Mon–Sun Calendar Grid */}
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
@@ -523,7 +523,7 @@ function ThirtyDayHeatmap({ stats }: { stats: StatsSummary }) {
       </div>
 
       {/* Right: Hairline-separated 30-day breakdown panel */}
-      <div className="flex flex-col justify-between gap-6 border-t border-white/[0.07] pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
+      <div className="flex flex-col justify-between gap-6 border-t border-white/[0.07] pt-6 @min-[800px]/page:border-t-0 @min-[800px]/page:border-l @min-[800px]/page:pt-0 @min-[800px]/page:pl-8">
         <div className="grid grid-cols-2 gap-x-8 gap-y-5">
           <SummaryMetric
             label="Busiest day"
@@ -726,7 +726,7 @@ function NinetyDayHeatmap({ stats }: { stats: StatsSummary }) {
   }, [stats]);
 
   return (
-    <div className="grid grid-cols-1 gap-8 lg:grid-cols-[auto_1fr] lg:items-start">
+    <div className="grid grid-cols-1 gap-8 @min-[800px]/page:grid-cols-[auto_1fr] @min-[800px]/page:items-start">
       {/* Left: Contribution graph */}
       <div className="min-w-0">
         <div className="mb-3 flex items-center justify-between gap-4">
@@ -796,7 +796,7 @@ function NinetyDayHeatmap({ stats }: { stats: StatsSummary }) {
       </div>
 
       {/* Right: Hairline-separated 90-day summary column */}
-      <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/[0.07] pt-5 sm:grid-cols-4 lg:grid-cols-2 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/[0.07] pt-5 sm:grid-cols-4 @min-[800px]/page:grid-cols-2 @min-[800px]/page:border-t-0 @min-[800px]/page:border-l @min-[800px]/page:pt-0 @min-[800px]/page:pl-8">
         <SummaryMetric
           label="Busiest day"
           value={
@@ -908,7 +908,7 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
             {weeks.map((week) => (
               <div
                 key={week.key}
-                className="w-[12px] shrink-0 overflow-visible text-[11px] font-medium whitespace-nowrap text-[var(--ink-muted)] xl:w-[13px]"
+                className="w-[12px] shrink-0 overflow-visible text-[11px] font-medium whitespace-nowrap text-[var(--ink-muted)] @min-[1040px]/page:w-[13px]"
               >
                 {week.monthLabel ?? ''}
               </div>
@@ -921,7 +921,7 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
               {WEEKDAYS.map((day, rowIdx) => (
                 <div
                   key={day}
-                  className="flex h-[12px] items-center leading-none xl:h-[13px]"
+                  className="flex h-[12px] items-center leading-none @min-[1040px]/page:h-[13px]"
                 >
                   {rowIdx === 0 || rowIdx === 2 || rowIdx === 4 ? day : ''}
                 </div>
@@ -936,7 +936,7 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
                       return (
                         <div
                           key={day.iso}
-                          className="h-[12px] w-[12px] xl:h-[13px] xl:w-[13px]"
+                          className="h-[12px] w-[12px] @min-[1040px]/page:h-[13px] @min-[1040px]/page:w-[13px]"
                           aria-hidden="true"
                         />
                       );
@@ -945,7 +945,7 @@ function AllTimeHeatmap({ stats }: { stats: StatsSummary }) {
                       <div
                         key={day.iso}
                         {...cellAttributes(day.plays, day === firstDay, day.iso, undefined, day.listenedMs)}
-                        className="h-[12px] w-[12px] rounded-[2.5px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.25] hover:ring-white/30 xl:h-[13px] xl:w-[13px]"
+                        className="h-[12px] w-[12px] rounded-[2.5px] ring-1 ring-inset ring-white/[0.05] transition-transform duration-150 ease-out hover:z-10 hover:scale-[1.25] hover:ring-white/30 @min-[1040px]/page:h-[13px] @min-[1040px]/page:w-[13px]"
                         style={{
                           backgroundColor: heatCellColor(day.plays, maxPlays),
                         }}
