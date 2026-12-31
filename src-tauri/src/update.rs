@@ -13,6 +13,9 @@ use url::Url;
 
 use crate::{open_window_after_restart, restart, shutdown_server, stop_server, AppState};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// How long the page gets to show that the restart is coming.
 const RESTART_NOTICE: Duration = Duration::from_secs(1);
 
@@ -218,10 +221,16 @@ async fn install(app: &AppHandle, updates: &UpdateHub) -> Result<(), Failure> {
         .map_err(Error::from)?;
     }
     // Not on the main thread: the updater needs that one free to ask for a password.
-    tauri::async_runtime::spawn_blocking(move || update.install(package))
-        .await
-        .map_err(Error::from)?
-        .map_err(Failure::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        if macos::install(&package)? {
+            return Ok(());
+        }
+        update.install(package)
+    })
+    .await
+    .map_err(Error::from)?
+    .map_err(Failure::from)
 }
 
 /// The newest release and its package, which has the right signature.
