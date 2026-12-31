@@ -25,10 +25,13 @@ export function TilePlay({
   name,
   isPlaying,
   onPlay,
+  className,
 }: {
   name: string;
   isPlaying: boolean;
   onPlay: () => void;
+  /** For covers smaller than a tile. */
+  className?: string;
 }) {
   const label = `${isPlaying ? 'Pause' : 'Play'} ${name}`;
   const Icon = isPlaying ? PauseIcon : PlayIcon;
@@ -43,9 +46,10 @@ export function TilePlay({
         'translate-y-2 opacity-0 transition-[opacity,translate] duration-150 ease-out motion-reduce:translate-y-0 motion-reduce:transition-none',
         'group-hover/tile:pointer-events-auto group-hover/tile:translate-y-0 group-hover/tile:opacity-100',
         'focus-visible:translate-y-0 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-black focus-visible:outline-none',
+        className,
       )}
     >
-      <Icon className="size-6" />
+      <Icon className="size-1/2" />
     </button>
   );
 }

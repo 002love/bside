@@ -9,8 +9,15 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { fallbackPaletteForSeed } from '@/lib/extractColor';
 import type { StoredProfile } from '@/types/api';
 
+const player = vi.hoisted(() => ({
+  track: null as { uri: string } | null,
+  isPlaying: false,
+  isPaused: false,
+  play: vi.fn(),
+  togglePlay: vi.fn(),
+}));
 vi.mock('@/headless', () => ({
-  usePlayerState: () => ({ track: null, isPlaying: false, isPaused: false }),
+  usePlayerState: () => player,
   useListenAlongState: () => ({ isFollowing: () => false, toggle: vi.fn() }),
 }));
 vi.mock('@/components/library/edit/playlistActions', () => ({
@@ -75,6 +82,9 @@ const show = (who: FriendPerson, track: HeroTrack | null) =>
 
 beforeEach(() => {
   openPage.mockClear();
+  player.play.mockClear();
+  player.togglePlay.mockClear();
+  Object.assign(player, { track: null, isPlaying: false });
   vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
   box = document.createElement('div');
   document.body.append(box);
@@ -141,5 +151,28 @@ describe('FriendTop', () => {
     await show(person(null, null), { ...TRACK, playing: false });
     expect(box.querySelector('path[stroke-dashoffset]')).toBeNull();
     expect(box.textContent).not.toContain('/ 03:20');
+  });
+
+  it('treats the cover like a tile of Home: it opens the album and its corner plays', async () => {
+    const album = { uri: 'spotify:album:one', name: 'Born To Die' };
+    const track = { ...TRACK, places: { album, artists: [] } };
+    const press = (label: string) =>
+      act(async () => box.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!.click());
+
+    await show(person(null, null), track);
+    await press('Open Born To Die');
+    expect(openPage).toHaveBeenCalledWith('spotify:album:one');
+    expect(player.play).not.toHaveBeenCalled();
+    await press('Play Video Games');
+    expect(player.play).toHaveBeenCalledWith({ track_uri: 'spotify:track:one' });
+
+    Object.assign(player, { track: { uri: track.trackUri }, isPlaying: true });
+    await show(person(null, null), { ...track });
+    // Only "Playing now" has an equalizer, not the cover.
+    const pause = box.querySelector('button[aria-label="Pause Video Games"]')!;
+    expect(pause.parentElement!.children).toHaveLength(2);
+    expect(pause.className).toContain('opacity-0');
+    await press('Pause Video Games');
+    expect(player.togglePlay).toHaveBeenCalled();
   });
 });
