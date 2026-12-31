@@ -1,8 +1,9 @@
 import { putResource, sendChange } from '@/lib/resourceCache';
-import type { DjMood, DjMoodForm, DjTalk } from '@/types/dj';
+import type { DjMood, DjMoodForm, DjTalk, DjTalks, DjVoices } from '@/types/dj';
 
 export const DJ_URL = '/api/dj';
 export const DJ_IDEAS_URL = '/api/dj/ideas';
+export const DJ_VOICES_URL = '/api/dj/voices';
 
 /** As many letters as the server takes. */
 export const LONGEST_REQUEST = 300;
@@ -15,6 +16,9 @@ export const isDjTalk = (value: unknown): value is DjTalk => {
 
 export const isDjIdeas = (value: unknown): value is { ideas: string[] } =>
   Array.isArray((value as { ideas?: unknown } | null)?.ideas);
+
+export const isDjVoices = (value: unknown): value is DjVoices =>
+  Array.isArray((value as { languages?: unknown } | null)?.languages);
 
 /** Where the picture of a mood is. One that is not saved yet is its own address. */
 export const moodPictureUrl = (picture: string): string =>
@@ -50,6 +54,12 @@ export const clearDjTalk = (): Promise<DjTalk> => change('/api/dj/clear', {}, it
 export async function jumpDj(): Promise<void> {
   await sendChange('/api/dj/jump', {});
 }
+
+/** Makes the DJ somebody else, here and on the phone. */
+export const saveDjVoice = (id: string): Promise<DjTalk> => change('/api/dj/voice', { id }, itself);
+
+export const saveDjTalks = (talks: DjTalks): Promise<DjTalk> =>
+  change('/api/dj/talks', { talks }, itself);
 
 export async function saveMood(form: DjMoodForm): Promise<DjMood> {
   const answer = await change<{ mood: DjMood; dj: DjTalk }>(

@@ -1,8 +1,8 @@
 //! Spotify's DJ. It has the address of a playlist, but no songs in it: they come from a session that
-//! Spotify makes up for the account. The player needs the address of that session. With the
-//! playlist alone it only stops what is playing.
+//! Spotify makes up for the account. A plain start needs the session URL. A start with a
+//! prompt lets the list player resolve the playlist for that specific request instead.
 //!
-//! While it plays, one can tell the DJ what to play. The request goes to the player as a signal,
+//! The built-in player can start the playlist with a prompt attached. Once on, the DJ takes a signal,
 //! and the player gets a new session with the answer in it: first the DJ says what it understood,
 //! then a clip that announces the first song, then the songs, and a clip at the end.
 //!
@@ -21,7 +21,8 @@ use librespot_protocol::player::PlayerState;
 use protobuf::CodedOutputStream;
 use serde_json::{Value, json};
 
-use super::models::SPOTIFY_DJ_PLAYLIST_ID;
+use super::dj_settings::voice_name;
+use super::models::{SPOTIFY_DJ_PLAYLIST_ID, SPOTIFY_VOICE_CLIP_PREFIX};
 use super::play_history::{Value as Field, post_protobuf, read_fields};
 use super::playlists::get_json;
 use super::service::ServiceError;
@@ -64,6 +65,8 @@ pub struct DjNow {
     pub track_uid: Option<String>,
     /// Where the words for all of its songs stand.
     pub session_url: Option<String>,
+    /// Whose voice it is, e.g. `Casey`. Only known while it speaks.
+    pub voice: Option<String>,
 }
 
 /// A few songs that belong together, and what the DJ says around them.
@@ -131,21 +134,80 @@ fn blocks_of(session: &Value) -> Vec<DjBlock> {
     blocks
 }
 
-/// The command that tells the DJ what to play.
-pub(super) fn request_json(words: &str, now_ms: i64) -> Result<Value> {
-    let mut payload = Vec::new();
+fn message(write: impl FnOnce(&mut CodedOutputStream) -> protobuf::Result<()>) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
     {
-        // `PromptSignalPayload { user_prompt = 1, input_type = 2 }`.
-        let mut out = CodedOutputStream::vec(&mut payload);
-        out.write_string(1, words)?;
-        out.write_enum(2, TYPED)?;
+        let mut out = CodedOutputStream::vec(&mut bytes);
+        write(&mut out)?;
         out.flush()?;
     }
+    Ok(bytes)
+}
+
+fn prompt(words: &str) -> Result<String> {
+    let payload = message(|out| {
+        // PromptSignalPayload { user_prompt = 1, input_type = 2 }
+        out.write_string(1, words)?;
+        out.write_enum(2, TYPED)
+    })?;
+    Ok(forgiving_base64().encode(payload))
+}
+
+/// The list player consumes the prompt as part of Play, before it chooses a welcome.
+/// Connect carries spotify.playlist.proto.PlaylistPlayRequest in the context metadata.
+/// The older Esperanto PlaylistPlayRequest in librespot has a different wire layout.
+pub(super) fn start_request_json(words: &str, now_ms: i64) -> Result<Value> {
+    let uri = dj_uri();
+    let payload = prompt(words)?;
+    let signal = message(|out| {
+        out.write_string(1, REQUEST_SIGNAL)?;
+        out.write_string(3, &payload) // client_payload contains the base64 text
+    })?;
+    let options = message(|out| {
+        out.write_bool(3, true)?; // should_start
+        out.write_bool(5, false) // shuffle_list
+    })?;
+    let time = message(|out| out.write_int64(1, now_ms))?;
+    let logging = message(|out| out.write_bytes(1, &time))?;
+    let origin = message(|out| out.write_string(1, "endless"))?;
+    let request = message(|out| {
+        out.write_string(1, &uri)?;
+        out.write_bytes(2, &[])?; // playlist_query
+        out.write_bytes(4, &options)?;
+        out.write_bytes(5, &logging)?;
+        out.write_bytes(6, &origin)?;
+        out.write_enum(7, 1)?; // PLAYLIST_ESPERANTO
+        out.write_enum(9, 5)?; // LOCAL_PLAY
+        out.write_bytes(12, &signal) // raw_signal
+    })?;
+    Ok(json!({
+        "command": {
+            "endpoint": "play",
+            "context": {
+                "uri": uri,
+                "url": format!("context://{uri}"),
+                "is_loading": true,
+                "metadata": {
+                    "playlist_play_request": forgiving_base64().encode(request),
+                    "playlist_query": "",
+                    "initiated_from_list_play_esperanto": "true"
+                }
+            },
+            "play_origin": { "feature_identifier": "endless" },
+            "play_options": { "operation": "replace", "trigger": "immediately", "reason": "interactive" },
+            "options": {},
+            "logging_params": { "command_initiated_time": now_ms }
+        }
+    }))
+}
+
+/// The command that tells an already playing DJ what to play.
+pub(super) fn request_json(words: &str, now_ms: i64) -> Result<Value> {
     Ok(json!({
         "command": {
             "endpoint": "signal",
             "signal_id": REQUEST_SIGNAL,
-            "parameters": forgiving_base64().encode(payload),
+            "parameters": prompt(words)?,
             "logging_params": { "command_initiated_time": now_ms }
         }
     }))
@@ -211,6 +273,11 @@ pub(super) fn dj_now(state: &PlayerState) -> DjNow {
         .map(|track| track.uid.trim())
         .filter(|uid| !uid.is_empty())
         .map(str::to_string);
+    let voice = state
+        .track
+        .as_ref()
+        .filter(|track| track.uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX))
+        .and_then(|track| voice_name(track.metadata.get("artist_name")?));
     let clip = about("auxiliary_media").and_then(|clip| forgiving_base64().decode(clip.trim()).ok());
     DjNow {
         listens: is_heard && state.signals.iter().any(|signal| signal == REQUEST_SIGNAL),
@@ -223,6 +290,7 @@ pub(super) fn dj_now(state: &PlayerState) -> DjNow {
         has_jumped: clip.is_some_and(|clip| clip.windows(JUMP_CLIP.len()).any(|part| part == JUMP_CLIP)),
         track_uid,
         session_url: whole_session(&state.context_url),
+        voice,
     }
 }
 
@@ -263,6 +331,8 @@ fn forgiving_base64() -> GeneralPurpose {
 
 #[cfg(test)]
 mod tests {
+    use librespot_protocol::player::ProvidedTrack;
+    use protobuf::MessageField;
     use serde_json::json;
 
     use super::*;
@@ -294,6 +364,19 @@ mod tests {
         assert_ne!(now(&clips(speech)).clip, now(&clips("<speak>Later.</speak>")).clip);
         assert!(!now(&clips(speech)).has_jumped);
         assert!(now(&clips("<speak>Moving on.</speak>\x04DJ X*\x0enarration/jump2")).has_jumped);
+    }
+
+    #[test]
+    fn hears_whose_voice_it_is() {
+        let voice = |uri: &str, artist: &str| {
+            let mut track = ProvidedTrack { uri: uri.to_string(), ..Default::default() };
+            track.metadata.insert("artist_name".to_string(), artist.to_string());
+            let track = MessageField::some(track);
+            dj_now(&PlayerState { track, ..Default::default() }).voice
+        };
+        assert_eq!(voice("spotify:media:0000", "DJ Casey").as_deref(), Some("Casey"));
+        assert_eq!(voice("spotify:track:a", "DJ Casey"), None);
+        assert_eq!(dj_now(&PlayerState::default()).voice, None);
     }
 
     #[test]
@@ -335,6 +418,25 @@ mod tests {
             ]
         );
         assert_eq!(blocks_of(&json!({})), []);
+    }
+
+    #[test]
+    fn the_first_play_carries_the_prompt_in_the_list_request() {
+        let request = start_request_json("Ночной джаз", 1_790_000_000_000).unwrap();
+        let command = &request["command"];
+        assert_eq!(command["endpoint"], "play");
+        let context = &command["context"];
+        assert_eq!(context["url"], format!("context://{}", dj_uri()));
+        assert_eq!(context["is_loading"], true);
+        // Same layout as the working Connect command, with a fixed clock and UTF-8 prompt.
+        assert_eq!(
+            context["metadata"]["playlist_play_request"],
+            concat!(
+                "CidzcG90aWZ5OnBsYXlsaXN0OjM3aTlkUVpGMUVZa3Fkemo0OGR5WXESACIEGAEoACoJ",
+                "CgcIgNjBoow0MgkKB2VuZGxlc3M4AUgFYi4KBnByb21wdBokQ2hYUW5kQyswWWZRdmRD",
+                "KzBMa2cwTFRRdHRDdzBMY1FBZz09"
+            )
+        );
     }
 
     #[test]

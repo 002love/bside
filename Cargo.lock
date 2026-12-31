@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "bside"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -557,11 +557,12 @@ dependencies = [
 
 [[package]]
 name = "bside-desktop"
-version = "0.62.0"
+version = "0.63.0"
 dependencies = [
  "anyhow",
  "block2",
  "bside",
+ "flate2",
  "gdkwayland-sys",
  "gtk",
  "objc2",
@@ -573,6 +574,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rustix 1.1.6",
  "serde_json",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -581,6 +583,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "tokio",
  "url",
  "webkit2gtk",

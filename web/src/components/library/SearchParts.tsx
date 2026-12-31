@@ -5,7 +5,7 @@ import { SaveButton } from '@/components/library/edit/SaveButton';
 import { KeepButton } from '@/components/library/KeepButton';
 import { albumDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
-import { TileFaces } from '@/components/library/LibraryTileParts';
+import { LiveFaces } from '@/components/library/LibraryTileParts';
 import type { Glimpse } from '@/components/library/glimpse';
 import type { FriendMatch } from '@/components/library/SearchFriends';
 import { ThingArt } from '@/components/library/ThingArt';
@@ -127,7 +127,9 @@ function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
           imageUrl={imageUrl}
           className="h-[124px] w-[124px] @4xl:h-[196px] @4xl:w-[196px]"
         />
-        {!(hit.type === 'playlist' && hit.is_blend) && <TileFaces uri={hit.uri} />}
+        {!(hit.type === 'playlist' && hit.is_blend) && (
+          <LiveFaces uri={hit.uri} className="absolute right-2.5 bottom-2.5" />
+        )}
       </span>
       <div className="min-w-0 flex-1 @4xl:mt-4">
         {page ? (

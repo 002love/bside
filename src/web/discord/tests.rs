@@ -267,7 +267,7 @@ fn parses_remote_stream_events_for_discord_presence() {
     let snap = serde_json::to_string(&playing()).unwrap();
     buf.extend_from_slice(
         format!(
-            "event: player\ndata: {snap}\n\nevent: jam\ndata: {{\"role\":\"host\",\"sync\":\"in_sync\"}}\n\nevent: live\ndata: {{\"account_profile\":{{\"user_uri\":\"spotify:user:alice\"}}}}\n\n"
+            "event: player\ndata: {snap}\n\nevent: jam\ndata: {{\"role\":\"host\",\"sync\":\"in_sync\"}}\n\nevent: snapshot\ndata: {{\"account_profile\":{{\"user_uri\":\"spotify:user:alice\"}}}}\n\n"
         )
         .as_bytes(),
     );
@@ -286,4 +286,9 @@ fn parses_remote_stream_events_for_discord_presence() {
         &mut state
     ));
     assert!(!state.jam);
+    assert!(apply_remote_sse(
+        b"event: snapshot\ndata: {\"account_profile\":null}",
+        &mut state
+    ));
+    assert!(state.owner.is_none());
 }

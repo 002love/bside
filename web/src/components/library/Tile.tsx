@@ -10,7 +10,6 @@ import {
   TileCaption,
   TileFaces,
   TilePlay,
-  TileShade,
 } from '@/components/library/LibraryTileParts';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
 import {
@@ -77,12 +76,11 @@ const TileBody = memo(function TileBody({
             speaking={kind === 'dj' && isDjSpeaking}
             className="aspect-square w-full"
           />
-          <TileShade className={isRound ? 'rounded-full' : undefined} />
           {!playlist?.is_blend && <TileFaces uri={uri} />}
         </span>
         <TileCaption name={name} detail={detail} isPlaying={isPlayingThis} accent={accent} />
       </button>
-      <span className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-center justify-center">
+      <span className="pointer-events-none absolute inset-x-0 top-0 aspect-square">
         <TilePlay name={name} isPlaying={isPlayingThis} onPlay={handlePlay} />
       </span>
     </div>

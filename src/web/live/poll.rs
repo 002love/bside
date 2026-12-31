@@ -334,7 +334,7 @@ fn attach_own_observer(
         };
         let refresh_player = async {
             loop {
-                hub.refresh_player.notified().await;
+                hub.refresh_due().await;
                 // Give Connect time to settle, coalescing slider/Dealer bursts.
                 tokio::time::sleep(Duration::from_millis(450)).await;
                 refresh.notify_one();

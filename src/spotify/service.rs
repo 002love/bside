@@ -100,7 +100,7 @@ pub(super) async fn send_change(
 
 /// What cannot be seen or is locked cannot be changed either; the lists bside changes are on the
 /// screen, so "not found" would be the wrong word.
-fn refused_change(err: ServiceError) -> ServiceError {
+pub(super) fn refused_change(err: ServiceError) -> ServiceError {
     match err {
         ServiceError::NotFound | ServiceError::Refused(401 | 405 | 423) => ServiceError::NotAllowed,
         other => other,

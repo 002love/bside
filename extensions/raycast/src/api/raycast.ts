@@ -6,9 +6,10 @@ import {
   Toast,
 } from "@raycast/api";
 import { BsideClient, BsideError, type SessionStorage } from "./client";
+import { findDesktopPort, resolveServerUrl } from "./discover";
 
 export interface BsidePreferences {
-  serverUrl: string;
+  serverUrl?: string;
   apiToken?: string;
   dashboardPassword?: string;
 }
@@ -26,10 +27,22 @@ const raycastSessionStorage: SessionStorage = {
   },
 };
 
+// Views ask on every render, so one answer serves a few seconds.
+let found: { url: string; at: number } | null = null;
+
+function serverUrl(): string {
+  if (!found || Date.now() - found.at > 5000) {
+    const prefs = getPreferenceValues<BsidePreferences>();
+    const url = resolveServerUrl(prefs.serverUrl, findDesktopPort);
+    found = { url, at: Date.now() };
+  }
+  return found.url;
+}
+
 export function createBsideClient(): BsideClient {
   const prefs = getPreferenceValues<BsidePreferences>();
   return new BsideClient({
-    serverUrl: prefs.serverUrl || "http://127.0.0.1:8787",
+    serverUrl: serverUrl(),
     apiToken: prefs.apiToken,
     dashboardPassword: prefs.dashboardPassword,
     sessionStorage: raycastSessionStorage,
@@ -37,11 +50,7 @@ export function createBsideClient(): BsideClient {
 }
 
 export function getBsideDashboardUrl(): string {
-  const prefs = getPreferenceValues<BsidePreferences>();
-  const raw = (prefs.serverUrl || "http://127.0.0.1:8787")
-    .trim()
-    .replace(/\/+$/, "");
-  return raw || "http://127.0.0.1:8787";
+  return serverUrl();
 }
 
 export function describeBsideError(err: unknown): {

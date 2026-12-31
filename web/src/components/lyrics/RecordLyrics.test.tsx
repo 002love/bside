@@ -79,7 +79,7 @@ describe('RecordLyrics', () => {
   });
 
   it.each([null, 'https://example.com/missing.jpg'])(
-    'shows the initials together on the record when the photo is unavailable (%s)',
+    'shows the generated avatar inside the spinning label when the photo is unavailable (%s)',
     async (imageUrl) => {
       await show(9_000, LYRICS, SONG, imageUrl);
       const label = container.querySelector('.lyrics-record-spin')!;
@@ -87,9 +87,7 @@ describe('RecordLyrics', () => {
         const photo = label.querySelector(':scope > img.absolute.inset-0')!;
         act(() => void photo.dispatchEvent(new Event('error')));
       }
-      const initials = label.querySelector('.record-initials')!;
-      expect(initials.textContent).toBe('RO');
-      expect(initials.childElementCount).toBe(0);
+      expect(label.querySelector('svg[role="img"]')?.getAttribute('aria-label')).toBe('Robin');
     },
   );
 

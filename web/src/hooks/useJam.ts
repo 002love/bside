@@ -97,13 +97,19 @@ export function useJam(): UseJamResult {
 
   useEffect(() => {
     let isDone = false;
+    let looks = 0;
+    let latestLook = 0;
     const look = async () => {
       if (document.hidden) return;
+      const thisLook = ++looks;
       const streamedBefore = streamedRef.current;
       const askedBefore = askedRef.current;
       const next = await getJam().catch(() => null);
       const isNews = streamedRef.current === streamedBefore && askedRef.current === askedBefore;
-      if (!isDone && next && isJamState(next) && isNews) commitState(next);
+      // On a slow connection an earlier answer can arrive after a later one.
+      if (isDone || !next || !isJamState(next) || !isNews || thisLook < latestLook) return;
+      latestLook = thisLook;
+      commitState(next);
     };
     let timer: number | undefined;
     const stopLooking = () => {

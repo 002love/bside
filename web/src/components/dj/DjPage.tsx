@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { DjCoverArt } from '@/components/DjCoverArt';
 import { AskField } from '@/components/dj/AskField';
+import { DjMenu } from '@/components/dj/DjMenu';
 import { DjTurnView } from '@/components/dj/DjTurnView';
 import { MoodGrid, MoodShelf } from '@/components/dj/Moods';
 import { SideScroll } from '@/components/dj/SideScroll';
 import {
-  clearTalk,
   DJ_UNAVAILABLE_MESSAGE,
   isDjUnavailableError,
   rerouteDj,
@@ -42,8 +42,8 @@ export function DjPage() {
     <div className="flex min-h-0 w-full flex-1 flex-col">
       <h1 className="sr-only">DJ</h1>
       {talk && !isEmpty && (
-        <div className={cn('flex shrink-0 justify-end pt-1 pb-1', sides)}>
-          <TextButton onClick={clearTalk}>Clear</TextButton>
+        <div className={cn('flex shrink-0 justify-end', sides)}>
+          <DjMenu talk={talk} className="-mr-2.5" />
         </div>
       )}
       <div
@@ -59,9 +59,12 @@ export function DjPage() {
             )
           ) : !talk ? null : isEmpty ? (
             <div className="pt-5">
-              <h2 className="mb-7 font-display text-[34px] leading-[1.1] font-bold tracking-[-0.04em] text-balance text-white @min-[600px]/page:text-[44px]">
-                What do you want to hear?
-              </h2>
+              <div className="mb-7 flex items-start justify-between gap-3">
+                <h2 className="font-display text-[34px] leading-[1.1] font-bold tracking-[-0.04em] text-balance text-white @min-[600px]/page:text-[44px]">
+                  What do you want to hear?
+                </h2>
+                <DjMenu talk={talk} className="-mt-0.5 -mr-2.5 @min-[600px]/page:mt-0.5" />
+              </div>
               <MoodGrid moods={talk.moods} play={play} />
             </div>
           ) : (

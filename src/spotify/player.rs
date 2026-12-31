@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms, skipped_intro_ms};
 use super::dj::{
     DJ_UNAVAILABLE_MESSAGE, DjNow, dj_now, dj_uri, fetch_session_url, jump_json, request_json,
+    start_request_json,
 };
 use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
@@ -35,6 +36,7 @@ use crate::library::model::LIKED_SONGS_URI;
 
 /// Where Spotify keeps its picture of the DJ. Covers are elsewhere.
 const DJ_PICTURES: &str = "https://lexicon-assets.spotifycdn.com/";
+const DJ_NARRATOR: &str = "DJ X";
 /// A player only knows it while it mixes.
 const MIX_SIGNAL: &str = "mix-state";
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
@@ -898,7 +900,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         Some(name) => name.to_string(),
         // Only the clip that comes first has its name already.
         None if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) => {
-            artist_name = "DJ X".to_string();
+            artist_name = DJ_NARRATOR.to_string();
             "Up next".to_string()
         }
         None => uri.to_string(),
@@ -952,12 +954,13 @@ pub(super) fn is_made_of_liked_songs(state: &PlayerState) -> bool {
         || says("title", "liked songs")
 }
 
-/// A song the DJ announces comes with the DJ as its artist, who has no page.
+/// A song can carry the narrator's name alongside the song's artist URI.
+/// Conversely, a real artist can arrive without a URI until metadata loads.
 fn forget_narrator(uri: &str, artists: &mut Vec<NamedUri>, names: &mut String) {
     if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || artists.is_empty() {
         return;
     }
-    artists.retain(|artist| !artist.uri.is_empty());
+    artists.retain(|artist| !artist.name.eq_ignore_ascii_case(DJ_NARRATOR));
     *names = format_all_artists(artists);
 }
 
@@ -1954,6 +1957,16 @@ pub async fn play(
     target_device_id: &str,
     req: &PlayRequest,
 ) -> Result<(), PlayerError> {
+    play_if(session, target_device_id, req, || Ok(())).await
+}
+
+/// Asks `check` right before the command goes out, as finding the DJ takes a while.
+pub async fn play_if(
+    session: &Session,
+    target_device_id: &str,
+    req: &PlayRequest,
+    check: impl Fn() -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
     let req = PlayRequest {
         context_uri: req
             .context_uri
@@ -1967,6 +1980,7 @@ pub async fn play(
         }
         _ => None,
     };
+    check()?;
     play_with_context_fallback(session, target_device_id, &req, context_url.as_deref()).await
 }
 
@@ -2068,6 +2082,22 @@ fn no_dj(err: ServiceError) -> PlayerError {
         ServiceError::NoAnswer(_) => PlayerError::offline(err.to_string()),
         _ => PlayerError::command_failed(err.to_string()),
     }
+}
+
+/// Starts the DJ with a request, so that it answers right away instead of greeting first. Asks
+/// `check` right before the command goes out.
+pub(crate) async fn start_dj_with_request(
+    session: &Session,
+    target_device_id: &str,
+    words: &str,
+    check: impl Fn() -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
+    // The player would only fall silent where Spotify has no DJ.
+    fetch_session_url(session).await.map_err(no_dj)?;
+    let request = start_request_json(words, Utc::now().timestamp_millis())
+        .map_err(|err| PlayerError::command_failed(err.to_string()))?;
+    check()?;
+    send_connect_command(session, target_device_id, &request).await
 }
 
 /// Tells the DJ what to play. Only while it listens, or the player turns the request down.
@@ -3403,6 +3433,28 @@ mod tests {
 
         let snap = cluster_to_player_snapshot(&cluster("spotify:playlist:p"), "self", 1_000);
         assert!(snap.restrictions.can_toggle_shuffle);
+    }
+
+    #[test]
+    fn dj_song_credits_do_not_depend_on_which_artist_has_a_link() {
+        let mut song = sample_provided_track("spotify:track:1", "One", "Ann");
+        song.artist_uri.clear();
+        let announced = sample_provided_track("spotify:track:2", "Two", "DJ X");
+        let cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                context_uri: dj_uri(),
+                track: MessageField::some(song),
+                next_tracks: vec![announced],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let snap = cluster_to_player_snapshot(&cluster, "self", 1_000);
+        let track = snap.track.unwrap();
+        assert_eq!(track.all_artists, "Ann, Featured Guest");
+        assert_eq!(track.artists[0].name, "Ann");
+        assert_eq!(snap.queue_next[0].artist_name, "Featured Guest");
+        assert_eq!(snap.queue_next[0].artists[0].uri, "spotify:artist:guest");
     }
 
     #[test]

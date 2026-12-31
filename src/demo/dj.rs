@@ -14,7 +14,10 @@ use super::player::DemoPlayer;
 use super::rng::{Rng, fnv1a};
 use crate::dj::DjSource;
 use crate::listen_along::BoxFuture;
-use crate::spotify::{DjBlock, PlayRequest, PlayerError, PlayerSnapshot, dj_uri};
+use crate::library::LibraryError;
+use crate::spotify::{
+    DjBlock, DjTalks, DjVoice, DjVoices, PlayRequest, PlayerError, PlayerSnapshot, dj_uri,
+};
 
 /// As long as it takes to find something and to say so.
 const THINKS_FOR: Duration = Duration::from_millis(1_800);
@@ -52,6 +55,32 @@ const IDEAS: [&str; 3] = [
     "Songs I loved last summer",
 ];
 
+/// The name, where it is from and what it is like.
+type Voice = (&'static str, &'static str, &'static str);
+
+/// Spotify's, without their samples: the demo asks nobody.
+const VOICES: [(&str, &[Voice]); 6] = [
+    ("English", &[
+        ("DJ X", "US", "Hype, welcoming, all charisma."),
+        ("Nisha", "IND", "Inviting and eager, infectious energy."),
+        ("Nell", "UK", "Mellow, slower, deeply knowledgeable."),
+        ("Lane", "US", "Big-hearted energy, bright and spirited."),
+        ("Tess", "US", "Direct but inviting, in-the-know."),
+        (FIRST_VOICE, "US", "Laidback presence, warm and earnest."),
+        ("Sam", "AUS", "Fun, keeps things not-so-serious."),
+        ("Declan", "IRE", "Straightforward, passionate, bit of a music nerd."),
+    ]),
+    ("Spanish", &[
+        ("Fabi", "MX", "Witty, friendly, always a step ahead."),
+        ("Nico", "MX", "Down to earth, present, right there with you."),
+    ]),
+    ("German", &[("Ben", "", "Effortlessly cool, tells it like it is.")]),
+    ("French", &[("Maia", "", "Understated and savvy, picks up on everything.")]),
+    ("Portuguese", &[("Dani", "BR", "Attuned, relatable, never misses a beat.")]),
+    ("Italian", &[("Alex", "", "Eclectic, experienced, easy to trust.")]),
+];
+const FIRST_VOICE: &str = "Casey";
+
 pub struct DemoDj {
     cat: Arc<Catalog>,
     lists: Arc<OwnLists>,
@@ -59,6 +88,8 @@ pub struct DemoDj {
     jumps: AtomicUsize,
     /// What it plays, with the words for it.
     block: Mutex<Option<DjBlock>>,
+    /// In which round of the demo it was picked.
+    talks: Mutex<Option<(usize, DjTalks)>>,
 }
 
 impl DemoDj {
@@ -69,6 +100,7 @@ impl DemoDj {
             player,
             jumps: AtomicUsize::new(0),
             block: Mutex::new(None),
+            talks: Mutex::new(None),
         }
     }
 
@@ -194,6 +226,45 @@ impl DjSource for DemoDj {
 
     fn ideas(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(std::future::ready(IDEAS.map(str::to_string).to_vec()))
+    }
+
+    fn voices(&self) -> BoxFuture<'_, Result<Vec<DjVoices>, LibraryError>> {
+        let some = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+        let voices = VOICES.map(|(language, voices)| DjVoices {
+            language: language.to_string(),
+            voices: voices
+                .iter()
+                .map(|&(name, accent, about)| DjVoice {
+                    id: name.to_lowercase(),
+                    name: name.to_string(),
+                    accent: some(accent),
+                    about: some(about),
+                    sample: None,
+                })
+                .collect(),
+        });
+        Box::pin(std::future::ready(Ok(voices.to_vec())))
+    }
+
+    fn first_voice(&self) -> Option<String> {
+        Some(FIRST_VOICE.to_string())
+    }
+
+    fn save_voice<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), LibraryError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn talks(&self) -> BoxFuture<'_, Option<DjTalks>> {
+        let round = self.lists.read().round;
+        let picked = self.talks.lock().expect("nobody panics with it").filter(|(of, _)| *of == round);
+        let talks = picked.map_or(DjTalks::EverySet, |(_, talks)| talks);
+        Box::pin(std::future::ready(Some(talks)))
+    }
+
+    fn save_talks(&self, talks: DjTalks) -> BoxFuture<'_, Result<(), LibraryError>> {
+        let round = self.lists.read().round;
+        *self.talks.lock().expect("nobody panics with it") = Some((round, talks));
+        Box::pin(std::future::ready(Ok(())))
     }
 
     /// Everybody who visits the demo would see them.

@@ -127,6 +127,7 @@ fn create_window(app: &AppHandle, page: Url) -> tauri::Result<WebviewWindow> {
         .background_color(Color(9, 9, 11, 255))
         .disable_drag_drop_handler()
         .initialization_script("window.__bsideWindow = 'main';")
+        .initialization_script(include_str!("context-menu.js"))
         .initialization_script(include_str!("autoscroll.js"))
         .on_navigation(|nav_url| {
             if is_external_http_url(nav_url) {

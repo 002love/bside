@@ -38,11 +38,15 @@ const LONGEST_NAME = 100;
 const LONG = 120;
 const SAYS_MUCH = 'text-[22px] leading-[1.25] @min-[600px]/page:text-[27px]';
 
+function lineSize(text: string) {
+  return text.length > LONG ? SAYS_MUCH : SAYS_NOW;
+}
+
 // Delay only the shrink so a new clip can immediately take over.
-function lineSize(text: string, speaking: boolean) {
-  if (speaking) return text.length > LONG ? SAYS_MUCH : SAYS_NOW;
+function speechLine(text: string, speaking: boolean) {
+  if (speaking) return cn(lineSize(text), 'text-white');
   return cn(
-    NORMAL,
+    SAID,
     'motion-safe:transition-[font-size,line-height] motion-safe:delay-[1750ms] motion-safe:duration-300 motion-safe:ease-out',
   );
 }
@@ -71,7 +75,7 @@ export function DjTurnView({
   const isSpeaking = isLast && (isWaiting || isDjSpeaking);
   const spoken = useVoice(turn);
   const voice = isLast ? spoken.voice : null;
-  // Between two clips, and before the first song, nothing goes dark that was said already.
+  // Keep a finished line out of the waiting state between clips.
   const [saidLast, setSaidLast] = useState<Said | null>(null);
   if (voice && voice.said !== saidLast) setSaidLast(voice.said);
   // One thing at a time: the next one comes up when the DJ gets to it.
@@ -114,12 +118,11 @@ export function DjTurnView({
               className={cn(
                 SAYS,
                 isLast
-                  ? cn(
-                      problem && says === null
-                        ? SAYS_MUCH
-                        : lineSize(words, isSearching || isAboutToSay || isSaying),
-                      isSearching ? 'text-[var(--ink-muted)]' : 'text-white',
-                    )
+                  ? isSearching
+                    ? cn(lineSize(words), 'text-[var(--ink-muted)]')
+                    : problem && says === null
+                      ? cn(SAYS_MUCH, 'text-white')
+                      : speechLine(words, isAboutToSay || isSaying)
                   : SAID,
               )}
             >
@@ -158,7 +161,7 @@ export function DjTurnView({
               className={cn(
                 SAYS,
                 isLast
-                  ? cn('mt-5 text-white', lineSize(closes, voice?.said === 'closes'))
+                  ? cn('mt-5', speechLine(closes, voice?.said === 'closes'))
                   : cn('mt-3', SAID),
               )}
             >
