@@ -158,6 +158,20 @@ describe('Command palette', () => {
     expect(actions.onClose).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps keyboard selection when scrolling moves a row under a stationary mouse', async () => {
+    const rows = document.querySelectorAll('[role="option"]');
+    const move = (movementY: number) =>
+      act(async () => {
+        rows[0].dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementY }));
+      });
+
+    await press('ArrowDown');
+    await move(0);
+    expect(selected()).toBe(rows[1]);
+    await move(1);
+    expect(selected()).toBe(rows[0]);
+  });
+
   it('separates live profiles from listening, includes tracked people and opens nested folders', async () => {
     await type('zoe');
     await press('Enter');
