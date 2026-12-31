@@ -35,6 +35,7 @@ use crate::library::model::LIKED_SONGS_URI;
 
 /// Where Spotify keeps its picture of the DJ. Covers are elsewhere.
 const DJ_PICTURES: &str = "https://lexicon-assets.spotifycdn.com/";
+const DJ_NARRATOR: &str = "DJ X";
 /// A player only knows it while it mixes.
 const MIX_SIGNAL: &str = "mix-state";
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
@@ -898,7 +899,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         Some(name) => name.to_string(),
         // Only the clip that comes first has its name already.
         None if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) => {
-            artist_name = "DJ X".to_string();
+            artist_name = DJ_NARRATOR.to_string();
             "Up next".to_string()
         }
         None => uri.to_string(),
@@ -952,12 +953,13 @@ pub(super) fn is_made_of_liked_songs(state: &PlayerState) -> bool {
         || says("title", "liked songs")
 }
 
-/// A song the DJ announces comes with the DJ as its artist, who has no page.
+/// A song can carry the narrator's name alongside the song's artist URI.
+/// Conversely, a real artist can arrive without a URI until metadata loads.
 fn forget_narrator(uri: &str, artists: &mut Vec<NamedUri>, names: &mut String) {
     if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || artists.is_empty() {
         return;
     }
-    artists.retain(|artist| !artist.uri.is_empty());
+    artists.retain(|artist| !artist.name.eq_ignore_ascii_case(DJ_NARRATOR));
     *names = format_all_artists(artists);
 }
 
@@ -3414,6 +3416,28 @@ mod tests {
 
         let snap = cluster_to_player_snapshot(&cluster("spotify:playlist:p"), "self", 1_000);
         assert!(snap.restrictions.can_toggle_shuffle);
+    }
+
+    #[test]
+    fn dj_song_credits_do_not_depend_on_which_artist_has_a_link() {
+        let mut song = sample_provided_track("spotify:track:1", "One", "Ann");
+        song.artist_uri.clear();
+        let announced = sample_provided_track("spotify:track:2", "Two", "DJ X");
+        let cluster = Cluster {
+            player_state: MessageField::some(PlayerState {
+                context_uri: dj_uri(),
+                track: MessageField::some(song),
+                next_tracks: vec![announced],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let snap = cluster_to_player_snapshot(&cluster, "self", 1_000);
+        let track = snap.track.unwrap();
+        assert_eq!(track.all_artists, "Ann, Featured Guest");
+        assert_eq!(track.artists[0].name, "Ann");
+        assert_eq!(snap.queue_next[0].artist_name, "Featured Guest");
+        assert_eq!(snap.queue_next[0].artists[0].uri, "spotify:artist:guest");
     }
 
     #[test]
