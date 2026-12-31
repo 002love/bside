@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { Search, Settings } from 'lucide-react';
+import { UserAvatar } from '@/components/UserAvatar';
+import type { AccountProfile } from '@/types/api';
 import { BrandMark } from '@/components/BrandMark';
 import { SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { cn } from '@/lib/utils';
@@ -68,11 +70,13 @@ export function MobileTopBar({
  */
 export function MobileTabBar({
   activeSection,
+  profile,
   liveCount,
   onSelectSection,
   onPreloadSection,
 }: {
   activeSection: SectionKey | null;
+  profile: AccountProfile | null;
   liveCount: number;
   onSelectSection: (section: SectionKey) => void;
   onPreloadSection?: (section: SectionKey) => void;
@@ -98,7 +102,19 @@ export function MobileTabBar({
             )}
           >
             <span className="relative">
-              <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
+              {key === 'you' && profile ? (
+                <span aria-hidden="true" className="flex">
+                  <UserAvatar
+                    name={profile.display_name || profile.username}
+                    imageUrl={profile.image_url}
+                    size="sm"
+                    className="h-5 w-5"
+                    ringColor={active ? 'white' : undefined}
+                  />
+                </span>
+              ) : (
+                <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
+              )}
               {key === 'friends' && liveCount > 0 && (
                 <span className="absolute -top-1 left-[17px] text-[12px] leading-none font-semibold text-[var(--accent-ember)] tabular-nums">
                   {liveCount}

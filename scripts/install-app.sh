@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-line installer for the bside desktop app (macOS & Linux):
-#   curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.sh | sh
+#   curl -fsSL https://bside.dentry.rocks/install.sh | sh
 #
 # Optional environment variables:
 #   BSIDE_VERSION       Release tag to install (e.g. v0.53.1). Defaults to latest release.
@@ -228,10 +228,22 @@ install_macos() {
     if [ -e "${target_app}" ]; then
         stop_macos_app "${target_app}"
         rm -rf "${backup_app}"
-        mv "${target_app}" "${backup_app}"
-        if ! mv "${staging_app}" "${target_app}"; then
-            mv "${backup_app}" "${target_app}" || true
-            err "failed to replace ${target_app}"
+        # An icon pinned to the Dock remembers the app folder itself, not its path. So the folder
+        # stays and only what is in it is replaced.
+        if mkdir "${backup_app}" && mv "${target_app}/Contents" "${backup_app}/Contents" 2>/dev/null; then
+            if ! mv "${staging_app}/Contents" "${target_app}/Contents"; then
+                mv "${backup_app}/Contents" "${target_app}/Contents" || true
+                err "failed to replace ${target_app}"
+            fi
+            rm -rf "${staging_app}"
+        else
+            # macOS may forbid changing what is in an app. Replacing it as a whole still works.
+            rm -rf "${backup_app}"
+            mv "${target_app}" "${backup_app}"
+            if ! mv "${staging_app}" "${target_app}"; then
+                mv "${backup_app}" "${target_app}" || true
+                err "failed to replace ${target_app}"
+            fi
         fi
         rm -rf "${backup_app}" 2>/dev/null || true
     else

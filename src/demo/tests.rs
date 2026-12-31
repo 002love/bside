@@ -1685,3 +1685,42 @@ async fn podcasts_follow_save_resume_and_seek_in_the_demo() {
     assert_eq!(seek["position_ms"], 15000);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn short_install_addresses_redirect_to_the_scripts() {
+    let (dir, rt) = start_runtime("install-links").await;
+    let app = rt.router(AllowedHosts::default());
+
+    for (path, script) in [
+        ("/install.sh", "install-app.sh"),
+        ("/install.ps1", "install-app.ps1"),
+        ("/cli.sh", "install.sh"),
+        ("/cli.ps1", "install.ps1"),
+    ] {
+        // As on the public site: a host name of its own, not localhost.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .header(header::HOST, "bside.example.org")
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT, "{path}");
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            format!("https://raw.githubusercontent.com/002love/bside/main/scripts/{script}"),
+        );
+        // The script it points at is in this repository.
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scripts")
+            .join(script);
+        assert!(file.is_file(), "{}", file.display());
+    }
+
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}

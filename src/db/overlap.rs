@@ -799,7 +799,7 @@ impl Database {
         Ok(PairBridge {
             bridge_for_a: data.bridge(a, b),
             bridge_for_b: data.bridge(b, a),
-            genre_overlap: pair_genre_overlap(&data.genre_vectors[a], &data.genre_vectors[b]),
+            genre_overlap: pair_genre_overlap(&data.genre_vectors[a], &data.genre_vectors[b], true),
         })
     }
 
@@ -837,12 +837,19 @@ impl Database {
                 )
             })
             .collect();
+        let detailed = matches!(friends_filter.len(), 1 | 2) && user_uris.len() <= 2;
         let genre_map = {
-            let ordered: Vec<(&str, &UserGenreVector)> = user_uris
+            let ordered: Vec<_> = user_uris
                 .iter()
-                .map(|uri| (friend_names[uri].as_str(), &genre_vectors[uri]))
+                .map(|uri| {
+                    (
+                        uri.as_str(),
+                        friend_names[uri].as_str(),
+                        &genre_vectors[uri],
+                    )
+                })
                 .collect();
-            build_genre_map(&ordered, data.genre_coverage.clone())
+            build_genre_map(&ordered, data.genre_coverage.clone(), detailed)
         };
 
         let mut friend_pairs = Vec::new();
@@ -896,7 +903,7 @@ impl Database {
                     top_shared_artists: score.top_shared_artists,
                     top_shared_genres: top_shared_genres(genres_a, genres_b),
                     genre_overlap: if options.include_bridges {
-                        pair_genre_overlap(genres_a, genres_b)
+                        pair_genre_overlap(genres_a, genres_b, detailed)
                     } else {
                         Vec::new()
                     },

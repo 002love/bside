@@ -112,7 +112,7 @@ You need Spotify Premium.
 **Desktop app — macOS and Linux**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.sh | sh
+curl -fsSL https://bside.dentry.rocks/install.sh | sh
 ```
 
 On macOS this installs `bside.app` into `/Applications` without the Gatekeeper quarantine warning. On Linux it picks `.deb`, `.rpm`, Arch, or `.AppImage` automatically.
@@ -126,7 +126,7 @@ winget install bside
 Or, without winget, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.ps1 | iex
+irm https://bside.dentry.rocks/install.ps1 | iex
 ```
 
 Or download an installer file directly from the [latest release](https://github.com/002love/bside/releases/latest). If bside runs on your server already, the app can [show that one](docs/docker.md#one-history-for-the-server-and-the-app).
@@ -134,11 +134,11 @@ Or download an installer file directly from the [latest release](https://github.
 **CLI and background service** (macOS and Linux):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install.sh | sh
+curl -fsSL https://bside.dentry.rocks/cli.sh | sh
 bside ui
 ```
 
-On Windows PowerShell, install the CLI with `irm https://raw.githubusercontent.com/002love/bside/main/scripts/install.ps1 | iex`, then run `bside ui`. The dashboard opens at <http://127.0.0.1:8787>. To collect songs all the time, also when the dashboard is closed, run `bside service install` once and open the dashboard with `bside ui --no-log`.
+On Windows PowerShell, install the CLI with `irm https://bside.dentry.rocks/cli.ps1 | iex`, then run `bside ui`. The dashboard opens at <http://127.0.0.1:8787>. To collect songs all the time, also when the dashboard is closed, run `bside service install` once and open the dashboard with `bside ui --no-log`.
 
 **Docker and home servers**: `ghcr.io/002love/bside`, for amd64 and arm64. The [Docker guide](docs/docker.md) has a compose file to copy.
 

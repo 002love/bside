@@ -159,7 +159,10 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
                         role="option"
                         aria-selected={row === active}
                         onPointerMove={(event) => {
-                          if (event.pointerType === 'mouse') setSelected(row.id);
+                          // Scrolling a row under a stationary mouse can also fire pointermove.
+                          if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) {
+                            setSelected(row.id);
+                          }
                         }}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => choose(row)}

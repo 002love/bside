@@ -1,19 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  BarChart3,
-  ChevronsUpDown,
-  UserRound,
+  MoreHorizontal,
   Loader2,
   LogIn,
   LogOut,
   Settings,
 } from 'lucide-react';
 import { UserAvatar } from '@/components/UserAvatar';
-import { PixelEq } from '@/components/PixelEq';
 import { Button } from '@/components/ui/button';
 import { PopoverSurface } from '@/components/ui/popover';
 import { signOutOfSpotify } from '@/lib/authApi';
-import { useCoverAccent } from '@/lib/extractColor';
+import { useCoverAccent, useCoverLamps } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
 import type { AccountProfile, LiveFriendItem } from '@/types/api';
 
@@ -21,26 +18,25 @@ export interface AccountBadgeProps {
   profile: AccountProfile | null;
   liveItem?: LiveFriendItem | null;
   onOpenProfile: (uri: string) => void;
-  /** Opens your own stats. */
-  onOpenStats?: () => void;
+  active?: boolean;
   onConnectSpotify?: () => void;
   onSignedOut?: () => void;
   onOpenSettings?: () => void;
-  /** `strip` is the picture alone. */
-  layout?: 'strip' | 'sidebar';
+  /** The collapsed sidebar stacks the menu above the portrait. */
+  layout?: 'strip' | 'sidebar' | 'row';
 }
 
 export function AccountBadge({
   profile,
   liveItem,
   onOpenProfile,
-  onOpenStats,
+  active,
   onConnectSpotify,
   onSignedOut,
   onOpenSettings,
   layout = 'sidebar',
 }: AccountBadgeProps) {
-  const isStrip = layout === 'strip';
+  const compact = layout !== 'sidebar';
   const [open, setOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
@@ -69,6 +65,9 @@ export function AccountBadge({
   }, [loggingOut, onSignedOut]);
 
   const closePopover = useCallback(() => setOpen(false), []);
+  const portraitUrl = profile?.image_url ?? liveItem?.user_image_url;
+  const portrait = useCoverAccent(portraitUrl, profile?.user_uri);
+  const lamps = useCoverLamps(portraitUrl) ?? [portrait.accent];
   const livePalette = useCoverAccent(
     liveItem?.cover_url,
     liveItem?.track_uri || liveItem?.track_name,
@@ -81,14 +80,14 @@ export function AccountBadge({
         size="md"
         onClick={handleConnectSpotify}
         aria-label="Connect Spotify"
-        title={isStrip ? 'Connect Spotify' : undefined}
+        title={compact ? 'Connect Spotify' : undefined}
         className={cn(
           'justify-center border-transparent bg-[#1db954] text-[#051209] hover:bg-[#22cc5e]',
-          isStrip ? 'h-10 w-10 px-0' : 'w-full',
+          compact ? 'h-10 w-10 px-0' : 'w-full',
         )}
       >
         <LogIn className="h-3.5 w-3.5" />
-        {!isStrip && <span>Connect Spotify</span>}
+        {!compact && <span>Connect Spotify</span>}
       </Button>
     );
   }
@@ -101,118 +100,77 @@ export function AccountBadge({
   };
 
   return (
-    <div ref={containerRef} className={cn('relative', !isStrip && 'w-full')}>
+    <div
+      ref={containerRef}
+      style={
+        {
+          '--lamp-1': lamps[0],
+          '--lamp-2': lamps[1 % lamps.length],
+          '--lamp-3': lamps[2 % lamps.length],
+        } as CSSProperties
+      }
+      data-layout={layout}
+      data-active={active || undefined}
+      data-open={open || undefined}
+      className={cn(
+        'account-badge relative isolate flex items-center',
+        layout === 'strip' && 'flex-col-reverse',
+        compact ? 'rounded-full' : 'w-full rounded-[9px] pr-1',
+      )}
+    >
+      <span aria-hidden="true" className="account-light" />
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        aria-label={isStrip ? `Your account, ${displayName}` : undefined}
-        title={isStrip ? displayName : undefined}
+        onClick={openProfile}
+        aria-current={active ? 'page' : undefined}
+        aria-label={`Your profile, ${displayName}`}
+        title={compact ? `Your profile, ${displayName}` : undefined}
         className={cn(
-          'tactile-press flex cursor-pointer items-center text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
-          isStrip
-            ? 'justify-center rounded-full p-1'
-            : 'w-full gap-3 rounded-[9px] px-2 py-2 hover:bg-[var(--bg-hover)]',
-          open && !isStrip && 'bg-[var(--bg-active)]',
+          'tactile-press flex min-w-0 cursor-pointer items-center text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]',
+          compact ? 'rounded-full p-1' : 'flex-1 gap-3 rounded-[9px] px-2 py-2',
         )}
       >
         <UserAvatar
           name={displayName}
-          imageUrl={profile.image_url}
+          imageUrl={portraitUrl}
           size="md"
           isSelf
           isLive={isListening}
           ringColor={isListening ? livePalette.accent : undefined}
           className="h-[34px] w-[34px]"
         />
-        {!isStrip && (
-          <>
-            <span className="min-w-0 flex-1 leading-[1.4]">
-              <span className="block truncate text-[14px] text-white">{displayName}</span>
-              <span className="block truncate text-[13px] text-[var(--ink-body)]">
-                {isListening ? liveItem?.track_name : `@${profile.username}`}
-              </span>
+        {!compact && (
+          <span className="min-w-0 flex-1 leading-[1.4]">
+            <span className="block truncate text-[14px] text-white">{displayName}</span>
+            <span className="account-badge-note block truncate text-[13px]">
+              {isListening ? liveItem?.track_name : `@${profile.username}`}
             </span>
-            <ChevronsUpDown className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
-          </>
+          </span>
         )}
+      </button>
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Account menu"
+        title="Account menu"
+        className="group/menu tactile-press-icon flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-secondary)] hover:text-white focus-visible:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none aria-expanded:text-white"
+      >
+        <MoreHorizontal className="size-5 motion-safe:transition-transform motion-safe:group-hover/menu:scale-110 motion-safe:group-aria-expanded/menu:scale-110" />
       </button>
 
       <PopoverSurface
         open={open}
         onClose={closePopover}
         anchorRef={containerRef}
-        align="start"
-        preferredWidth={264}
+        align={layout === 'row' ? 'end' : 'start'}
+        preferredWidth={202}
         role="dialog"
         aria-label="Connected Spotify account"
         className="overflow-y-auto p-1.5"
       >
-        <button type="button" onClick={openProfile} className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-white/[0.07]">
-          <UserAvatar
-            name={displayName}
-            imageUrl={profile.image_url}
-            size="lg"
-            isSelf
-            isLive={isListening}
-            ringColor={isListening ? livePalette.accent : undefined}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold text-white">
-              {displayName}
-            </div>
-            <p className="mt-0.5 truncate text-[12px] text-[var(--ink-muted)]">
-              @{profile.username}
-            </p>
-          </div>
-        </button>
-
-        {liveItem && (
-          <>
-            <div className="mx-2 my-1 h-px bg-white/[0.06]" />
-            <div className="px-2.5 py-2">
-              <div className="flex items-center gap-1.5 text-[12px] text-[var(--ink-muted)]">
-                {isListening ? (
-                  <>
-                    <PixelEq active color={livePalette.accent} className="h-2.5 shrink-0" />
-                    <span style={{ color: livePalette.accent }}>Playing now</span>
-                  </>
-                ) : (
-                  <span>Last played</span>
-                )}
-              </div>
-              <div className="mt-1 truncate text-xs font-medium text-white">
-                {liveItem.track_name}
-              </div>
-              <div className="truncate text-[12px] text-[var(--ink-secondary)]">
-                {liveItem.all_artists}
-              </div>
-            </div>
-          </>
-        )}
-
-        <div className="mx-2 my-1 h-px bg-white/[0.06]" />
-
         <div className="flex flex-col gap-0.5">
-          <button type="button" onClick={openProfile}
-            className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-white/90 hover:bg-white/[0.07] hover:text-white">
-            <UserRound className="h-3.5 w-3.5 text-[var(--ink-secondary)]" />
-            Your profile
-          </button>
-          {onOpenStats && (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenStats();
-                setOpen(false);
-              }}
-              className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-white/90 transition-colors hover:bg-white/[0.07] hover:text-white"
-            >
-              <BarChart3 className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
-              <span>Your stats</span>
-            </button>
-          )}
           {onOpenSettings && (
             <button
               type="button"
@@ -220,20 +178,18 @@ export function AccountBadge({
                 setOpen(false);
                 onOpenSettings();
               }}
-              className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.07] hover:text-white"
+              className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left text-[13px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.07] hover:text-white"
             >
               <Settings className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-              <span>Settings</span>
+              <span>Account settings</span>
             </button>
           )}
-
-          <div className="mx-2 my-1 h-px bg-white/[0.06]" />
 
           <button
             type="button"
             onClick={() => void handleSignOut()}
             disabled={loggingOut}
-            className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-45"
+            className="tactile-press flex w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left text-[13px] font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] disabled:opacity-45"
           >
             {loggingOut ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />

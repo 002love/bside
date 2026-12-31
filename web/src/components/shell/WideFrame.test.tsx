@@ -90,7 +90,7 @@ describe('the row above the pages', () => {
 
   it('has the sections, and says which one is open', async () => {
     await render(row());
-    expect(words()).toEqual(['Home', 'Friends', 'Library', 'You']);
+    expect(words()).toEqual(['Home', 'Friends', 'Library']);
     expect(host.querySelector('nav [aria-current="page"]')?.textContent).toContain('Library');
     await click(buttons('nav')[1]);
     expect(onSelectSection).toHaveBeenCalledWith('friends');
@@ -102,10 +102,10 @@ describe('the row above the pages', () => {
       target: { user_name: 'kiki', user_uri: 'spotify:user:kiki', playing: true },
     });
     await render(row({ jamListeners: 3 }));
-    expect(words().slice(4, 6)).toEqual(['Jam 3 people', expect.stringContaining('With kiki')]);
-    await click(buttons('nav')[4]);
+    expect(words().slice(3, 5)).toEqual(['Jam 3 people', expect.stringContaining('With kiki')]);
+    await click(buttons('nav')[3]);
     expect(onNavigate).toHaveBeenCalledWith('jam');
-    await click(buttons('nav')[5]);
+    await click(buttons('nav')[4]);
     expect(open).toHaveBeenCalledWith('spotify:user:kiki');
   });
 

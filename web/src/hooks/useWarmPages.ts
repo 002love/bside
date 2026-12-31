@@ -57,7 +57,6 @@ export async function warmPages(input: WarmPagesInput, isActive: () => boolean):
   const statsOverviewUrl = buildApiUrl('/api/overview', {
     users: selfUri,
     days,
-    include_friends: selfUri ? 0 : null,
   });
   const isPhone =
     typeof window !== 'undefined' &&

@@ -4,10 +4,10 @@
 `bside` is a **true-dark, full-bleed desktop music studio** (Spotify Desktop × Apple Music macOS × Linear). Content paints directly across the full width of the canvas with **vivid, unmistakable dynamic accent colors extracted from real track/playlist/profile artwork**.
 
 ### Structure
-- Four sections, defined in `web/src/components/shell/sections.ts`: **Home**, **Friends** (Everyone, Activity), **Library** (All, Playlists, Albums, Artists, From friends, History), **You** (Stats, Taste match). They are in the left panel on a computer and in the bottom tabs on phones. New features go into one of them, not next to them. Artists, albums and playlists have pages of their own, which belong to Library.
+- The sections live in `web/src/components/shell/sections.ts`. On desktop, **Home**, **Friends** (Everyone, Activity, Stats, Taste match) and **Library** sit in the panel or top row. The account picture opens **Your profile** and the adjacent dots open account settings and sign out. Both share one hover: a light in several colors of the portrait (`.account-light`) that flows to the button under the pointer. The dots get no plate of their own. Phones keep **You** as the fourth bottom tab with the account picture.
 - **Home** is one's own music to go on with, one row of friends who play, and what they all play this week. It has no numbers and no feed: those are in Friends and You.
 - **Friends** shows everyone, with the people playing now on records at the top. A profile starts with a full portrait. At 640px of page width the current or last song gets its own sleeve and record beside the person, with progress around the rim. On narrow pages the song sits below the portrait with a small playable cover. When there is no song the portrait stands alone.
-- **Your profile** and the name in the account menu open your page. Overview leads with public playlists, artists and recent plays. Listening holds statistics, taste match and listening sources. Connections shows people. A visit outside the synced circle can read public information from Spotify without starting to track the person.
+- **Your profile** opens on Overview with artists, top tracks, recent plays and public playlists. Listening holds statistics and sources. Taste shows genres and closest matches. On a friend’s page it compares your music with theirs. Connections shows people. A visit outside the synced circle can read public information from Spotify without starting to track the person.
 - A song title opens its album, or the song menu when the album is unknown. Artists open in Library. Opening Spotify is an explicit menu action.
 - Listen along, Jam and Party queue are actions. They start from a friend, from Home or from the player, and appear in the left panel only while they run or while their page is open. **Start a Jam** and **Start a party** open the room with one press. Listen along has no page of its own: its controls live in the player bar and its popover, and its settings live under **Settings → Listen along**.
 - A room shows people and music. Everything that can be set about it, and its end, waits behind three dots (`room/RoomMenu.tsx`). Its start page has no settings either.
@@ -78,7 +78,7 @@
    - Primary ink: `#ffffff` (`--ink-primary`) — crisp contrast, never dusty gray
    - Secondary ink: `#b3b3bd` (`--ink-secondary`)
 2. **NO Duplicate Headers**:
-   - Library and You get their title, page switch and shared controls from `SectionBar`: the title in 34px, its pages as plain words next to it, the open one white, no box around them. Their pages have no title of their own.
+   - Library and Friends get their title, page switch and controls from `SectionBar`. Use a 34px title and plain text links with the current page in white. Profiles have their own navigation just below the portrait. The period is a single text dropdown.
    - Every other page owns its single, confident edge-to-edge hero or header at the top of the canvas.
 3. **Full-Bleed Edge-to-Edge Canvas**:
    - NEVER center the app in a narrow webpage column (`max-w-[1220px] mx-auto` is banned!).
@@ -116,7 +116,7 @@
 9. **Floating Surfaces Are Solid, Never Stacked Glass**:
    - Modals and popovers use the solid surface tokens in `index.css` (`--surface-overlay` → `--surface-group` → `--surface-raised`), each step a little lighter, separated by `--hairline` borders.
    - Never pile translucent `bg-white/[0.0x]` fills on top of each other or on a blurred translucent panel: that is what reads as washed-out gray.
-   - Settings live in the `SettingsDialog` modal (`web/src/components/settings/`): left tab rail, grouped rows on the right, built from `primitives.tsx`. The Library's filters (`FiltersPopover`) and the people picker in You stay in lightweight popovers because they are changed while looking at the data. Both list people with `ListenerPicker`.
+   - Settings live in the `SettingsDialog` modal with a left tab rail and grouped rows built from `primitives.tsx`. Library and Friends’ stats share `FiltersPopover` and `ListenerPicker`. Taste match keeps its comparisons inline, with a people picker in Filters.
 
    - Addresses that people outside open are entered in one place, Settings → Links. Where a link is made, it shows the address it has and leads there. Never fill in the address of the page as if it were one of them.
 
