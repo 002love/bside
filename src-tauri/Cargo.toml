@@ -1,6 +1,6 @@
 [package]
 name = "bside-desktop"
-version = "0.62.0"
+version = "0.63.0"
 edition = "2021"
 description = "Desktop app for bside — open-source Spotify player with lossless playback, EQ, AI DJ, real-time friend sync, and local SQLite analytics"
 license = "MIT"
