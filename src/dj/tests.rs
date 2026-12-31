@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::answer::tests::{dj, playing};
 use super::*;
-use crate::spotify::PlayerErrorCode;
+use crate::spotify::{DjVoice, PlayerErrorCode};
 
 /// Plays a prepared answer, one snapshot after the other.
 struct Stage {
@@ -18,6 +18,9 @@ struct Stage {
     jumped: AtomicUsize,
     heard: StdMutex<Vec<String>>,
     blocks: StdMutex<Vec<DjBlock>>,
+    saved: StdMutex<Vec<String>>,
+    talks: StdMutex<Option<DjTalks>>,
+    refuses_settings: bool,
     accepts_prompt_on_start: bool,
     is_silent: bool,
 }
@@ -34,6 +37,9 @@ impl Stage {
             jumped: AtomicUsize::new(0),
             heard: StdMutex::default(),
             blocks: StdMutex::default(),
+            saved: StdMutex::default(),
+            talks: StdMutex::default(),
+            refuses_settings: false,
             accepts_prompt_on_start: false,
             is_silent: false,
         }
@@ -44,6 +50,14 @@ impl Stage {
             *self.now.lock().unwrap() = player.clone();
             let _ = self.changes.send(player);
         }
+    }
+
+    fn save(&self, setting: String) -> Result<(), LibraryError> {
+        if self.refuses_settings {
+            return Err(ServiceError::NotAllowed.into());
+        }
+        self.saved.lock().unwrap().push(setting);
+        Ok(())
     }
 
     fn heard(&self) -> Vec<String> {
@@ -103,6 +117,30 @@ impl DjSource for Stage {
 
     fn ideas(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(std::future::ready(Vec::new()))
+    }
+
+    fn voices(&self) -> BoxFuture<'_, Result<Vec<DjVoices>, LibraryError>> {
+        let voices = ["Casey", "Nell"].map(|name| DjVoice {
+            id: format!("id-{name}"),
+            name: name.to_string(),
+            accent: None,
+            about: None,
+            sample: None,
+        });
+        let english = DjVoices { language: "English".to_string(), voices: voices.to_vec() };
+        Box::pin(std::future::ready(Ok(vec![english])))
+    }
+
+    fn save_voice<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), LibraryError>> {
+        Box::pin(std::future::ready(self.save(id.to_string())))
+    }
+
+    fn talks(&self) -> BoxFuture<'_, Option<DjTalks>> {
+        Box::pin(std::future::ready(*self.talks.lock().unwrap()))
+    }
+
+    fn save_talks(&self, talks: DjTalks) -> BoxFuture<'_, Result<(), LibraryError>> {
+        Box::pin(std::future::ready(self.save(format!("{talks:?}"))))
     }
 }
 
@@ -834,4 +872,75 @@ async fn an_answer_is_announced_too() {
     assert_eq!(turn.asked.as_deref(), Some("Rap"));
     assert_eq!(turn.says.as_deref(), Some("Rap, let me look."));
     assert_eq!(turn.announces.as_deref(), Some("Here's some rap."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_dj_is_not_quoted_with_words_it_keeps_to_itself() {
+    let db = TempDb::new("quiet");
+    let (hub, stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    let quiet = [None, Some("OK let's move on."), None];
+    *stage.blocks.lock().unwrap() = vec![block(&["a", "b"], quiet), block(&["c", "d"], quiet)];
+    hub.observe(&playing(dj("s1", None, false), &["a", "b"])).await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let turn = hub.view().await.expect("view").turns[0].clone();
+    assert_eq!((turn.songs.len(), turn.announces), (2, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picked_voice_stays_until_the_dj_speaks_as_somebody_else() {
+    let db = TempDb::new("voice");
+    let speaks = |mix: &str, voice: &str| {
+        let voice = Some(voice.to_string());
+        playing(DjNow { voice, ..dj(mix, None, false) }, &["clip:a", "a"])
+    };
+    let now = speaks("one", "Casey");
+    let (hub, stage) = hub(Stage::new(now.clone(), Vec::new(), Vec::new()), &db);
+    assert_eq!(hub.view().await.expect("view").voice, None);
+    hub.observe(&now).await;
+    assert_eq!(hub.view().await.expect("view").voice.as_deref(), Some("Casey"));
+
+    assert_eq!(hub.pick_voice("id-Nobody").await, Err(LibraryError::InvalidInput("This voice is no longer there")));
+    let view = hub.pick_voice("id-Nell").await.expect("pick");
+    assert_eq!(view.voice.as_deref(), Some("Nell"));
+    assert_eq!(*stage.saved.lock().unwrap(), ["id-Nell"]);
+    // It finishes what it was saying, also while it is asked for something.
+    hub.heard.lock().await.in_flight = Some(1);
+    hub.observe(&now).await;
+    assert_eq!(hub.view().await.expect("view").voice.as_deref(), Some("Nell"));
+
+    // It is all there after a restart, but not for somebody else.
+    let (hub, stage) = super::tests::hub(Stage::new(now, Vec::new(), Vec::new()), &db);
+    assert_eq!(hub.view().await.expect("view").voice.as_deref(), Some("Nell"));
+    *stage.account.lock().unwrap() = Some("alex".to_string());
+    assert_eq!(hub.view().await.expect("view").voice, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn spotify_is_asked_how_much_the_dj_talks() {
+    let db = TempDb::new("talks");
+    let (hub, stage) = hub(Stage::new(an_album(), Vec::new(), Vec::new()), &db);
+    let mut changes = hub.subscribe();
+    *stage.talks.lock().unwrap() = Some(DjTalks::EverySet);
+    assert_eq!(hub.voices().await.expect("voices")[0].voices.len(), 2);
+    assert_eq!(changes.recv().await.expect("a change").talks, Some(DjTalks::EverySet));
+
+    let view = hub.pick_talks(DjTalks::WhenAsked).await.expect("pick");
+    assert_eq!(view.talks, Some(DjTalks::WhenAsked));
+    assert_eq!(*stage.saved.lock().unwrap(), ["WhenAsked"]);
+    // Spotify still says what it said before.
+    hub.voices().await.expect("voices");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(hub.view().await.expect("view").talks, Some(DjTalks::WhenAsked));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_picked_if_spotify_refuses() {
+    let db = TempDb::new("refused");
+    let stage = Stage { refuses_settings: true, ..Stage::new(an_album(), Vec::new(), Vec::new()) };
+    let (hub, _) = hub(stage, &db);
+    let refused = Err(LibraryError::Spotify(ServiceError::NotAllowed));
+    assert_eq!(hub.pick_voice("id-Nell").await, refused);
+    assert_eq!(hub.pick_talks(DjTalks::WhenAsked).await, refused);
+    let view = hub.view().await.expect("view");
+    assert_eq!((view.voice, view.talks), (None, None));
 }

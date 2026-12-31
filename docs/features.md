@@ -107,6 +107,9 @@ Open the DJ in the panel on the left or in the Library and tell it what to play,
 - **Press a cover** to go to that song. The DJ stays on and goes on from there. A song from an earlier answer comes in between, and then the DJ goes on where it was. When the DJ is off, the song plays alone.
 - **Moods** are requests you keep. Each is a record in its own colors, or with a picture of yours, and a press on it starts the DJ with that request. There are a few to begin with. Change them, delete them, or make your own: **Try it** plays what you wrote before you save it.
 - **Keep as a mood** and **Save as a playlist** stand below the DJ's last answer. The playlist is a normal one in your Spotify account.
+- **Voice** and **Talks** are behind the three dots on the DJ's page, like in Spotify's app on the phone. Pick who the DJ is, with a sample of each voice, and whether it introduces each set or just lets the music play. Both belong to your Spotify account, so they are the same on the phone, and they are heard from the next set.
+- Spotify doesn't tell bside which voice you picked on the phone. bside learns it as soon as the DJ speaks. Until then no voice is marked.
+- **Clear the talk** is in the same menu.
 - The talk and the moods are stored on the computer that runs bside, for each Spotify account. After eight hours without a request the DJ starts with an empty page again.
 - Not every player can take a request to the DJ. bside says so when yours can't. The [player in the desktop app](#music-from-bside-itself) can.
 - In somebody else's Jam the DJ can't be asked.

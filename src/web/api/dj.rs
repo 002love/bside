@@ -13,9 +13,10 @@ use serde_json::json;
 use super::stream::{Events, now_and_changes};
 use crate::dj::DjView;
 use crate::dj::moods::{Mood, MoodForm};
-use crate::spotify::dj_uri;
+use crate::spotify::{DjTalks, DjVoices, dj_uri};
 use crate::web::error::{
-    ApiError, dj_error_response, dj_player_error_response, party_error_response,
+    ApiError, dj_error_response, dj_player_error_response, library_error_response,
+    party_error_response,
 };
 use crate::web::router::AppState;
 
@@ -45,6 +46,21 @@ pub(in crate::web) struct SavedMood {
 #[derive(Debug, Serialize)]
 pub(in crate::web) struct Ideas {
     ideas: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::web) struct Voices {
+    languages: Vec<DjVoices>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct OneVoice {
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(in crate::web) struct Talks {
+    talks: DjTalks,
 }
 
 fn dj_event(view: &DjView) -> Event {
@@ -98,6 +114,27 @@ pub(in crate::web) async fn api_dj_jump(State(state): State<AppState>) -> Answer
     }
     state.dj.jump().await.map_err(dj_player_error_response)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+pub(in crate::web) async fn api_dj_voices(State(state): State<AppState>) -> Answer<Voices> {
+    let languages = state.dj.voices().await.map_err(dj_error_response)?;
+    Ok(Json(Voices { languages }))
+}
+
+pub(in crate::web) async fn api_dj_voice(
+    State(state): State<AppState>,
+    Json(voice): Json<OneVoice>,
+) -> Answer<DjView> {
+    let view = state.dj.pick_voice(&voice.id).await;
+    Ok(Json(view.map_err(library_error_response)?))
+}
+
+pub(in crate::web) async fn api_dj_talks(
+    State(state): State<AppState>,
+    Json(Talks { talks }): Json<Talks>,
+) -> Answer<DjView> {
+    let view = state.dj.pick_talks(talks).await;
+    Ok(Json(view.map_err(library_error_response)?))
 }
 
 pub(in crate::web) async fn api_mood_save(

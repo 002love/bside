@@ -598,6 +598,15 @@ async fn one_can_talk_to_the_dj_of_the_demo() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(&app, "/api/dj/ask", json!({ "words": "  " })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(talk["voice"], "Casey");
+    let languages = get(&app, "/api/dj/voices").await["languages"].clone();
+    let nell = &languages[0]["voices"][2];
+    let (status, talk) = post(&app, "/api/dj/voice", json!({ "id": nell["id"] })).await;
+    assert_eq!((status, &talk["voice"]), (StatusCode::OK, &json!("Nell")));
+    let (status, _) = post(&app, "/api/dj/voice", json!({ "id": "nobody" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, talk) = post(&app, "/api/dj/talks", json!({ "talks": "when_asked" })).await;
+    assert_eq!((status, &talk["talks"]), (StatusCode::OK, &json!("when_asked")));
     let (status, cleared) = post(&app, "/api/dj/clear", json!({})).await;
     assert_eq!((status, cleared["turns"].clone()), (StatusCode::OK, json!([])));
 

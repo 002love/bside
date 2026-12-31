@@ -6,6 +6,7 @@
 
 mod answer;
 pub mod moods;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -22,12 +23,14 @@ use crate::library::LibraryError;
 use crate::library::model::Song;
 use crate::listen_along::BoxFuture;
 use crate::spotify::{
-    DjBlock, DjNow, PlayRequest, PlayerError, PlayerSnapshot, SPOTIFY_VOICE_CLIP_PREFIX, dj_uri,
-    fetch_dj_blocks, fetch_dj_ideas,
+    DjBlock, DjNow, DjTalks, DjVoices, PlayRequest, PlayerError, PlayerSnapshot,
+    SPOTIFY_VOICE_CLIP_PREFIX, ServiceError, dj_uri, fetch_dj_blocks, fetch_dj_ideas,
+    fetch_dj_talks, fetch_dj_voices, save_dj_talks, save_dj_voice,
 };
 use crate::web::PlayerHub;
 use answer::{Answer, Heard, HeardNews, News};
 use moods::{Mood, MoodForm, check_words, read_picture, ready_made};
+use settings::{SETTINGS_KEY, Settings};
 
 /// Followed by the account.
 const MOODS_KEY: &str = "dj_moods:";
@@ -83,6 +86,16 @@ pub trait DjSource: Send + Sync {
     fn blocks(&self) -> BoxFuture<'_, Vec<DjBlock>>;
     /// What one might ask for.
     fn ideas(&self) -> BoxFuture<'_, Vec<String>>;
+    /// Everybody the DJ can be.
+    fn voices(&self) -> BoxFuture<'_, Result<Vec<DjVoices>, LibraryError>>;
+    /// The one it is as long as nobody has picked or heard another.
+    fn first_voice(&self) -> Option<String> {
+        None
+    }
+    fn save_voice<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), LibraryError>>;
+    /// `None` if it does not show.
+    fn talks(&self) -> BoxFuture<'_, Option<DjTalks>>;
+    fn save_talks(&self, talks: DjTalks) -> BoxFuture<'_, Result<(), LibraryError>>;
     /// Whether moods can have pictures of their own.
     fn takes_pictures(&self) -> bool {
         true
@@ -169,6 +182,41 @@ impl DjSource for SpotifyDj {
             })
         })
     }
+
+    fn voices(&self) -> BoxFuture<'_, Result<Vec<DjVoices>, LibraryError>> {
+        Box::pin(async {
+            let session = self.player.active_session().await.ok_or(LibraryError::NotConnected)?;
+            let voices = fetch_dj_voices(&session).await?;
+            if voices.is_empty() {
+                return Err(ServiceError::Outdated.into());
+            }
+            Ok(voices)
+        })
+    }
+
+    fn save_voice<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), LibraryError>> {
+        Box::pin(async move {
+            let session = self.player.active_session().await.ok_or(LibraryError::NotConnected)?;
+            Ok(save_dj_voice(&session, id).await?)
+        })
+    }
+
+    fn talks(&self) -> BoxFuture<'_, Option<DjTalks>> {
+        Box::pin(async {
+            let session = self.player.active_session().await?;
+            fetch_dj_talks(&session).await.unwrap_or_else(|err| {
+                log::warn!("Could not read how much the DJ talks: {err}");
+                None
+            })
+        })
+    }
+
+    fn save_talks(&self, talks: DjTalks) -> BoxFuture<'_, Result<(), LibraryError>> {
+        Box::pin(async move {
+            let session = self.player.active_session().await.ok_or(LibraryError::NotConnected)?;
+            Ok(save_dj_talks(&session, talks).await?)
+        })
+    }
 }
 
 /// A request (or an unprompted set) and what the DJ made of it.
@@ -212,12 +260,18 @@ pub struct DjView {
     pub turns: Vec<Turn>,
     pub moods: Vec<Mood>,
     pub takes_pictures: bool,
+    /// The name of the DJ, once one was picked or heard.
+    pub voice: Option<String>,
+    pub talks: Option<DjTalks>,
 }
 
 struct Kept {
     account: String,
     turns: Vec<Turn>,
     moods: Vec<Mood>,
+    settings: Settings,
+    /// Everybody the DJ can be, and when Spotify said so.
+    voices: Option<(Instant, Vec<DjVoices>)>,
 }
 
 #[derive(Default)]
@@ -262,6 +316,8 @@ pub struct DjHub {
     changes: broadcast::Sender<DjView>,
     /// The turn the DJ is asked about. Another one makes it forget the last.
     asking: watch::Sender<u64>,
+    /// Held while a setting is on its way to Spotify.
+    picking: Mutex<()>,
     /// Tracks unprompted DJ sets from the player stream.
     heard: Mutex<HeardState>,
 }
@@ -274,6 +330,7 @@ impl DjHub {
             kept: Mutex::new(None),
             changes: broadcast::channel(32).0,
             asking: watch::Sender::new(0),
+            picking: Mutex::new(()),
             heard: Mutex::new(HeardState::default()),
         }
     }
@@ -426,6 +483,9 @@ impl DjHub {
             Update { id: u64, says: Option<String>, songs: Vec<Song> },
         }
 
+        if let Some(dj) = &player.dj {
+            self.hear_voice(dj).await;
+        }
         let (closed, action) = {
             let mut state = self.heard.lock().await;
             if state.in_flight.is_some() {
@@ -552,12 +612,16 @@ impl DjHub {
         for pause in LOOKS_AFTER {
             tokio::time::sleep(Duration::from_secs(pause)).await;
             let Some(turn) = self.turn(id).await else { return };
-            let Some(block) = block_of(self.source.blocks().await, &turn.songs) else {
+            let blocks = self.source.blocks().await;
+            // Without a word before any set, the DJ was told to be quiet. It still has some for
+            // whoever wants another vibe, but nobody hears them now.
+            let is_quiet = blocks.iter().all(|block| block.intro.is_none());
+            let Some(block) = block_of(blocks, &turn.songs) else {
                 continue;
             };
             let words = match has_jumped {
                 true => block.jump.or(block.intro),
-                false => block.intro.or(block.jump),
+                false => block.intro.or(block.jump.filter(|_| !is_quiet)),
             };
             if turn.announces.is_none() && words.is_some() {
                 self.change_turn(id, |turn| turn.announces = words).await;
@@ -861,6 +925,8 @@ impl DjHub {
             },
             moods: kept.moods.clone(),
             takes_pictures: self.source.takes_pictures(),
+            voice: kept.settings.voice.clone().or_else(|| self.source.first_voice()),
+            talks: kept.settings.talks,
         }
     }
 
@@ -902,9 +968,15 @@ impl DjHub {
                 let db = Database::open(&db_path)?;
                 let turns: Option<Vec<Turn>> = db.get_setting_json(&format!("{TALK_KEY}{name}"))?;
                 let moods: Option<Vec<Mood>> = db.get_setting_json(&format!("{MOODS_KEY}{name}"))?;
-                anyhow::Ok((turns.unwrap_or_default(), moods.unwrap_or_else(ready_made)))
+                let settings: Option<Settings> =
+                    db.get_setting_json(&format!("{SETTINGS_KEY}{name}"))?;
+                anyhow::Ok((
+                    turns.unwrap_or_default(),
+                    moods.unwrap_or_else(ready_made),
+                    settings.unwrap_or_default(),
+                ))
             };
-            let (mut turns, moods) = tokio::task::spawn_blocking(read)
+            let (mut turns, moods, settings) = tokio::task::spawn_blocking(read)
                 .await
                 .map_err(anyhow::Error::from)
                 .flatten()
@@ -920,7 +992,7 @@ impl DjHub {
                     }
                 });
             }
-            *kept = Some(Kept { account, turns, moods });
+            *kept = Some(Kept { account, turns, moods, settings, voices: None });
         }
         Ok(kept.as_mut().expect("just read"))
     }

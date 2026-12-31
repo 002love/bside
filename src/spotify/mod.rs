@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod changes;
 mod crossfade;
 mod dj;
+mod dj_settings;
 mod extensions;
 mod feed;
 mod genres;
@@ -41,6 +42,9 @@ pub use auth::{
 pub use crossfade::Crossfade;
 pub use dj::{
     DJ_UNAVAILABLE_MESSAGE, DjBlock, DjNow, dj_uri, fetch_dj_blocks, fetch_dj_ideas,
+};
+pub use dj_settings::{
+    DjTalks, DjVoice, DjVoices, fetch_dj_talks, fetch_dj_voices, save_dj_talks, save_dj_voice,
 };
 pub use extensions::{SmartShuffle, Tuning, fetch_smart_shuffle};
 #[allow(unused_imports)]
