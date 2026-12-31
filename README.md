@@ -117,7 +117,13 @@ curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install-
 
 On macOS this installs `bside.app` into `/Applications` without the Gatekeeper quarantine warning. On Linux it picks `.deb`, `.rpm`, Arch, or `.AppImage` automatically.
 
-**Desktop app — Windows** (PowerShell)
+**Desktop app — Windows**
+
+```powershell
+winget install bside
+```
+
+Or, without winget, in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.ps1 | iex

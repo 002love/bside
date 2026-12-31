@@ -12,3 +12,5 @@ export const INSTALL_APP_PS1_URL =
   'https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.ps1';
 export const INSTALL_APP_UNIX_COMMAND = `curl -fsSL ${INSTALL_APP_SH_URL} | sh`;
 export const INSTALL_APP_WINDOWS_COMMAND = `irm ${INSTALL_APP_PS1_URL} | iex`;
+/** bside.bside in microsoft/winget-pkgs, found by its moniker. */
+export const INSTALL_APP_WINGET_COMMAND = 'winget install bside';
