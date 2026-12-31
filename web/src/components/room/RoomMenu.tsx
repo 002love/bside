@@ -22,12 +22,15 @@ const ITEM =
 export function DotsButton({
   ref,
   label,
+  popup = 'menu',
   isOpen,
   onPress,
   className,
 }: {
   ref?: Ref<HTMLButtonElement>;
   label: string;
+  /** What opens. */
+  popup?: 'menu' | 'dialog';
   isOpen: boolean;
   onPress: () => void;
   className?: string;
@@ -37,7 +40,7 @@ export function DotsButton({
       ref={ref}
       type="button"
       aria-label={label}
-      aria-haspopup="menu"
+      aria-haspopup={popup}
       aria-expanded={isOpen}
       title={label}
       onClick={onPress}

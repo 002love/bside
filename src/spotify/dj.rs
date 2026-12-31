@@ -21,7 +21,8 @@ use librespot_protocol::player::PlayerState;
 use protobuf::CodedOutputStream;
 use serde_json::{Value, json};
 
-use super::models::SPOTIFY_DJ_PLAYLIST_ID;
+use super::dj_settings::voice_name;
+use super::models::{SPOTIFY_DJ_PLAYLIST_ID, SPOTIFY_VOICE_CLIP_PREFIX};
 use super::play_history::{Value as Field, post_protobuf, read_fields};
 use super::playlists::get_json;
 use super::service::ServiceError;
@@ -64,6 +65,8 @@ pub struct DjNow {
     pub track_uid: Option<String>,
     /// Where the words for all of its songs stand.
     pub session_url: Option<String>,
+    /// Whose voice it is, e.g. `Casey`. Only known while it speaks.
+    pub voice: Option<String>,
 }
 
 /// A few songs that belong together, and what the DJ says around them.
@@ -270,6 +273,11 @@ pub(super) fn dj_now(state: &PlayerState) -> DjNow {
         .map(|track| track.uid.trim())
         .filter(|uid| !uid.is_empty())
         .map(str::to_string);
+    let voice = state
+        .track
+        .as_ref()
+        .filter(|track| track.uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX))
+        .and_then(|track| voice_name(track.metadata.get("artist_name")?));
     let clip = about("auxiliary_media").and_then(|clip| forgiving_base64().decode(clip.trim()).ok());
     DjNow {
         listens: is_heard && state.signals.iter().any(|signal| signal == REQUEST_SIGNAL),
@@ -282,6 +290,7 @@ pub(super) fn dj_now(state: &PlayerState) -> DjNow {
         has_jumped: clip.is_some_and(|clip| clip.windows(JUMP_CLIP.len()).any(|part| part == JUMP_CLIP)),
         track_uid,
         session_url: whole_session(&state.context_url),
+        voice,
     }
 }
 
@@ -322,6 +331,8 @@ fn forgiving_base64() -> GeneralPurpose {
 
 #[cfg(test)]
 mod tests {
+    use librespot_protocol::player::ProvidedTrack;
+    use protobuf::MessageField;
     use serde_json::json;
 
     use super::*;
@@ -353,6 +364,19 @@ mod tests {
         assert_ne!(now(&clips(speech)).clip, now(&clips("<speak>Later.</speak>")).clip);
         assert!(!now(&clips(speech)).has_jumped);
         assert!(now(&clips("<speak>Moving on.</speak>\x04DJ X*\x0enarration/jump2")).has_jumped);
+    }
+
+    #[test]
+    fn hears_whose_voice_it_is() {
+        let voice = |uri: &str, artist: &str| {
+            let mut track = ProvidedTrack { uri: uri.to_string(), ..Default::default() };
+            track.metadata.insert("artist_name".to_string(), artist.to_string());
+            let track = MessageField::some(track);
+            dj_now(&PlayerState { track, ..Default::default() }).voice
+        };
+        assert_eq!(voice("spotify:media:0000", "DJ Casey").as_deref(), Some("Casey"));
+        assert_eq!(voice("spotify:track:a", "DJ Casey"), None);
+        assert_eq!(dj_now(&PlayerState::default()).voice, None);
     }
 
     #[test]

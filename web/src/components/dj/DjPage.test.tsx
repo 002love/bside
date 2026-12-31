@@ -29,7 +29,7 @@ const positionNow = vi.hoisted(() => () => player.position);
 vi.mock('@/headless', () => ({
   usePlayerState: () => player,
   usePlayerPositionNow: () => positionNow,
-  useListenAlongState: () => ({ isFollowing: () => false }),
+  useListenAlongState: () => ({ active: false, isFollowing: () => false }),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -299,10 +299,12 @@ describe('the talk', () => {
     );
     await act(async () => question.close());
 
-    await press('Clear');
+    await press('DJ settings');
+    await press('Clear the talk');
     expect(sent.at(-1)).toEqual({ path: '/api/dj/clear', body: {} });
     expect(host.querySelector('h2')?.textContent).toBe('What do you want to hear?');
-    expect(button('Clear')).toBeUndefined();
+    // An older server has no settings, so there is nothing left to open.
+    expect(button('DJ settings')).toBeUndefined();
   });
 
   it('shows everything the DJ says, in the order it says it', async () => {

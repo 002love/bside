@@ -45,10 +45,32 @@ export interface DjTurn {
   problem: string | null;
 }
 
+/** Before and after every set, or only when somebody wants something else. */
+export type DjTalks = 'every_set' | 'when_asked';
+
+/** Somebody the DJ can be. */
+export interface DjVoice {
+  id: string;
+  name: string;
+  /** Where the voice is from, e.g. `US`. */
+  accent: string | null;
+  about: string | null;
+  /** The address of a few words in that voice. */
+  sample: string | null;
+}
+
+export interface DjVoices {
+  languages: { language: string; voices: DjVoice[] }[];
+}
+
 export interface DjTalk {
   /** The latest one is last. */
   turns: DjTurn[];
   moods: DjMood[];
   /** Whether moods can have pictures of their own. */
   takes_pictures: boolean;
+  /** The name of the DJ, null until one was picked or heard. Missing on an older server. */
+  voice?: string | null;
+  /** Null until Spotify has said it. Missing on an older server. */
+  talks?: DjTalks | null;
 }

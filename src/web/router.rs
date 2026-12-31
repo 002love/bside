@@ -14,8 +14,8 @@ use super::api::auth::{
 };
 use super::api::autostart::{api_autostart_change, api_autostart_status};
 use super::api::dj::{
-    api_dj, api_dj_ask, api_dj_clear, api_dj_ideas, api_dj_jump, api_mood_delete,
-    api_mood_picture, api_mood_save,
+    api_dj, api_dj_ask, api_dj_clear, api_dj_ideas, api_dj_jump, api_dj_talks, api_dj_voice,
+    api_dj_voices, api_mood_delete, api_mood_picture, api_mood_save,
 };
 use super::api::history_import::api_history_import;
 use super::api::hotkeys::{api_hotkeys_recording, api_hotkeys_status, api_hotkeys_update};
@@ -475,6 +475,9 @@ pub fn build_router_with_options(
         .route("/dj/ask", post(api_dj_ask))
         .route("/dj/clear", post(api_dj_clear))
         .route("/dj/jump", post(api_dj_jump))
+        .route("/dj/voices", get(api_dj_voices))
+        .route("/dj/voice", post(api_dj_voice))
+        .route("/dj/talks", post(api_dj_talks))
         .route("/dj/moods/save", post(api_mood_save))
         .route("/dj/moods/delete", post(api_mood_delete))
         .route("/dj/moods/picture/{id}", get(api_mood_picture))
