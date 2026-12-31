@@ -37,6 +37,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use axum::Router;
+use axum::response::Redirect;
 use axum::routing::get;
 use chrono::Utc;
 use tokio::sync::{Notify, watch};
@@ -246,7 +247,8 @@ impl DemoRuntime {
         tokio::spawn(Arc::clone(&self.art.images).prefetch(urls))
     }
 
-    /// The real dashboard router plus `/demo-art/*` and the demo-only Spotify stand-ins.
+    /// The real dashboard router plus `/demo-art/*`, the short installer addresses and the
+    /// demo-only Spotify stand-ins.
     pub fn router(&self, allowed_hosts: AllowedHosts) -> Router {
         self.router_with_token(allowed_hosts, None, None)
     }
@@ -311,6 +313,7 @@ impl DemoRuntime {
             player: Arc::clone(&self.player_hub),
         };
         art_routes
+            .merge(install_routes())
             .merge(api)
             .layer(axum::middleware::from_fn_with_state(
                 intercept,
@@ -321,6 +324,25 @@ impl DemoRuntime {
                 player_commands_for_the_room,
             ))
     }
+}
+
+/// Short addresses of the one-line installers on the public demo, and the script in
+/// `scripts/` each one stands for. The scripts stay on GitHub, where anyone can read them.
+const INSTALL_SCRIPTS: [(&str, &str); 4] = [
+    ("/install.sh", "install-app.sh"),
+    ("/install.ps1", "install-app.ps1"),
+    ("/cli.sh", "install.sh"),
+    ("/cli.ps1", "install.ps1"),
+];
+
+fn install_routes() -> Router {
+    INSTALL_SCRIPTS
+        .iter()
+        .fold(Router::new(), |router, (path, script)| {
+            let target =
+                format!("https://raw.githubusercontent.com/002love/bside/main/scripts/{script}");
+            router.route(path, get(async move || Redirect::temporary(&target)))
+        })
 }
 
 /// Removes the temporary demo directory when dropped.

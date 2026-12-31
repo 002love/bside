@@ -1,6 +1,6 @@
 #!/bin/sh
 # One-line installer for the bside desktop app (macOS & Linux):
-#   curl -fsSL https://raw.githubusercontent.com/002love/bside/main/scripts/install-app.sh | sh
+#   curl -fsSL https://bside.dentry.rocks/install.sh | sh
 #
 # Optional environment variables:
 #   BSIDE_VERSION       Release tag to install (e.g. v0.53.1). Defaults to latest release.
