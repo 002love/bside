@@ -174,6 +174,7 @@ fn device(id: &str, name: &str, device_type: &str, volume: u8, active: bool) -> 
         volume_raw: percent_to_spotify_volume(volume),
         supports_volume: true,
         volume_steps: 64,
+        is_soloist: false,
     }
 }
 

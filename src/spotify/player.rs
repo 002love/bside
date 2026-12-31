@@ -46,6 +46,9 @@ pub const MAX_QUEUED_AT_ONCE: usize = 100;
 /// How long after the expected end of a song the news of the next one may take.
 const NEWS_MS: i64 = 2_000;
 
+/// What the player that bside brings along calls itself in Spotify's list of devices.
+const SOLOIST_BRAND: &str = "Soloist";
+
 /// The player option that Smart Shuffle is, and its value when it is on.
 pub(crate) const CONTEXT_ENHANCEMENT: &str = "context_enhancement";
 pub(crate) const WITH_PICKS: &str = "RECOMMENDATION";
@@ -117,6 +120,9 @@ pub struct PlayerDevice {
     pub volume_raw: u32,
     pub supports_volume: bool,
     pub volume_steps: i32,
+    /// The player that bside brings along, on this machine or another one.
+    #[serde(skip)]
+    pub is_soloist: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -772,6 +778,7 @@ fn parse_device(map_id: &str, info: &DeviceInfo, active_device_id: Option<&str>)
         volume_raw,
         supports_volume,
         volume_steps,
+        is_soloist: info.brand.trim() == SOLOIST_BRAND,
     }
 }
 
@@ -3523,6 +3530,7 @@ mod tests {
             volume_raw: 32_768,
             supports_volume: true,
             volume_steps: 64,
+            is_soloist: false,
         };
 
         let mut snap = PlayerSnapshot {

@@ -202,6 +202,44 @@ describe('when DJ is unavailable in the region', () => {
 });
 
 describe('the talk', () => {
+  it('stays at the end of the talk while it grows, unless somebody went up to read', async () => {
+    const observers: (() => void)[] = [];
+    const resized = () => observers.forEach((tell) => tell());
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    talk.turns = [turn(1)];
+    await show();
+    const scroller = host.querySelector('ol')!.parentElement!.parentElement!;
+    let height = 500;
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => height });
+    Object.defineProperty(scroller, 'clientHeight', { value: 300 });
+    const scrollTo = (top: number) => {
+      scroller.scrollTop = top;
+      scroller.dispatchEvent(new Event('scroll'));
+    };
+    resized();
+    scrollTo(200);
+
+    // The songs replace their empty places: the browser moves the talk before it says that it grew.
+    height = 800;
+    scrollTo(120);
+    resized();
+    expect(scroller.scrollTop).toBe(800);
+
+    scrollTo(100);
+    height = 900;
+    resized();
+    expect(scroller.scrollTop).toBe(100);
+  });
+
   it('shows what plays, and pauses it with the record of its mood', async () => {
     talk.turns = [turn(1), turn(2, { mood_id: 'Workout' })];
     player.context = { uri: DJ_URI };

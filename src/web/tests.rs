@@ -1161,6 +1161,7 @@ async fn test_player_endpoints_and_sse_contract() {
                 volume_raw: 42598,
                 supports_volume: true,
                 volume_steps: 64,
+                is_soloist: false,
             }],
             is_playing: true,
             is_paused: false,
