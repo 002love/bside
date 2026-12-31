@@ -157,12 +157,12 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 | **Friends** | Everyone at once: a record for every friend who is playing, with track, progress and Listen along, then what the others played last, and streaks, repeats, new favorites and shared tracks. Updates arrive over SSE. |
 | **Friends: Activity** | What changed on their profiles, and who follows whom among them |
 | **Friends → Stats** | Listening totals and charts for the whole group or just the people you choose |
-| **Friends → Taste match** | Select a match to compare genres and get song suggestions in either direction. Filters can also show every pair. Shared music, the genre map and trendsetters follow below. |
+| [**Friends → Taste match**](assets/screenshots/taste-match.png) | Select a match to compare genres and get song suggestions in either direction. Filters can also show every pair. Shared music, the genre map and trendsetters follow below. |
 | **A friend's page** | Overview, listening, connections and changes. Open **Taste** to see how closely you match and explore all their tagged genres for the period, including genres only they play. |
 | **Library** | Your own playlists, folders, albums and artists, see [Library](#library) |
 | **Library: From friends** | Every playlist, album, Liked Songs and private context your friends played from, as a list or cover gallery, with rebuilt tracklists and exports |
 | **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export of everything that matches |
-| **Your profile → Overview** | Top artists and tracks, recent plays and public playlists |
+| [**Your profile → Overview**](assets/screenshots/profile.png) | Top artists and tracks, recent plays and public playlists |
 | **Your profile → Listening** | Listening time, most played track, changes from the previous period, activity charts and heatmap, top tracks and artists, listening sources and decades |
 | **Your profile → Taste** | All your tagged genres, the artists behind them and your closest matches. Select a person to open their comparison or choose **All matches** to see the group. |
 | **Your profile → Connections** | Followers, following and profile changes |
