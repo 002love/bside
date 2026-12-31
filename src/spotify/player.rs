@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use super::crossfade::{MAX_CROSSFADE_MS, full_duration_ms, planned_end_ms, skipped_intro_ms};
 use super::dj::{
     DJ_UNAVAILABLE_MESSAGE, DjNow, dj_now, dj_uri, fetch_session_url, jump_json, request_json,
+    start_request_json,
 };
 use super::models::{
     NamedUri, SPOTIFY_VOICE_CLIP_PREFIX, classify_context_type, is_spotify_dj_context,
@@ -2081,6 +2082,22 @@ fn no_dj(err: ServiceError) -> PlayerError {
         ServiceError::NoAnswer(_) => PlayerError::offline(err.to_string()),
         _ => PlayerError::command_failed(err.to_string()),
     }
+}
+
+/// Starts the DJ with a request, so that it answers right away instead of greeting first. Asks
+/// `check` right before the command goes out.
+pub(crate) async fn start_dj_with_request(
+    session: &Session,
+    target_device_id: &str,
+    words: &str,
+    check: impl Fn() -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
+    // The player would only fall silent where Spotify has no DJ.
+    fetch_session_url(session).await.map_err(no_dj)?;
+    let request = start_request_json(words, Utc::now().timestamp_millis())
+        .map_err(|err| PlayerError::command_failed(err.to_string()))?;
+    check()?;
+    send_connect_command(session, target_device_id, &request).await
 }
 
 /// Tells the DJ what to play. Only while it listens, or the player turns the request down.

@@ -18,6 +18,7 @@ struct Stage {
     jumped: AtomicUsize,
     heard: StdMutex<Vec<String>>,
     blocks: StdMutex<Vec<DjBlock>>,
+    accepts_prompt_on_start: bool,
     is_silent: bool,
 }
 
@@ -33,6 +34,7 @@ impl Stage {
             jumped: AtomicUsize::new(0),
             heard: StdMutex::default(),
             blocks: StdMutex::default(),
+            accepts_prompt_on_start: false,
             is_silent: false,
         }
     }
@@ -70,6 +72,17 @@ impl DjSource for Stage {
         }
         self.show(self.greeting.clone());
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn start_with_request<'a>(&'a self, words: &'a str) -> BoxFuture<'a, Result<bool, PlayerError>> {
+        Box::pin(async move {
+            if !self.accepts_prompt_on_start {
+                return Ok(false);
+            }
+            self.heard.lock().unwrap().push(words.to_string());
+            self.show(self.answers.lock().unwrap().pop_front().unwrap_or_default());
+            Ok(true)
+        })
     }
 
     fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>> {
@@ -154,6 +167,43 @@ fn form(name: &str) -> MoodForm {
         label: "#445566".to_string(),
         picture: None,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mood_can_start_with_its_answer_without_a_welcome_or_second_request() {
+    let db = TempDb::new("prompt-on-start");
+    // As Spotify plays it: the album goes on for a moment, then the DJ announces the first song. It
+    // neither repeats the request nor marks the session as an answer.
+    let now = dj("new", None, false);
+    let intro = vec![
+        an_album(),
+        playing(now.clone(), &["clip:a", "a", "b"]),
+        playing(now.clone(), &["clip:a", "b", "c"]),
+        playing(now, &["a", "b", "c"]),
+    ];
+    let stage = Stage {
+        accepts_prompt_on_start: true,
+        blocks: StdMutex::new(vec![DjBlock {
+            songs: ["a", "b", "c"].map(|song| format!("spotify:track:{song}")).to_vec(),
+            intro: Some("Here's some synths.".to_string()),
+            ..Default::default()
+        }]),
+        ..Stage::new(an_album(), vec![], vec![intro])
+    };
+    let (hub, stage) = hub(stage, &db);
+    let mut changes = hub.subscribe();
+    hub.ask(None, Some("night-drive".to_string())).await.unwrap();
+    let view = answered(&hub, &mut changes).await;
+    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+    assert_eq!(stage.heard(), [view.moods[0].words.clone()]);
+    assert_eq!(view.turns.len(), 1);
+    assert_eq!(view.turns[0].problem, None);
+    assert_eq!(view.turns[0].songs.len(), 3);
+    while hub.view().await.unwrap().turns[0].announces.is_none() {
+        changes.recv().await.unwrap();
+    }
+    let view = hub.view().await.unwrap();
+    assert_eq!(view.turns[0].announces.as_deref(), Some("Here's some synths."));
 }
 
 #[tokio::test(start_paused = true)]
