@@ -408,6 +408,7 @@ export function LyricsView({
     >
       <div
         ref={scrollRef}
+        data-autoscroll={(isSynced ? !isAway : scrollsByItself) || undefined}
         dir={isRtl ? 'rtl' : 'ltr'}
         onWheel={lookAround}
         onTouchMove={lookAround}
