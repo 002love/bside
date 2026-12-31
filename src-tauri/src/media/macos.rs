@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use block2::RcBlock;
 use bside::soloist::{MediaCommand, MediaPlaybackStatus, SystemMediaState};
@@ -14,7 +15,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::AnyThread;
 use objc2_app_kit::{
-    NSImage, NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+    NSImage, NSRunningApplication, NSWorkspace, NSWorkspaceDidWakeNotification,
+    NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
@@ -34,12 +36,23 @@ use tokio::sync::mpsc;
 
 use super::{now_ms, BackendEvent, MediaArtwork};
 
+/// The Spotify app shows what bside plays as if it played it itself, and a moment after a start
+/// takes the system's player slot. Notch apps such as Vorssaint send their buttons only to the
+/// app in that slot, so bside takes it back. The second try is for a slow day.
+const TAKE_BACK_AFTER: [Duration; 2] = [Duration::from_millis(1500), Duration::from_millis(4000)];
+/// macOS gives the slot to a player that starts to play, so bside shows a pause this long.
+const STEP_ASIDE_FOR: Duration = Duration::from_millis(100);
+const SPOTIFY_APP: &str = "com.spotify.client";
+
 struct MainThreadState {
     targets: Vec<(Retained<MPRemoteCommand>, Retained<AnyObject>)>,
     power_observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     commands_enabled: bool,
     seek_enabled: bool,
     cached_artwork: Option<(String, Retained<MPMediaItemArtwork>)>,
+    /// The track shown as playing, and how many plays have begun.
+    playing_track: Option<String>,
+    plays: u64,
 }
 
 impl MainThreadState {
@@ -50,6 +63,27 @@ impl MainThreadState {
             commands_enabled: false,
             seek_enabled: false,
             cached_artwork: None,
+            playing_track: None,
+            plays: 0,
+        }
+    }
+
+    /// The number of the play that `state` begins: a start, a resume or another track.
+    fn begins_to_play(&mut self, state: &SystemMediaState) -> Option<u64> {
+        let playing =
+            (state.status != MediaPlaybackStatus::Paused).then(|| state.track_uri.clone());
+        let begins = playing.is_some() && playing != self.playing_track;
+        self.playing_track = playing;
+        begins.then(|| {
+            self.plays += 1;
+            self.plays
+        })
+    }
+
+    /// Shows `shown` as the playback state, as long as bside still plays the play `play`.
+    fn show_during(&self, play: u64, shown: MPNowPlayingPlaybackState) {
+        if self.plays == play && self.playing_track.is_some() {
+            unsafe { MPNowPlayingInfoCenter::defaultCenter().setPlaybackState(shown) };
         }
     }
 
@@ -125,6 +159,7 @@ impl MainThreadState {
 
     fn clear_now_playing(&mut self) {
         self.cached_artwork = None;
+        self.playing_track = None;
         unsafe {
             let center = MPNowPlayingInfoCenter::defaultCenter();
             center.setPlaybackState(MPNowPlayingPlaybackState::Stopped);
@@ -204,13 +239,13 @@ impl MacOsBackend {
         _seeked: bool,
     ) {
         let state = state.clone();
+        let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || {
-            MAIN_STATE.with(|slot| {
-                let mut guard = slot.borrow_mut();
-                let Some(main) = guard.as_mut() else {
-                    return;
-                };
+            with_state(|main| {
                 apply_now_playing(main, &state, artwork.as_deref());
+                if let Some(play) = main.begins_to_play(&state) {
+                    take_the_slot_back(app, play);
+                }
             });
         });
     }
@@ -242,6 +277,38 @@ impl MacOsBackend {
             let _ = tokio::time::timeout(std::time::Duration::from_millis(500), done_rx).await;
         }
     }
+}
+
+fn with_state(act: impl FnOnce(&mut MainThreadState)) {
+    MAIN_STATE.with(|slot| {
+        if let Some(main) = slot.borrow_mut().as_mut() {
+            act(main);
+        }
+    });
+}
+
+/// Takes the player slot back from the Spotify app, for the play that has just begun.
+fn take_the_slot_back(app: AppHandle, play: u64) {
+    tauri::async_runtime::spawn(async move {
+        let started = tokio::time::Instant::now();
+        for after in TAKE_BACK_AFTER {
+            tokio::time::sleep_until(started + after).await;
+            let _ = app.run_on_main_thread(move || {
+                if spotify_app_runs() {
+                    with_state(|main| main.show_during(play, MPNowPlayingPlaybackState::Paused));
+                }
+            });
+            tokio::time::sleep(STEP_ASIDE_FOR).await;
+            let _ = app.run_on_main_thread(move || {
+                with_state(|main| main.show_during(play, MPNowPlayingPlaybackState::Playing));
+            });
+        }
+    });
+}
+
+fn spotify_app_runs() -> bool {
+    let id = NSString::from_str(SPOTIFY_APP);
+    !NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).is_empty()
 }
 
 fn register_commands(state: &mut MainThreadState, events: mpsc::UnboundedSender<BackendEvent>) {
@@ -396,6 +463,42 @@ mod tests {
             center.postNotificationName_object(NSWorkspaceDidWakeNotification, None);
             assert!(received.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn a_play_that_begins_is_noticed_once() {
+        let mut main = MainThreadState::new();
+        let mut state = SystemMediaState {
+            track_uri: "spotify:track:one".to_string(),
+            title: "One".to_string(),
+            artists: Vec::new(),
+            album: None,
+            cover_url: None,
+            status: MediaPlaybackStatus::Playing,
+            duration_ms: 200_000,
+            position_ms: 0,
+            position_timestamp_ms: now_ms(),
+            playback_speed: 1.0,
+            volume_percent: Some(70),
+            shuffle: false,
+            repeat_mode: RepeatMode::Off,
+        };
+
+        let first = main.begins_to_play(&state).expect("starting is a new play");
+        // Volume, seeks and buffering change nothing about that.
+        state.volume_percent = Some(40);
+        assert_eq!(main.begins_to_play(&state), None);
+        state.status = MediaPlaybackStatus::Buffering;
+        assert_eq!(main.begins_to_play(&state), None);
+
+        state.status = MediaPlaybackStatus::Paused;
+        assert_eq!(main.begins_to_play(&state), None);
+        state.status = MediaPlaybackStatus::Playing;
+        let resumed = main.begins_to_play(&state).expect("resuming is a new play");
+        assert_ne!(first, resumed);
+
+        state.track_uri = "spotify:track:two".to_string();
+        assert!(main.begins_to_play(&state).is_some(), "another track is a new play");
     }
 
     #[test]
