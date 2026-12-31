@@ -37,6 +37,7 @@ use crate::library::model::LIKED_SONGS_URI;
 /// Where Spotify keeps its picture of the DJ. Covers are elsewhere.
 const DJ_PICTURES: &str = "https://lexicon-assets.spotifycdn.com/";
 const DJ_NARRATOR: &str = "DJ X";
+const CLIP_TITLE: &str = "Up next";
 /// A player only knows it while it mixes.
 const MIX_SIGNAL: &str = "mix-state";
 pub const MAX_SPOTIFY_VOLUME: u32 = 65_535;
@@ -908,7 +909,7 @@ fn parse_queue_item(track: &ProvidedTrack) -> Option<PlayerQueueItem> {
         // Only the clip that comes first has its name already.
         None if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) => {
             artist_name = DJ_NARRATOR.to_string();
-            "Up next".to_string()
+            CLIP_TITLE.to_string()
         }
         None => uri.to_string(),
     };
@@ -961,13 +962,35 @@ pub(super) fn is_made_of_liked_songs(state: &PlayerState) -> bool {
         || says("title", "liked songs")
 }
 
-/// A song can carry the narrator's name alongside the song's artist URI.
-/// Conversely, a real artist can arrive without a URI until metadata loads.
-fn forget_narrator(uri: &str, artists: &mut Vec<NamedUri>, names: &mut String) {
-    if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || artists.is_empty() {
+/// What the DJ calls itself in its clips. That depends on the voice.
+fn narrators(state: &PlayerState) -> Vec<String> {
+    let voice = state.context_metadata.get("dj.voice_id").map(|voice| format!("DJ {}", voice.trim()));
+    let is_clip = |track: &&ProvidedTrack| track.uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX);
+    let clips = state.track.iter().chain(&state.next_tracks).filter(is_clip);
+    let names = clips.filter_map(|clip| Some(clip.metadata.get("artist_name")?.trim().to_string()));
+    [DJ_NARRATOR.to_string()].into_iter().chain(voice).chain(names).collect()
+}
+
+/// A song can carry the narrator's name alongside the song's artist URI, and for a moment the
+/// title of the clip that announces it. Conversely, a real artist can arrive without a URI until
+/// metadata loads.
+fn forget_narrator(
+    narrators: &[String],
+    uri: &str,
+    title: &mut String,
+    artists: &mut Vec<NamedUri>,
+    names: &mut String,
+) {
+    let is_narrator = |artist: &NamedUri| {
+        narrators.iter().any(|narrator| artist.name.eq_ignore_ascii_case(narrator))
+    };
+    if uri.starts_with(SPOTIFY_VOICE_CLIP_PREFIX) || !artists.iter().any(is_narrator) {
         return;
     }
-    artists.retain(|artist| !artist.name.eq_ignore_ascii_case(DJ_NARRATOR));
+    if title == CLIP_TITLE {
+        *title = uri.to_string();
+    }
+    artists.retain(|artist| !is_narrator(artist));
     *names = format_all_artists(artists);
 }
 
@@ -1217,11 +1240,12 @@ pub fn cluster_to_player_snapshot(
         restrictions.can_dj_jump = dj.can_jump;
         // Players turn it down, but Spotify does not say so before one tries.
         restrictions.can_toggle_shuffle = false;
-        for item in &mut queue_next {
-            forget_narrator(&item.uri, &mut item.artists, &mut item.artist_name);
+        let narrators = narrators(player_state);
+        for it in &mut queue_next {
+            forget_narrator(&narrators, &it.uri, &mut it.name, &mut it.artists, &mut it.artist_name);
         }
-        if let Some(track) = &mut track {
-            forget_narrator(&track.uri, &mut track.artists, &mut track.all_artists);
+        if let Some(it) = &mut track {
+            forget_narrator(&narrators, &it.uri, &mut it.name, &mut it.artists, &mut it.all_artists);
         }
     }
 
@@ -2091,16 +2115,29 @@ fn no_dj(err: ServiceError) -> PlayerError {
     }
 }
 
-/// Starts the DJ with a request, so that it answers right away instead of greeting first. Asks
-/// `check` right before the command goes out.
+/// Loads the DJ without a sound.
+pub(crate) async fn load_dj(
+    session: &Session,
+    target_device_id: &str,
+    check: impl Fn() -> Result<(), PlayerError>,
+) -> Result<(), PlayerError> {
+    let request = PlayRequest {
+        context_uri: Some(dj_uri()),
+        initially_paused: Some(true),
+        ..Default::default()
+    };
+    play_if(session, target_device_id, &request, check).await
+}
+
+/// Starts the DJ with a request, so that it answers right away instead of greeting first. A player
+/// that did not have the DJ loaded a moment ago drops the request, and goes on with the last
+/// songs of the DJ. Asks `check` right before the command goes out.
 pub(crate) async fn start_dj_with_request(
     session: &Session,
     target_device_id: &str,
     words: &str,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
-    // The player would only fall silent where Spotify has no DJ.
-    fetch_session_url(session).await.map_err(no_dj)?;
     let request = start_request_json(words, Utc::now().timestamp_millis())
         .map_err(|err| PlayerError::command_failed(err.to_string()))?;
     check()?;
@@ -3440,6 +3477,38 @@ mod tests {
 
         let snap = cluster_to_player_snapshot(&cluster("spotify:playlist:p"), "self", 1_000);
         assert!(snap.restrictions.can_toggle_shuffle);
+    }
+
+    #[test]
+    fn a_song_does_not_keep_the_title_and_the_voice_of_its_announcement() {
+        let mut clip = sample_provided_track("spotify:media:1", "Up next", "DJ Casey");
+        clip.metadata.remove("artist_name:1");
+        let mut state = PlayerState {
+            context_uri: dj_uri(),
+            track: MessageField::some(clip),
+            next_tracks: vec![
+                sample_provided_track("spotify:track:1", "Up next", "DJ Casey"),
+                sample_provided_track("spotify:track:2", "Up next", "DJ Snake"),
+            ],
+            ..Default::default()
+        };
+        let read = |state: &PlayerState| {
+            let cluster = Cluster {
+                player_state: MessageField::some(state.clone()),
+                ..Default::default()
+            };
+            let snap = cluster_to_player_snapshot(&cluster, "self", 1_000);
+            snap.queue_next.into_iter().map(|it| (it.name, it.artist_name)).collect::<Vec<_>>()
+        };
+        let shown = [
+            ("spotify:track:1".to_string(), "Featured Guest".to_string()),
+            ("Up next".to_string(), "DJ Snake, Featured Guest".to_string()),
+        ];
+        assert_eq!(read(&state), shown);
+        // The clip is over, or has not come yet.
+        state.track = MessageField::none();
+        state.context_metadata.insert("dj.voice_id".to_string(), "Casey".to_string());
+        assert_eq!(read(&state), shown);
     }
 
     #[test]

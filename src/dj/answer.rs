@@ -13,9 +13,6 @@ const UNDERSTOOD_CLIP: &str = "spotify:media:0000000000000000000000";
 
 pub(super) struct Answer {
     before: DjNow,
-    /// The DJ was started with the request. Then its whole session is the answer: Spotify does not
-    /// mark it as one, and the DJ goes straight to the first songs.
-    is_from_start: bool,
     has_begun: bool,
     pub mix: String,
     pub says: Option<String>,
@@ -41,18 +38,12 @@ impl Answer {
     pub fn to(before: DjNow) -> Self {
         Self {
             before,
-            is_from_start: false,
             has_begun: false,
             mix: String::new(),
             says: None,
             clip: None,
             songs: Vec::new(),
         }
-    }
-
-    /// The answer to the request that the DJ was started with.
-    pub fn from_start() -> Self {
-        Self { is_from_start: true, has_begun: true, ..Self::to(DjNow::default()) }
     }
 
     pub fn read(&mut self, player: &PlayerSnapshot) -> News {
@@ -78,7 +69,7 @@ impl Answer {
             }
             self.has_begun = true;
         }
-        if !dj.is_answer && !self.is_from_start {
+        if !dj.is_answer {
             if !self.songs.is_empty() {
                 return News::Complete;
             }
