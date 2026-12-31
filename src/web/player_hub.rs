@@ -1069,6 +1069,21 @@ impl PlayerHub {
         queue.hand_over(session, &over).await
     }
 
+    /// Only the built-in player is known to handle a prompt on playlist start.
+    /// A remote player can silently ignore it, so keep the two-step path there.
+    pub(crate) async fn start_dj_with_request(&self, words: &str) -> Result<bool, PlayerError> {
+        let (session, device_id) = self.resolve_session_and_device(None).await?;
+        if self.local_soloist_for(&device_id).await.is_none() || self.uses_shared_speaker() {
+            return Ok(false);
+        }
+        let destination = self.queue_target().await;
+        self.changes_song_by_hand();
+        let may_play = || self.check_jam(&destination);
+        spotify_player::start_dj_with_request(&session, &device_id, words, may_play).await?;
+        self.change_play_order(None);
+        Ok(true)
+    }
+
     /// Tells the DJ what to play, on the player where it is on.
     pub async fn tell_dj(&self, words: &str) -> Result<(), PlayerError> {
         let (session, device_id) = self.resolve_session_and_device(None).await?;

@@ -71,6 +71,10 @@ pub trait DjSource: Send + Sync {
         player
     }
     fn start(&self) -> BoxFuture<'_, Result<(), PlayerError>>;
+    /// False means no command was sent and the player needs a separate start.
+    fn start_with_request<'a>(&'a self, _words: &'a str) -> BoxFuture<'a, Result<bool, PlayerError>> {
+        Box::pin(std::future::ready(Ok(false)))
+    }
     /// Only heard while [`DjNow::listens`]. May not be sent twice.
     fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>>;
     /// Switches to a different vibe while [`DjNow::can_jump`].
@@ -127,6 +131,10 @@ impl DjSource for SpotifyDj {
             };
             self.player.play(request).await.map(|_| ())
         })
+    }
+
+    fn start_with_request<'a>(&'a self, words: &'a str) -> BoxFuture<'a, Result<bool, PlayerError>> {
+        Box::pin(self.player.start_dj_with_request(words))
     }
 
     fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>> {
@@ -691,14 +699,28 @@ impl DjHub {
         words: String,
     ) -> Result<Answer, String> {
         let mut changes = self.source.changes();
-        let before = self.ready_to_tell(&mut changes).await?;
-        self.source.tell(words).await.map_err(|err| err.message)?;
-        let mut answer = Answer::to(before);
+        let current = self.source.player().await;
+        let was_on = current.context.map(|context| context.uri);
+        let mut starting = current.dj.is_none()
+            && self.source.start_with_request(&words).await.map_err(|err| err.message)?;
+        let mut answer = if starting {
+            Answer::from_start()
+        } else {
+            let before = self.ready_to_tell(&mut changes).await?;
+            self.source.tell(words).await.map_err(|err| err.message)?;
+            Answer::to(before)
+        };
         let deadline = Instant::now() + ANSWER_TIMEOUT;
         loop {
             let Some(player) = self.next(&mut changes, deadline).await else {
                 return Err(NO_ANSWER.to_string());
             };
+            // The previous song can still be playing while the DJ prepares the answer.
+            let is_on = player.context.as_ref().map(|context| &context.uri);
+            if starting && player.dj.is_none() && is_on == was_on.as_ref() {
+                continue;
+            }
+            starting = false;
             let had_songs = !answer.songs.is_empty();
             let news = answer.read(&player);
             if matches!(news, News::Some | News::Complete) {
