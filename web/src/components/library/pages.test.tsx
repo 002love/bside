@@ -7,6 +7,7 @@ import { SearchPage } from '@/components/library/SearchPage';
 import { AlbumPage } from '@/components/library/AlbumPage';
 import { ArtistPage } from '@/components/library/ArtistPage';
 import { clearGlimpses, noteGlimpse } from '@/components/library/glimpse';
+import { playlistCount } from '@/components/library/LibraryItems';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { PlaylistPage } from '@/components/library/PlaylistPage';
@@ -1214,6 +1215,11 @@ describe('PlaylistPage', () => {
       return Response.json({ items: all.slice(offset, offset + 200), offset, total: all.length });
     });
     await show(<PlaylistPage uri={uri} />);
+    await act(() => vi.waitFor(() =>
+      expect(box.querySelector('header p')?.textContent).toContain('250 songs, 15 h 4 min'),
+    ));
+    expect(playlistCount(uri, 250)).toBe('250 songs · 15 h 4 min');
+    expect(playlistCount(uri, 249)).toBe('249 songs');
     const find = async (text: string) => {
       const input = box.querySelector<HTMLInputElement>('input[aria-label="Find in 3am drive"]')!;
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -1226,7 +1232,6 @@ describe('PlaylistPage', () => {
 
     await fire(button('Find in 3am drive'), 'click');
     expect(document.activeElement?.tagName).toBe('INPUT');
-    // The last part is loaded only because somebody looks for a song in it.
     await find('song 242');
     await act(() => vi.waitFor(() => expect(names()).toEqual(['Song 242'])));
     expect(rows()[0].getAttribute('aria-keyshortcuts')).toBeNull();

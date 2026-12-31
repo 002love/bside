@@ -2,7 +2,7 @@ import { memo, useCallback, useMemo } from 'react';
 import { Pin } from 'lucide-react';
 import { askAhead } from '@/components/library/askAhead';
 import type { MenuHandlers } from '@/components/library/edit/folderMenu';
-import { countOf, folderDetail, playlistDetail } from '@/components/library/LibraryItems';
+import { folderDetail, playlistCount, playlistDetail } from '@/components/library/LibraryItems';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import {
   COVER_FOCUS,
@@ -70,7 +70,7 @@ export const LikedTile = memo(function LikedTile({
             </span>
             {total !== null && (
               <span className="mt-1 block text-[15px] leading-5 text-white/75">
-                {countOf(total, 'song')}
+                {playlistCount(LIKED_SONGS_URI, total)}
               </span>
             )}
           </span>

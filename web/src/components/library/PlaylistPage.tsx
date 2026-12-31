@@ -122,13 +122,19 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const { isFrom, isPlaying, playThing } = usePlay();
   const [now] = useState(Date.now);
 
-  const { isComplete, needAll } = list;
+  const { isComplete, need, needAll } = list;
   const smart = useSmartOrder(uri, list, canEdit);
   const isSmart = smart.state === 'new' || smart.state === 'saving';
   const isWaiting = ((effectiveOrder !== 'own' || isFinding) && !isComplete) || smart.isWaiting;
   useEffect(() => {
-    if (isWaiting) needAll();
-  }, [isWaiting, needAll]);
+    if (isWaiting) {
+      needAll();
+    } else if (!isComplete && list.songs) {
+      // Read one page at a time for the duration, leaving capacity for scrolling.
+      const missing = list.songs.indexOf(null);
+      if (missing >= 0) need(missing, missing + 1);
+    }
+  }, [isWaiting, isComplete, list.songs, need, needAll]);
   const ordered = useMemo(
     () =>
       smart.songs && isComplete && effectiveOrder !== 'own'
@@ -174,10 +180,7 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const collaboratorCount = Math.max(playlist.collaborator_count ?? 0, collaborators.length);
 
   const total = list.songs?.length ?? playlist.total_songs;
-  const length = useMemo(
-    () => (isComplete ? (list.songs ?? []).reduce((sum, song) => sum + (song?.duration_ms ?? 0), 0) : 0),
-    [isComplete, list.songs],
-  );
+  const length = list.durationMs ?? 0;
   const facts = [total !== null && songCount(total), length > 0 && totalLength(length)];
   const isCounted = facts.some(Boolean);
   const afterMaker = isCounted ? ', ' : '. ';

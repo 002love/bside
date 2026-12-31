@@ -1,3 +1,5 @@
+import { cachedPlaylistLength } from '@/components/library/playlistLength';
+import { totalLength } from '@/components/library/words';
 import { allPlaylists } from '@/lib/libraryApi';
 import { DJ_URI } from '@/types/library';
 import type {
@@ -40,10 +42,16 @@ export function countOf(count: number, one: string): string {
   return `${count.toLocaleString()} ${count === 1 ? one : `${one}s`}`;
 }
 
+export function playlistCount(uri: string, total: number): string {
+  const count = countOf(total, 'song');
+  const ms = cachedPlaylistLength(uri, total);
+  return ms ? `${count} · ${totalLength(ms)}` : count;
+}
+
 /** Whose playlist it is, or how long one's own is. */
 export function playlistDetail(card: PlaylistCard): string {
   if (!card.is_own && card.owner?.name) return `by ${card.owner.name}`;
-  return card.total_songs === null ? 'Playlist' : countOf(card.total_songs, 'song');
+  return card.total_songs === null ? 'Playlist' : playlistCount(card.uri, card.total_songs);
 }
 
 /** Who made an album. An ordinary one is only called an album where other things stand next to it. */
