@@ -29,6 +29,7 @@ import {
 import {
   INSTALL_APP_UNIX_COMMAND,
   INSTALL_APP_WINDOWS_COMMAND,
+  INSTALL_APP_WINGET_COMMAND,
   INSTALL_URL,
   LATEST_RELEASE_URL,
   REPO_URL,
@@ -88,7 +89,13 @@ const ROWS: Row[] = [
 
 const QUICK_INSTALL: Record<
   DesktopSystem,
-  { label: string; prompt: ReactNode; command: string; note: string }
+  {
+    label: string;
+    prompt: ReactNode;
+    command: string;
+    note: string;
+    fallback?: { prompt: string; command: string };
+  }
 > = {
   mac: {
     label: 'Mac',
@@ -107,8 +114,12 @@ const QUICK_INSTALL: Record<
         Open <Name>PowerShell</Name>, paste and press <Name>Enter</Name>.
       </>
     ),
-    command: INSTALL_APP_WINDOWS_COMMAND,
-    note: 'Downloads, verifies the checksum, and installs bside without browser download warnings.',
+    command: INSTALL_APP_WINGET_COMMAND,
+    note: 'Installs from the Windows Package Manager, without browser download warnings. Then open bside from the Start menu.',
+    fallback: {
+      prompt: 'No winget, or you want the newest release right away? Run this instead:',
+      command: INSTALL_APP_WINDOWS_COMMAND,
+    },
   },
   linux: {
     label: 'Linux',
@@ -314,6 +325,14 @@ function QuickInstall({
       <p className="mt-2.5 text-[13px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
         {info.note}
       </p>
+      {info.fallback && (
+        <>
+          <p className="mt-3 text-[13px] leading-relaxed text-pretty text-[var(--ink-secondary)]">
+            {info.fallback.prompt}
+          </p>
+          <Command key={`${selected}-fallback`}>{info.fallback.command}</Command>
+        </>
+      )}
       {onOpenApp && (
         <button type="button" onClick={onOpenApp} className={cn(BRIGHT_CLASS, 'mt-3.5')}>
           Installed? Open bside

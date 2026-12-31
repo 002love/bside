@@ -3603,6 +3603,7 @@ mod tests {
             volume_percent: 50,
             volume_raw: 32767,
             volume_steps: 64,
+            is_soloist: false,
         }
     }
 
