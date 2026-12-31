@@ -23,6 +23,7 @@ use crate::soloist::{SoloistManager, SoloistPhase, SoloistStateSnapshot};
 use crate::spotify::player::MAX_QUEUED_AT_ONCE;
 use crate::spotify::social_connect::SocialConnectEvent;
 use crate::spotify::{
+    DjNow,
     Crossfade, HandOver, LyricsCache, LyricsQuery, LyricsSyncType, PlayRequest, PlayerContext,
     PlayerError, PlayerErrorCode, PlayerQueueItem, PlayerSnapshot, PlayerTrack, QueueChange, QueueMove,
     QueuedSong, RepeatMode, SearchTrackItem, ShuffleMode, SmartShuffle, TrackLyrics, TrackSource,
@@ -141,6 +142,8 @@ enum QueuePlan {
 
 /// How long a player takes to show what it was told. Read too early, it is as before.
 const SETTLES_IN: Duration = Duration::from_millis(1_500);
+/// It takes less than a second.
+const DJ_LOADS_IN: Duration = Duration::from_millis(2_500);
 /// Later than this, the button that goes back starts the song again.
 const GOES_BACK_UNTIL_MS: i64 = 5_000;
 /// After this a song with the same place in the queue is another one.
@@ -1069,20 +1072,28 @@ impl PlayerHub {
         queue.hand_over(session, &over).await
     }
 
+    /// Starts the DJ with a request, and says how the DJ was right before it. `None` if this player
+    /// can not do that.
+    ///
     /// Only the player of bside is known to handle a prompt on playlist start. Others can
     /// silently ignore it, so keep the two-step path there. It often runs on another machine than
     /// this server: the desktop app brings it along and shows the server of the listener.
-    pub(crate) async fn start_dj_with_request(&self, words: &str) -> Result<bool, PlayerError> {
+    pub(crate) async fn start_dj_with_request(&self, words: &str) -> Result<Option<DjNow>, PlayerError> {
         let (session, device_id) = self.resolve_session_and_device(None).await?;
         if !self.starts_dj_with_words(&device_id).await {
-            return Ok(false);
+            return Ok(None);
         }
         let destination = self.queue_target().await;
-        self.changes_song_by_hand();
         let may_play = || self.check_jam(&destination);
+        let mut changes = self.subscribe();
+        let last = self.snapshot().await;
+        self.changes_song_by_hand();
+        spotify_player::load_dj(&session, &device_id, may_play).await?;
+        let before = tokio::time::timeout(DJ_LOADS_IN, loaded_dj(&mut changes, &last)).await;
+        self.changes_song_by_hand();
         spotify_player::start_dj_with_request(&session, &device_id, words, may_play).await?;
         self.change_play_order(None);
-        Ok(true)
+        Ok(Some(before.ok().flatten().or(last.dj).unwrap_or_default()))
     }
 
     async fn starts_dj_with_words(&self, device_id: &str) -> bool {
@@ -2610,6 +2621,27 @@ fn sync_soloist_device(snap: &mut PlayerSnapshot, soloist: &SoloistStateSnapshot
     changed
 }
 
+/// Waits until a player that had `last` has the DJ loaded.
+async fn loaded_dj(
+    changes: &mut broadcast::Receiver<PlayerSnapshot>,
+    last: &PlayerSnapshot,
+) -> Option<DjNow> {
+    let song = |player: &PlayerSnapshot| player.track.as_ref().map(|track| track.uri.clone());
+    let last_mix = last.dj.as_ref().map(|dj| &dj.mix);
+    loop {
+        match changes.recv().await {
+            // The DJ is there before its first song or clip is.
+            Ok(player) if song(&player) == song(last) => {}
+            Ok(player) => match player.dj {
+                Some(dj) if !dj.mix.is_empty() && Some(&dj.mix) != last_mix => return Some(dj),
+                _ => {}
+            },
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
+
 /// Spotify says that the built-in player plays, but that has only just started and has no song. It
 /// means the one before the restart.
 fn is_left_over(snap: &PlayerSnapshot, soloist: &SoloistStateSnapshot) -> bool {
@@ -3374,6 +3406,23 @@ mod tests {
         assert_eq!(clear.await.unwrap_err().code, PlayerErrorCode::Refused);
         assert!(!hub.has_active_clear_queue());
         assert_eq!(hub.snapshot().await.track, fades_in(2).track);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_dj_is_loaded_once_its_first_clip_is_there() {
+        let dj = |mix: &str, song: i64| PlayerSnapshot {
+            dj: Some(DjNow { mix: mix.to_string(), ..Default::default() }),
+            ..fades_in(song)
+        };
+        for last in [fades_in(1), dj("last", 1)] {
+            let (tx, mut changes) = broadcast::channel(8);
+            for player in [fades_in(1), dj("last", 1), dj("new", 1), fades_in(2), dj("new", 3)] {
+                tx.send(player).unwrap();
+            }
+            tx.send(dj("newer", 4)).unwrap();
+            assert_eq!(loaded_dj(&mut changes, &last).await.unwrap().mix, "new");
+            assert_eq!(changes.recv().await.unwrap().dj.unwrap().mix, "newer");
+        }
     }
 
     #[tokio::test]
