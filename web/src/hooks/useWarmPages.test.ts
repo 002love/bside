@@ -85,7 +85,6 @@ describe('warmPages', () => {
   const selfStats30 = buildApiUrl('/api/overview', {
     users: ME,
     days: 30,
-    include_friends: 0,
   });
 
   it('requests exactly what the pages open with', async () => {

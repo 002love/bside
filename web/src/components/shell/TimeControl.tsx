@@ -1,4 +1,10 @@
-import { SegmentedControl } from '@/components/ui/segmented';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import type { TimeframeKey } from '@/types/api';
 
 export const DEFAULT_TIMEFRAME: TimeframeKey = '30';
@@ -18,12 +24,20 @@ export interface TimeControlProps {
 /** The period a page's numbers cover, always visible next to what it changes. */
 export function TimeControl({ value, onChange }: TimeControlProps) {
   return (
-    <SegmentedControl
-      aria-label="Time range"
-      value={value}
-      options={TIMEFRAMES}
-      onChange={onChange}
-      className="max-sm:w-full sm:[&_button]:px-3 [&_button]:text-[13px] max-sm:[&_button]:h-10"
-    />
+    <Select value={value} onValueChange={(next) => onChange(next as TimeframeKey)}>
+      <SelectTrigger
+        aria-label="Time range"
+        className="h-10 w-fit gap-1.5 bg-transparent px-1 text-[13px] font-medium text-[var(--ink-secondary)] hover:bg-transparent hover:text-white focus:bg-transparent focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end" className="min-w-[144px]">
+        {TIMEFRAMES.map((option) => (
+          <SelectItem key={option.value} value={option.value} className="min-h-9 text-[13px]">
+            {option.value === 'all' ? option.label : `Last ${option.label}`}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

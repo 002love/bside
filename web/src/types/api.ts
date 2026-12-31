@@ -247,6 +247,7 @@ export interface GenreShare {
 }
 
 export interface FriendGenreProfile {
+  friend_uri?: string;
   friend: string;
   coverage: number;
   /** Shares aligned with GenreMap.genres. */

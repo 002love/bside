@@ -549,6 +549,90 @@
   contain: paint;
 }
 
+/* Both account actions share one light, in several colors of the portrait: a single dim color
+   turns brown on black. It flows to the button under the pointer. */
+.account-light {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.05);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-hover-out) var(--motion-ease);
+}
+
+.account-light::before {
+  content: '';
+  position: absolute;
+  inset: 0 -50%;
+  background:
+    radial-gradient(ellipse 26% 95% at 30% 116%, color-mix(in oklab, var(--lamp-1) 62%, transparent), transparent),
+    radial-gradient(ellipse 24% 88% at 50% 122%, color-mix(in oklab, var(--lamp-2) 58%, transparent), transparent),
+    radial-gradient(ellipse 26% 105% at 72% 112%, color-mix(in oklab, var(--lamp-3) 52%, transparent), transparent);
+  transform: translateX(-4%);
+  transition: transform 480ms var(--motion-ease);
+}
+
+.account-badge[data-layout="strip"] .account-light::before {
+  inset: -50% 0;
+  background:
+    radial-gradient(ellipse 95% 26% at 20% 72%, color-mix(in oklab, var(--lamp-1) 54%, transparent), transparent),
+    radial-gradient(ellipse 80% 24% at 100% 50%, color-mix(in oklab, var(--lamp-2) 50%, transparent), transparent),
+    radial-gradient(ellipse 100% 26% at 10% 28%, color-mix(in oklab, var(--lamp-3) 46%, transparent), transparent);
+  transform: translateY(4%);
+}
+
+.account-badge:has(> button[aria-expanded]:focus-visible) .account-light::before,
+.account-badge[data-open] .account-light::before {
+  transform: translateX(16%);
+}
+
+.account-badge[data-layout="strip"]:has(> button[aria-expanded]:focus-visible) .account-light::before,
+.account-badge[data-layout="strip"][data-open] .account-light::before {
+  transform: translateY(-16%);
+}
+
+/* The second line has to stay readable on the light. */
+.account-badge-note {
+  color: var(--ink-secondary);
+  transition: color var(--motion-hover-out) var(--motion-ease);
+}
+
+.account-badge:is([data-open], [data-active], :hover, :has(> button:focus-visible)) .account-badge-note {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.account-badge[data-active] .account-light {
+  opacity: 0.6;
+}
+
+.account-badge:is([data-open], :has(> button:focus-visible)) .account-light {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .account-badge:hover .account-light {
+    opacity: 1;
+    transition-duration: var(--motion-hover-in);
+  }
+
+  .account-badge:has(> button[aria-expanded]:hover) .account-light::before {
+    transform: translateX(16%);
+  }
+
+  .account-badge[data-layout="strip"]:has(> button[aria-expanded]:hover) .account-light::before {
+    transform: translateY(-16%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-light::before {
+    transition: none;
+  }
+}
+
 .contain-chrome {
   contain: layout style paint;
 }

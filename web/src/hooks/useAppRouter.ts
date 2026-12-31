@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isJamLink } from '@/lib/jamLink';
 import { LIKED_SONGS_URI } from '@/types/library';
 
+export type ProfileTab = 'overview' | 'listening' | 'taste' | 'connections';
+
 export type NavKey =
   | 'home'
   | 'party'
   | 'jam'
-  | 'overview'
+  | ProfileTab
   | 'history'
   | 'playlists'
+  | 'friend-stats'
   | 'overlap'
   | 'profiles'
   | 'activity'
@@ -42,6 +45,7 @@ export interface AppRouteState {
   activeTab: NavKey;
   focusedContextUri: string | null;
   focusedFriendUri: string | null;
+  friendTab?: ProfileTab;
   /** The Jam somebody was invited to: `/jam?link=…`. The page behind the question is Home. */
   jamLink: string | null;
   /** The artist, album or playlist on the page: `/artist/<id>`, `/playlist/liked`. */
@@ -58,7 +62,7 @@ export interface UseAppRouterResult extends AppRouteState {
   navigatePlaylist: (contextUri: string) => void;
   /** The same instead of the page one is on, so that going back does not end up there again. */
   replaceWithPlaylist: (contextUri: string) => void;
-  navigateFriend: (friendUri: string | null) => void;
+  navigateFriend: (friendUri: string | null, tab?: ProfileTab) => void;
   /** Goes to the page of an artist, an album or a playlist. Any other address does nothing. */
   navigateThing: (uri: string) => void;
   /** Every word typed changes the address, but going back leaves the search at once. */
@@ -78,10 +82,14 @@ const TAB_TO_PATH: Record<NavKey, string> = {
   home: '/',
   party: '/party',
   jam: '/jam',
-  overview: '/overview',
+  overview: '/you',
+  listening: '/you/listening',
+  connections: '/you/connections',
+  'friend-stats': '/friends/stats',
   history: '/history',
   playlists: '/playlists',
-  overlap: '/overlap',
+  taste: '/you/taste',
+  overlap: '/friends/taste-match',
   profiles: '/friends',
   activity: '/friends/activity',
   library: '/library',
@@ -101,9 +109,13 @@ const TAB_TITLES: Record<NavKey, string> = {
   home: 'bside',
   party: 'Party queue — bside',
   jam: 'Jam — bside',
-  overview: 'Your stats — bside',
+  overview: 'Your profile — bside',
+  listening: 'Your listening — bside',
+  connections: 'Your connections — bside',
+  'friend-stats': 'Friends’ stats — bside',
   history: 'History — bside',
   playlists: 'From friends — bside',
+  taste: 'Your taste — bside',
   overlap: 'Taste match — bside',
   profiles: 'Friends — bside',
   activity: 'Activity — bside',
@@ -124,7 +136,14 @@ const PATH_TO_TAB: Record<string, NavKey> = {
   '/': 'home',
   '/party': 'party',
   '/jam': 'jam',
-  '/overview': 'overview',
+  '/you': 'overview',
+  '/you/listening': 'listening',
+  '/you/taste': 'taste',
+  '/you/taste-match': 'overlap',
+  '/friends/taste-match': 'overlap',
+  '/you/connections': 'connections',
+  '/friends/stats': 'friend-stats',
+  '/overview': 'listening',
   '/history': 'history',
   '/playlists': 'playlists',
   '/overlap': 'overlap',
@@ -201,11 +220,13 @@ export function parseLocation(pathname: string, search: string): AppRouteState {
 
   const rawContext = activeTab === 'playlists' ? params.get('context') : null;
   const rawFriend = activeTab === 'profiles' ? params.get('friend') : null;
+  const tab = rawFriend?.trim() ? params.get('tab') : null;
 
   return {
     activeTab,
     focusedContextUri: rawContext && rawContext.trim() !== '' ? rawContext : null,
     focusedFriendUri: rawFriend && rawFriend.trim() !== '' ? rawFriend : null,
+    ...(tab === 'taste' || tab === 'listening' || tab === 'connections' ? { friendTab: tab } : {}),
     jamLink,
     thingUri: null,
     searchText: activeTab === 'search' ? (params.get('q') ?? '') : '',
@@ -225,6 +246,7 @@ export function buildUrl(route: AppRouteState): string {
     params.set('context', route.focusedContextUri);
   } else if (route.activeTab === 'profiles' && route.focusedFriendUri) {
     params.set('friend', route.focusedFriendUri);
+    if (route.friendTab && route.friendTab !== 'overview') params.set('tab', route.friendTab);
   } else if (route.activeTab === 'search' && route.searchText) {
     params.set('q', route.searchText);
   }
@@ -370,10 +392,11 @@ export function useAppRouter(): UseAppRouterResult {
   );
 
   const navigateFriend = useCallback(
-    (friendUri: string | null) => {
+    (friendUri: string | null, tab?: ProfileTab) => {
       pushRoute({
         ...NO_DETAILS,
         activeTab: 'profiles',
+        ...(friendUri && tab && tab !== 'overview' ? { friendTab: tab } : {}),
         focusedFriendUri: friendUri && friendUri.trim() !== '' ? friendUri : null,
       });
     },
@@ -454,6 +477,7 @@ export function useAppRouter(): UseAppRouterResult {
     activeTab: route.activeTab,
     focusedContextUri: route.focusedContextUri,
     focusedFriendUri: route.focusedFriendUri,
+    friendTab: route.friendTab,
     jamLink: route.jamLink,
     thingUri: route.thingUri,
     searchText: route.searchText,

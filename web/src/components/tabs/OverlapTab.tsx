@@ -1,3 +1,6 @@
+import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { useScopedResource } from '@/components/friend/useScopedResource';
+import { LoadError, SectionHeading } from '@/components/friend/parts';
 import { TrackLink } from '@/components/library/MusicLinks';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -6,21 +9,18 @@ import {
   Blend,
   Check,
   ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  Compass,
-  GitCompare,
   Music2,
   RotateCcw,
   Search,
   SearchX,
+  SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react';
 import { EmptyState } from '@/components/EmptyState';
 import { GenreTasteMap } from '@/components/GenreTasteMap';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import { TasteBridgeDialog } from '@/components/TasteBridgeDialog';
+import { TasteComparison } from '@/components/friend/TasteComparison';
 import { UserAvatar, lookupAvatar } from '@/components/UserAvatar';
 import { RowSaveButton } from '@/components/library/edit/SaveButton';
 import { Input } from '@/components/ui/input';
@@ -45,11 +45,11 @@ import {
   type OverlapPersonOption,
   type OverlapSortKey,
 } from '@/lib/overlapFilters';
+import { sameUser } from '@/components/friend/people';
 import { buildApiUrl, isOverlapReport } from '@/lib/pageRequests';
 import { cachedResource, DEFAULT_STALE_TIME_MS, loadResource } from '@/lib/resourceCache';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import {
-  buildUsersParam,
   type AvatarMap,
   type FriendPairOverlap,
   type OverlapReport,
@@ -58,15 +58,14 @@ import {
 } from '@/types/api';
 
 export interface OverlapTabProps {
-  selectedUsers: string[];
+  personName: string;
   days: number | null;
   refreshTick: number;
-  avatarMap: AvatarMap;
-  onOpenFriend?: (userUri: string) => void;
+  showFilters: boolean;
+  onToggleFilters: () => void;
 }
 
 const PAIRS_PAGE_SIZE = 24;
-const INITIAL_PAIRS = 8;
 const INITIAL_SHARED = 4;
 const INITIAL_LEADERS = 10;
 
@@ -113,25 +112,6 @@ function findUserUri(avatarMap: AvatarMap, name: string): string | null {
   return getAvatarNameIndex(avatarMap).get(lower) ?? null;
 }
 
-function findSelfName(avatarMap: AvatarMap): string | null {
-  for (const entry of Object.values(avatarMap)) {
-    if (entry.isSelf && entry.name) return entry.name;
-  }
-  return null;
-}
-
-function resolveUserDisplayName(avatarMap: AvatarMap, userKey: string): string | null {
-  const direct = avatarMap[userKey] ?? avatarMap[userKey.toLowerCase()];
-  if (direct?.name) return direct.name;
-  const lower = userKey.trim().toLowerCase();
-  for (const entry of Object.values(avatarMap)) {
-    if (entry.user_uri.toLowerCase() === lower || entry.name.toLowerCase() === lower) {
-      return entry.name;
-    }
-  }
-  return null;
-}
-
 function ListenerAvatarStack({
   names,
   avatarMap,
@@ -159,7 +139,7 @@ function ListenerAvatarStack({
                 key={name}
                 type="button"
                 onClick={() => onSelectPerson(name)}
-                title={`Focus overlap on ${name}`}
+                title={`Open ${name}`}
                 className="tactile-press relative rounded-full ring-2 ring-[#09090b] transition-transform hover:z-10 hover:scale-110 cursor-pointer"
               >
                 <UserAvatar name={name} imageUrl={imageUrl} size="sm" disableCrossfade />
@@ -189,21 +169,6 @@ function ListenerAvatarStack({
 
 const MATCH_EXPLAINER =
   "Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens. Once enough of both friends' artists have Spotify genres, genre similarity is blended in for up to 30% of the score, so different artists from the same scene still count as common taste.";
-
-function genreStatTooltip(pair: FriendPairOverlap): string {
-  const coverage = Math.round((pair.genre_coverage ?? 0) * 100);
-  const weight = Math.round((pair.genre_weight ?? 0) * 100);
-  if (weight > 0) {
-    return `Genre similarity weighted by log(1 + plays). ${coverage}% of the lighter-tagged friend's plays have genres (${weight}% of match).`;
-  }
-  return `Genre similarity. Only ${coverage}% of one friend's plays have genres so far, so it isn't counted in the match yet.`;
-}
-
-function hasBridgeItems(bridge?: TasteBridge | null): boolean {
-  return Boolean(
-    bridge && (bridge.shared_artist_tracks.length > 0 || bridge.core_artists.length > 0),
-  );
-}
 
 interface OverlapPeoplePickerProps {
   people: OverlapPersonOption[];
@@ -542,277 +507,69 @@ function isBridgeResponse(value: unknown): value is TasteBridgeResponse {
   return valid(response?.bridge_for_a) && valid(response?.bridge_for_b);
 }
 
-function PairBridge({
-  pair, avatarA, avatarB, days, backendUsersParam, onClose,
-}: {
-  pair: FriendPairOverlap;
-  avatarA: string | null;
-  avatarB: string | null;
-  days: number | null;
-  backendUsersParam: string | null;
-  onClose: () => void;
-}) {
-  const url = pair.bridge_for_a && pair.bridge_for_b ? null : buildApiUrl('/api/overlap/bridge', {
-    ...pairListeners(pair), days, users: backendUsersParam,
-  });
-  const [bridge, setBridge] = useState(() => url ? cachedResource(url, isBridgeResponse) : null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (!url) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    loadResource(url, isBridgeResponse, signal, { staleTimeMs: DEFAULT_STALE_TIME_MS })
-      .then((data) => {
-        if (!signal.aborted) setBridge(data);
-      })
-      .catch(() => {
-        if (!signal.aborted) setFailed(true);
-      });
-    return () => controller.abort();
-  }, [url]);
-
-  return (
-    <TasteBridgeDialog
-      pair={pair}
-      bridgeData={url ? bridge : null}
-      loading={!!url && !bridge && !failed}
-      failed={!!url && !bridge && failed}
-      avatarA={avatarA}
-      avatarB={avatarB}
-      onClose={onClose}
-    />
-  );
-}
-
-const PairRow = memo(function PairRow({
-  pair,
-  avatarMap,
-  focusedName,
-  days,
-  backendUsersParam,
-  bridgesIncluded,
-  onSelectPerson,
-  muted = false,
-}: {
-  pair: FriendPairOverlap;
+function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTick, selected, onSelect }: {
+  selected: string | null;
+  onSelect: (key: string) => void;
+  pairs: FriendPairOverlap[];
+  focusedName: string | null;
   avatarMap: AvatarMap;
-  focusedName?: string | null;
   days: number | null;
-  backendUsersParam: string | null;
-  bridgesIncluded?: boolean;
-  onSelectPerson?: (name: string) => void;
-  muted?: boolean;
+  controls: ReactNode;
+  refreshTick: number;
 }) {
-  const scorePct = Math.round(pair.compatibility_score * 100);
-  const artistPct = Math.round((pair.artist_similarity ?? pair.artist_jaccard) * 100);
-  const trackPct = Math.round((pair.track_similarity ?? pair.track_jaccard) * 100);
-  const genrePct =
-    pair.genre_similarity != null ? Math.round(pair.genre_similarity * 100) : null;
-  const genreScored = (pair.genre_weight ?? 0) > 0;
-  const topSharedArtists = pair.top_shared_artists ?? [];
-  const topSharedGenres = pair.top_shared_genres ?? [];
-  const hasBridge =
-    (bridgesIncluded !== true && (!pair.bridge_for_a || !pair.bridge_for_b)) ||
-    hasBridgeItems(pair.bridge_for_a) ||
-    hasBridgeItems(pair.bridge_for_b) ||
-    (pair.genre_overlap?.length ?? 0) > 0;
-  const [bridgeOpen, setBridgeOpen] = useState(false);
-  const closeBridge = useCallback(() => setBridgeOpen(false), []);
-
+  const { selfUri } = useLibraryNav();
+  const pair = pairs.find((item) => pairKey(item) === selected) ?? pairs[0];
+  const url = buildApiUrl('/api/overlap/bridge', { ...pairListeners(pair), days });
+  const bridge = useScopedResource({ owner: url, url, isValid: isBridgeResponse, refreshTick });
   const uriA = pair.friend_a_uri ?? findUserUri(avatarMap, pair.friend_a);
   const uriB = pair.friend_b_uri ?? findUserUri(avatarMap, pair.friend_b);
-  const avatarA = lookupAvatar(avatarMap, uriA, pair.friend_a);
-  const avatarB = lookupAvatar(avatarMap, uriB, pair.friend_b);
-
-  const focusedLower = focusedName?.toLowerCase() ?? null;
-  const isAFocused = focusedLower !== null && pair.friend_a.toLowerCase() === focusedLower;
-  const isBFocused = focusedLower !== null && pair.friend_b.toLowerCase() === focusedLower;
 
   return (
-    <div
-      className={cn(
-        'border-b border-white/[0.07] py-4 transition-colors',
-        muted ? 'opacity-65' : 'hover:bg-white/[0.03] -mx-3 px-3 rounded-[8px]',
-      )}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          {/* Overlapping pair avatars */}
-          <div className="flex shrink-0 items-center -space-x-2">
-            <button
-              type="button"
-              disabled={!onSelectPerson}
-              onClick={() => onSelectPerson?.(pair.friend_a)}
-              title={`Toggle ${pair.friend_a} in filter`}
-              className="tactile-press relative rounded-full ring-2 ring-[#09090b] transition-transform enabled:cursor-pointer enabled:hover:z-10 enabled:hover:scale-105"
-            >
-              <UserAvatar
-                name={pair.friend_a}
-                imageUrl={avatarA}
-                size="md"
-                disableCrossfade
-              />
-            </button>
-            <button
-              type="button"
-              disabled={!onSelectPerson}
-              onClick={() => onSelectPerson?.(pair.friend_b)}
-              title={`Toggle ${pair.friend_b} in filter`}
-              className="tactile-press relative rounded-full ring-2 ring-[#09090b] transition-transform enabled:cursor-pointer enabled:hover:z-10 enabled:hover:scale-105"
-            >
-              <UserAvatar
-                name={pair.friend_b}
-                imageUrl={avatarB}
-                size="md"
-                disableCrossfade
-              />
-            </button>
-          </div>
-
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[14px] font-medium text-white">
+    <div className="grid items-start gap-5 @min-[760px]/page:grid-cols-[minmax(190px,26%)_1fr] @min-[760px]/page:gap-10">
+      <div className="min-w-0">
+        <div role="group" aria-label="Choose a match"
+          className="flex max-h-[504px] snap-x gap-1 overflow-auto overscroll-x-contain @min-[760px]/page:flex-col @min-[760px]/page:snap-y">
+          {pairs.map((item) => {
+            const people = [
+              { name: item.friend_a, uri: item.friend_a_uri },
+              { name: item.friend_b, uri: item.friend_b_uri },
+            ].filter(({ name, uri }) => !focusedName || !(uri && selfUri ? sameUser(uri, selfUri) : sameUser(name, focusedName)));
+            const name = people.map((p) => p.name).join(' & ') || item.friend_b;
+            return (
               <button
+                key={pairKey(item)}
                 type="button"
-                disabled={!onSelectPerson}
-                onClick={() => onSelectPerson?.(pair.friend_a)}
-                className={cn(
-                  'truncate transition-colors enabled:cursor-pointer enabled:hover:text-[var(--accent-ember)]',
-                  isAFocused && 'text-[var(--accent-ember)]',
-                )}
+                aria-pressed={pair === item}
+                aria-label={`Compare with ${name}, ${Math.round(item.compatibility_score * 100)}%`}
+                onClick={() => onSelect(pairKey(item))}
+                className="flex max-w-[85%] shrink-0 snap-start cursor-pointer items-center gap-2.5 rounded-[9px] p-2.5 text-left text-[14px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.05] hover:text-white focus-visible:outline-offset-[-2px] aria-pressed:bg-white/[0.09] aria-pressed:text-white @min-[760px]/page:w-full @min-[760px]/page:max-w-none"
               >
-                {pair.friend_a}
-              </button>
-              <span className="text-[var(--ink-muted)]">&amp;</span>
-              <button
-                type="button"
-                disabled={!onSelectPerson}
-                onClick={() => onSelectPerson?.(pair.friend_b)}
-                className={cn(
-                  'truncate transition-colors enabled:cursor-pointer enabled:hover:text-[var(--accent-ember)]',
-                  isBFocused && 'text-[var(--accent-ember)]',
-                )}
-              >
-                {pair.friend_b}
-              </button>
-            </div>
-            <div className="mt-0.5 text-xs text-[var(--ink-secondary)] tabular-nums">
-              {pair.shared_artists} shared {pair.shared_artists === 1 ? 'artist' : 'artists'} ·{' '}
-              {pair.shared_tracks} shared {pair.shared_tracks === 1 ? 'track' : 'tracks'}
-            </div>
-          </div>
-        </div>
-
-        <div className="shrink-0 text-right">
-          <div
-            className={cn(
-              'text-2xl font-semibold leading-none tracking-[-0.025em] tabular-nums',
-              muted ? 'text-[var(--ink-muted)]' : 'text-white',
-            )}
-          >
-            {scorePct}%
-          </div>
-          <div
-            title={MATCH_EXPLAINER}
-            className="mt-1 text-[12px] text-[var(--ink-muted)]"
-          >
-            Match
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-3.5 h-[4px] w-full overflow-hidden rounded-full bg-white/[0.06]">
-        <div
-          style={{ width: `${muted ? 0 : Math.max(3, scorePct)}%` }}
-          className={cn(
-            'h-full rounded-full',
-            muted ? 'bg-[var(--ink-muted)]/40' : 'bg-[var(--accent-ember)]',
-          )}
-        />
-      </div>
-
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs text-[var(--ink-secondary)] tabular-nums">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span
-            title="Play-weighted cosine similarity across artists in the selected timeframe, weighted by log(1 + plays)."
-            className="inline-flex cursor-default items-center gap-1"
-          >
-            <span>Artists</span>
-            <span className="font-medium text-white">{artistPct}%</span>
-          </span>
-          <span className="text-white/20" aria-hidden="true">
-            ·
-          </span>
-          <span
-            title="Play-weighted cosine similarity across tracks in the selected timeframe, weighted by log(1 + plays)."
-            className="inline-flex cursor-default items-center gap-1"
-          >
-            <span>Tracks</span>
-            <span className="font-medium text-white">{trackPct}%</span>
-          </span>
-          {genrePct != null && (
-            <>
-              <span className="text-white/20" aria-hidden="true">
-                ·
-              </span>
-              <span
-                title={genreStatTooltip(pair)}
-                className="inline-flex cursor-default items-center gap-1"
-              >
-                <span>Genres</span>
-                <span
-                  className={cn(
-                    'font-medium',
-                    genreScored ? 'text-white' : 'text-[var(--ink-muted)]',
-                  )}
-                >
-                  {genrePct}%
+                <span className="flex -space-x-2">
+                  {people.map((p, index) => (
+                    <UserAvatar key={index} name={p.name} imageUrl={lookupAvatar(avatarMap, p.uri, p.name)}
+                      size={people.length > 1 ? 'sm' : 'md'} className="rounded-full ring-2 ring-[var(--bg-canvas)]" />
+                  ))}
                 </span>
-              </span>
-            </>
-          )}
+                <span className="flex-1 truncate">{name}</span>
+                <span className="text-[13px] tabular-nums">{Math.round(item.compatibility_score * 100)}%</span>
+              </button>
+            );
+          })}
         </div>
-
-        {hasBridge && (
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => setBridgeOpen(true)}
-            className="tactile-press inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
-          >
-            <Compass className="h-3.5 w-3.5 text-[var(--accent-ember)]" />
-            <span>Bridge taste</span>
-            <ChevronRight className="h-3 w-3 text-[var(--ink-muted)]" />
-          </button>
-        )}
+        {controls}
       </div>
-
-      {topSharedArtists.length > 0 && (
-        <div className="mt-1.5 truncate text-[12px] text-[var(--ink-muted)]">
-          <span>Top shared: </span>
-          <span className="text-[var(--ink-secondary)]">{topSharedArtists.join(' · ')}</span>
-        </div>
-      )}
-      {topSharedGenres.length > 0 && (
-        <div className="mt-1 truncate text-[12px] text-[var(--ink-muted)]">
-          <span>Shared genres: </span>
-          <span className="text-[var(--ink-secondary)]">{topSharedGenres.join(' · ')}</span>
-        </div>
-      )}
-
-      {bridgeOpen && hasBridge && (
-        <PairBridge
-          days={days}
-          backendUsersParam={backendUsersParam}
-          pair={pair}
-          avatarA={avatarA}
-          avatarB={avatarB}
-          onClose={closeBridge}
-        />
-      )}
+      <TasteComparison
+        key={url}
+        pair={{ ...pair, friend_a_uri: uriA ?? undefined, friend_b_uri: uriB ?? undefined }}
+        avatarA={lookupAvatar(avatarMap, uriA, pair.friend_a)}
+        avatarB={lookupAvatar(avatarMap, uriB, pair.friend_b)}
+        bridgeData={bridge.data}
+        loading={bridge.loading}
+        onRetry={bridge.failed ? bridge.retry : undefined}
+      />
     </div>
   );
-});
+}
 
 function NearViewport({ children }: { children: () => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -883,7 +640,7 @@ function usePage<T>(
           className="tactile-press cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 font-medium text-white hover:bg-white/[0.08]"
           onClick={(event) => goTo(event.currentTarget, current + 1)}
         >
-          Show {Math.min(size, remaining)} more {label}
+          Next {label}
         </button>
       )}
     </div>
@@ -892,29 +649,25 @@ function usePage<T>(
 }
 
 export const OverlapTab = memo(function OverlapTab({
-  selectedUsers,
+  personName,
   days,
   refreshTick,
-  avatarMap,
+  showFilters,
+  onToggleFilters,
 }: OverlapTabProps) {
-  const [filters, setFilters] = useState<OverlapFilterState>(DEFAULT_OVERLAP_FILTERS);
+  const { avatarMap } = useLibraryPeople();
+  const { selfUri } = useLibraryNav();
+  const [filters, setFilters] = useState<OverlapFilterState>(() => ({
+    ...DEFAULT_OVERLAP_FILTERS, selectedPeople: personName ? [personName] : [],
+  }));
+  const [selectedPair, setSelectedPair] = useState<string | null>(null);
+  const ownMatches = filters.selectedPeople.length === 1 && filters.selectedPeople[0] === personName;
   const [searchQuery, setSearchQuery] = useState('');
   const query = useDeferredValue(searchQuery);
   const [showZeroPairs, setShowZeroPairs] = useState(false);
 
-  // If the global filter has exactly 1 user, querying `/api/overlap?users=X` would return 0 pairs.
-  // Fetch the full circle instead and use that 1 user as a focus filter so Overlap still works!
-  const isSingleGlobalFocus = selectedUsers.length === 1;
-  const globalFocusName = useMemo(() => {
-    if (!isSingleGlobalFocus) return null;
-    return resolveUserDisplayName(avatarMap, selectedUsers[0]) ?? selectedUsers[0];
-  }, [isSingleGlobalFocus, avatarMap, selectedUsers]);
-
-  const backendUsersParam = useMemo(
-    () => (selectedUsers.length >= 2 ? buildUsersParam(selectedUsers) : null),
-    [selectedUsers],
-  );
-  const scope = { users: backendUsersParam, days, compact: 1 };
+  // A match takes two people. Fetch the circle and focus on your pairs by default.
+  const scope = { days, compact: 1 };
   const url = buildApiUrl('/api/overlap', { ...scope, shared_limit: 400 });
   const uncappedUrl = buildApiUrl('/api/overlap', { ...scope, shared_limit: 0 });
   const [{ report, reportUrl, failed }, setReport] = useState(() => ({
@@ -930,7 +683,7 @@ export const OverlapTab = memo(function OverlapTab({
   const baseReport = sameScope ? report : cachedResource(url, isOverlapReport);
   const loading = !baseReport && (!sameScope || !failed);
   const expand = baseReport && needsUncappedSharedItems(
-    baseReport, query, filters.selectedPeople.length > 0 || selectedUsers.length > 0, nearEndUrl === url,
+    baseReport, query, filters.selectedPeople.length > 0, nearEndUrl === url,
   );
   const requestUrl = reportUrl === uncappedUrl || expand ? uncappedUrl : url;
   const lastRefresh = useRef(refreshTick);
@@ -959,11 +712,9 @@ export const OverlapTab = memo(function OverlapTab({
     return () => controller.abort();
   }, [requestUrl, url, refreshTick, retry]);
 
-  const selfName = useMemo(() => findSelfName(avatarMap), [avatarMap]);
-
   const availablePeople = useMemo(
-    () => extractOverlapPeople(baseReport, selfName),
-    [baseReport, selfName],
+    () => extractOverlapPeople(baseReport, personName),
+    [baseReport, personName],
   );
 
   const availableNames = useMemo(
@@ -972,29 +723,26 @@ export const OverlapTab = memo(function OverlapTab({
   );
 
   const sanitizedSelectedPeople = useMemo(() => {
-    if (!baseReport || filters.selectedPeople.length === 0) return filters.selectedPeople;
+    if (!baseReport || ownMatches || filters.selectedPeople.length === 0) return filters.selectedPeople;
     const valid = filters.selectedPeople.filter((name) => availableNames.has(name.toLowerCase()));
     return valid.length === filters.selectedPeople.length ? filters.selectedPeople : valid;
-  }, [baseReport, filters.selectedPeople, availableNames]);
+  }, [baseReport, ownMatches, filters.selectedPeople, availableNames]);
 
   const effectiveFilters = useMemo<OverlapFilterState>(() => ({
     ...filters,
     query,
     includeZeroOverlap: showZeroPairs,
-    selectedPeople: !sanitizedSelectedPeople.length && globalFocusName
-      ? [globalFocusName]
-      : sanitizedSelectedPeople,
-  }), [filters, query, globalFocusName, showZeroPairs, sanitizedSelectedPeople]);
+    selectedPeople: sanitizedSelectedPeople,
+  }), [filters, query, showZeroPairs, sanitizedSelectedPeople]);
 
   const filtered = useMemo(
-    () => (baseReport ? filterOverlapReport(baseReport, effectiveFilters, avatarMap) : null),
-    [baseReport, effectiveFilters, avatarMap],
+    () => (baseReport ? filterOverlapReport(baseReport, effectiveFilters, avatarMap, ownMatches ? selfUri : null) : null),
+    [baseReport, effectiveFilters, avatarMap, ownMatches, selfUri],
   );
   const paginationResetKey = useMemo(
     () =>
       [
         url,
-        globalFocusName ?? '',
         query,
         filters.peopleMode,
         filters.minScorePct,
@@ -1002,7 +750,7 @@ export const OverlapTab = memo(function OverlapTab({
         filters.sortBy,
         sanitizedSelectedPeople.join('\x1f'),
       ].join('\0'),
-    [url, globalFocusName, filters, query, sanitizedSelectedPeople],
+    [url, filters, query, sanitizedSelectedPeople],
   );
 
   const handleTogglePerson = useCallback((name: string) => {
@@ -1027,21 +775,29 @@ export const OverlapTab = memo(function OverlapTab({
   }, []);
 
   const handleResetFilters = useCallback(() => {
-    setFilters(DEFAULT_OVERLAP_FILTERS);
+    setFilters({ ...DEFAULT_OVERLAP_FILTERS, selectedPeople: personName ? [personName] : [] });
     setSearchQuery('');
     setShowZeroPairs(false);
-  }, []);
+  }, [personName]);
 
-  const filtersActive = hasActiveOverlapFilters(filters) || searchQuery.trim().length > 0;
+  const filtersActive = (personName ? !ownMatches : !!filters.selectedPeople.length)
+    || hasActiveOverlapFilters({ ...filters, selectedPeople: [] }) || !!searchQuery.trim();
+
+  if (failed && !baseReport) {
+    return <LoadError what="matches" onRetry={() => {
+      setReport((prev) => ({ ...prev, failed: false }));
+      setRetry((value) => value + 1);
+    }} />;
+  }
 
   if (loading && !baseReport) {
     return (
-      <div className="w-full space-y-10 px-6 pt-1 pb-6 lg:px-8">
+      <div className="w-full space-y-10">
         <div>
           <div className="h-7 w-40 rounded bg-white/[0.07]" />
           <div className="mt-2 h-3.5 w-60 rounded bg-white/[0.04]" />
         </div>
-        <div className="grid grid-cols-1 gap-x-10 gap-y-4 border-t border-white/[0.07] pt-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-10 gap-y-4 border-t border-white/[0.07] pt-4 @min-[760px]/page:grid-cols-2">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="border-b border-white/[0.07] py-4 space-y-3">
               <div className="h-5 w-44 rounded bg-white/[0.06]" />
@@ -1062,7 +818,7 @@ export const OverlapTab = memo(function OverlapTab({
       baseReport.shared_artists.length === 0)
   ) {
     return (
-      <div className="w-full space-y-6 px-6 pt-1 pb-6 lg:px-8">
+      <div className="w-full space-y-6">
         <EmptyState
           icon={Blend}
           title="Your taste match is on its way"
@@ -1072,7 +828,8 @@ export const OverlapTab = memo(function OverlapTab({
     );
   }
 
-  const { effectiveMode, activePairs, sharedTracks, sharedArtists, totalPairsBeforeFilters } = filtered;
+  const { effectiveMode, activePairs, sharedTracks, sharedArtists } = filtered;
+  const matchCount = activePairs.length + (showZeroPairs || !activePairs.length ? filtered.zeroPairs.length : 0);
   const showTotals = effectiveMode === 'all' && !query.trim();
   const trackCount = showTotals ? baseReport.total_shared_tracks ?? sharedTracks.length : sharedTracks.length;
   const artistCount = showTotals ? baseReport.total_shared_artists ?? sharedArtists.length : sharedArtists.length;
@@ -1087,29 +844,33 @@ export const OverlapTab = memo(function OverlapTab({
           : null;
 
   return (
-    <div className="w-full space-y-8 px-6 pt-1 pb-6 lg:px-8">
-      {/* Top Heading + Quiet Summary */}
-      <header className="space-y-4 border-b border-white/[0.07] pb-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <p className="text-[14px] text-[var(--ink-secondary)]">
-            {globalFocusName == null
-              ? 'Who matches with whom, and the music they share'
-              : globalFocusName === selfName
-                ? 'Who you match with, and the music you share'
-                : `Who ${globalFocusName} matches with, and the music they share`}
-          </p>
-          <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-            {activePairs.length} {activePairs.length === 1 ? 'match' : 'matches'}
-            {filtersActive &&
-              totalPairsBeforeFilters > activePairs.length &&
-              ` of ${totalPairsBeforeFilters}`}{' '}
-            · {trackCount} shared {trackCount === 1 ? 'track' : 'tracks'} ·{' '}
-            {artistCount} shared {artistCount === 1 ? 'artist' : 'artists'}
-          </span>
+    <div className="w-full space-y-5 @min-[540px]/page:space-y-8">
+      <header className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <div className="mr-auto">
+            <SectionHeading
+              title={ownMatches ? 'Your matches' : 'Taste matches'}
+              detail={<InfoTooltip iconOnly content={MATCH_EXPLAINER} />}
+            />
+            <p className="mt-1 text-[13px] text-[var(--ink-secondary)] tabular-nums @max-[540px]/page:hidden">
+              {matchCount} {matchCount === 1 ? 'match' : 'matches'} ·{' '}
+              {trackCount} shared {trackCount === 1 ? 'track' : 'tracks'} ·{' '}
+              {artistCount} shared {artistCount === 1 ? 'artist' : 'artists'}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-expanded={showFilters}
+            onClick={onToggleFilters}
+            title="Filters (F)"
+            className="inline-flex min-h-10 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-2 text-[14px] text-[var(--ink-secondary)] hover:text-white aria-expanded:text-white"
+          >
+            <SlidersHorizontal className="size-4" />
+            <span>{filtersActive ? 'Edit filters' : 'Filters'}</span>
+          </button>
         </div>
 
-        {/* Inline Taste Overlap Filter Bar */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn('flex-wrap items-center gap-2', showFilters ? 'flex' : 'hidden')}>
           {/* People Multi-Select Picker */}
           <OverlapPeoplePicker
             people={availablePeople}
@@ -1259,7 +1020,7 @@ export const OverlapTab = memo(function OverlapTab({
         </div>
 
         {/* Active selected people chips */}
-        {filters.selectedPeople.length > 0 && (
+        {!ownMatches && filters.selectedPeople.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {filters.selectedPeople.map((name) => {
               const uri = findUserUri(avatarMap, name);
@@ -1294,7 +1055,8 @@ export const OverlapTab = memo(function OverlapTab({
 
       <OverlapResults
         resetKey={paginationResetKey}
-        backendUsersParam={backendUsersParam}
+        selectedPair={selectedPair}
+        onSelectPair={setSelectedPair}
         onNearEnd={handleNearEnd}
         sharedStatus={expand && (
           failed && reportUrl === uncappedUrl ? (
@@ -1308,11 +1070,11 @@ export const OverlapTab = memo(function OverlapTab({
         )}
         filtered={filtered}
         report={baseReport}
+        refreshTick={refreshTick}
         days={days}
         avatarMap={avatarMap}
-        focusedSingleName={effectiveMode === 'focus' ? effectiveFilters.selectedPeople[0] : null}
-        filtersActive={hasActiveOverlapFilters(filters) || !!query.trim()}
-        handleTogglePerson={handleTogglePerson}
+        focusedSingleName={ownMatches ? personName : null}
+        filtersActive={filtersActive}
         showZeroPairs={showZeroPairs}
         setShowZeroPairs={setShowZeroPairs}
       />
@@ -1322,221 +1084,72 @@ export const OverlapTab = memo(function OverlapTab({
 
 // Resetting via `resetKey` keeps every section mounted while starting each list on page one.
 const OverlapResults = memo(function OverlapResults({
-  resetKey, filtered, report, days, backendUsersParam, avatarMap, focusedSingleName, filtersActive,
-  handleTogglePerson, showZeroPairs, setShowZeroPairs, onNearEnd, sharedStatus,
+  resetKey, filtered, report, refreshTick, days, avatarMap, focusedSingleName, filtersActive,
+  showZeroPairs, setShowZeroPairs, onNearEnd, sharedStatus, selectedPair, onSelectPair,
 }: {
+  selectedPair: string | null;
+  onSelectPair: (key: string) => void;
   resetKey: string;
   filtered: FilteredOverlapResult;
   report: OverlapReport;
+  refreshTick: number;
   days: number | null;
-  backendUsersParam: string | null;
   onNearEnd: () => void;
   sharedStatus: ReactNode;
   avatarMap: AvatarMap;
   focusedSingleName: string | null;
   filtersActive: boolean;
-  handleTogglePerson: (name: string) => void;
   showZeroPairs: boolean;
   setShowZeroPairs: (value: boolean) => void;
 }) {
   const { activePairs, zeroPairs, sharedTracks, sharedArtists, trendsetterLeaderboard, genreMap } = filtered;
-  const pairs = usePage(activePairs, INITIAL_PAIRS, 'pairs', resetKey, PAIRS_PAGE_SIZE);
-  const zero = usePage(zeroPairs, PAIRS_PAGE_SIZE, 'zero-overlap pairs', resetKey, PAIRS_PAGE_SIZE);
+  const includeZero = showZeroPairs || !activePairs.length;
+  const matches = includeZero ? [...activePairs, ...zeroPairs] : activePairs;
+  const pairs = usePage(matches, PAIRS_PAGE_SIZE, 'pairs', resetKey, PAIRS_PAGE_SIZE);
   const leaders = usePage(trendsetterLeaderboard, INITIAL_LEADERS, 'listeners', resetKey);
   const tracks = usePage(sharedTracks, INITIAL_SHARED, 'tracks', resetKey, 20, onNearEnd);
   const artists = usePage(sharedArtists, INITIAL_SHARED, 'artists', resetKey, 20, onNearEnd);
   const maxTrendsetter = trendsetterLeaderboard[0]?.[1] ?? 1;
+  const { open } = useLibraryNav();
   const resolveUri = useCallback((name: string) => findUserUri(avatarMap, name), [avatarMap]);
+
+  const openPerson = useCallback((name: string) => {
+    const uri = resolveUri(name);
+    if (uri) open(uri);
+  }, [open, resolveUri]);
 
   return (
     <>
-      {/* Pair Compatibility & Trendsetter Leaderboard */}
-      <section className="grid grid-cols-1 gap-10 border-b border-white/[0.07] pb-10 lg:grid-cols-3">
-        {/* Friend Compatibility */}
-        <div data-page className="scroll-mt-4 space-y-4 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <GitCompare className="h-4 w-4 text-[var(--accent-ember)]" />
-                <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-                  Friend compatibility
-                </h2>
-                <InfoTooltip iconOnly content={MATCH_EXPLAINER} />
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                Ranked taste overlap across shared artists, tracks, and genres
-              </p>
-            </div>
-            <span className="text-xs text-[var(--ink-muted)] tabular-nums">
-              {activePairs.length} {activePairs.length === 1 ? 'pair' : 'pairs'}
-            </span>
-          </div>
-
-          {activePairs.length === 0 ? (
-            <EmptyState
-              icon={SearchX}
-              title="No matching friend pairs"
-              description={
-                filtersActive
-                  ? 'No pairs match the current people, threshold, or search filters. Try widening or resetting your filters.'
-                  : 'Try widening the timeframe or selecting more friends to discover shared music.'
-              }
-            />
-          ) : (
-            <>
-              <div
-                className={cn(
-                  'grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07]',
-                  pairs.rows.length > 1 && 'md:grid-cols-2',
-                )}
-              >
-                {pairs.rows.map((pair) => (
-                  <PairRow
-                    key={pairKey(pair)}
-                    backendUsersParam={backendUsersParam}
-                    pair={pair}
-                    avatarMap={avatarMap}
-                    days={days}
-                    bridgesIncluded={report.bridges_included}
-                    focusedName={focusedSingleName}
-                    onSelectPerson={handleTogglePerson}
-                  />
-                ))}
-              </div>
-
+      <section data-page className="scroll-mt-4 border-b border-white/[0.07] pb-7">
+        {matches.length ? (
+          <PairBrowser
+            key={pairs.start}
+            pairs={pairs.rows}
+            selected={selectedPair}
+            onSelect={onSelectPair}
+            focusedName={focusedSingleName}
+            avatarMap={avatarMap}
+            days={days}
+            refreshTick={refreshTick}
+            controls={<>
               {pairs.controls}
-            </>
-          )}
-
-          {zeroPairs.length > 0 && (
-            <div data-page className="scroll-mt-4 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowZeroPairs(!showZeroPairs)}
-                className="tactile-press inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:border-white/[0.18] hover:text-white cursor-pointer"
-              >
-                {showZeroPairs ? (
-                  <>
-                    <ChevronUp className="h-3.5 w-3.5" />
-                    Hide {zeroPairs.length} zero-overlap{' '}
-                    {zeroPairs.length === 1 ? 'pair' : 'pairs'}
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="h-3.5 w-3.5" />
-                    Show {zeroPairs.length} zero-overlap{' '}
-                    {zeroPairs.length === 1 ? 'pair' : 'pairs'}
-                  </>
-                )}
-              </button>
-
-              {showZeroPairs && (
-                <div className="mt-4 grid grid-cols-1 items-start gap-x-10 border-t border-white/[0.07] md:grid-cols-2">
-                  {zero.rows.map((pair) => (
-                    <PairRow
-                      key={pairKey(pair)}
-                      backendUsersParam={backendUsersParam}
-                      pair={pair}
-                      avatarMap={avatarMap}
-                      days={days}
-                      bridgesIncluded={report.bridges_included}
-                      focusedName={focusedSingleName}
-                      onSelectPerson={handleTogglePerson}
-                      muted
-                    />
-                  ))}
-                  <div className="col-span-full">{zero.controls}</div>
-                </div>
+              {zeroPairs.length > 0 && activePairs.length > 0 && (
+                <button type="button" aria-pressed={showZeroPairs}
+                  onClick={() => setShowZeroPairs(!showZeroPairs)}
+                  className="mt-3 cursor-pointer text-[13px] text-[var(--ink-secondary)] hover:text-white">
+                  {showZeroPairs ? 'Hide' : 'Include'} {zeroPairs.length} {zeroPairs.length === 1 ? 'pair' : 'pairs'} with no overlap
+                </button>
               )}
-            </div>
-          )}
-        </div>
-
-        {/* Trendsetter Leaderboard */}
-        <div data-page className="flex scroll-mt-4 flex-col lg:border-l lg:border-white/[0.07] lg:pl-8">
-          <div className="pb-4">
-            <div className="flex items-center gap-2">
-              <Award className="h-4 w-4 text-[var(--accent-ember)]" />
-              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-                Trendsetters
-              </h2>
-              <InfoTooltip
-                iconOnly
-                content="Who listened to shared tracks first before other friends played them."
-              />
-            </div>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              First to spin shared tracks
-            </p>
-          </div>
-
-          <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
-            {trendsetterLeaderboard.length === 0 ? (
-              <p className="py-8 text-xs text-[var(--ink-muted)]">
-                No trendsetter entries match the current filters.
-              </p>
-            ) : (
-              leaders.rows.map(([name, count], idx) => {
-                const uri = findUserUri(avatarMap, name);
-                const img = lookupAvatar(avatarMap, uri, name);
-                const pct = Math.max(5, (count / maxTrendsetter) * 100);
-
-                return (
-                  <div
-                    key={name}
-                    className="-mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
-                          {String(leaders.start + idx + 1).padStart(2, '0')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePerson(name)}
-                          className="tactile-press inline-flex min-w-0 cursor-pointer items-center gap-2 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
-                        >
-                          <UserAvatar
-                            name={name}
-                            imageUrl={img}
-                            size="sm"
-                            disableCrossfade
-                          />
-                          <span className="truncate">{name}</span>
-                        </button>
-                      </div>
-                      <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
-                        {count} {count === 1 ? 'first' : 'firsts'}
-                      </span>
-                    </div>
-
-                    <div className="mt-2 ml-7 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
-                      <div
-                        style={{ width: `${pct}%` }}
-                        className="h-full rounded-full bg-[var(--accent-ember)]/85"
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-          {leaders.controls}
-        </div>
+            </>}
+          />
+        ) : (
+          <EmptyState
+            icon={SearchX}
+            title="No matching friend pairs"
+            description={filtersActive ? 'Try widening or resetting your filters.' : 'Try a longer time range or choose more friends.'}
+          />
+        )}
       </section>
-
-      {genreMap && (
-        <NearViewport>
-          {() => (
-            <GenreTasteMap
-              genreMap={genreMap}
-              avatarMap={avatarMap}
-              findUserUri={resolveUri}
-              onSelectPerson={handleTogglePerson}
-            />
-          )}
-        </NearViewport>
-      )}
 
       {/* Shared Tracks */}
       <NearViewport>
@@ -1590,7 +1203,7 @@ const OverlapResults = memo(function OverlapResults({
                                   <span>First by</span>
                                   <button
                                     type="button"
-                                    onClick={() => handleTogglePerson(first)}
+                                    onClick={() => openPerson(first)}
                                     className="tactile-press inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--accent-ember)] transition-opacity hover:opacity-85"
                                   >
                                     <UserAvatar
@@ -1615,7 +1228,7 @@ const OverlapResults = memo(function OverlapResults({
                           <ListenerAvatarStack
                             names={t.friends_who_played}
                             avatarMap={avatarMap}
-                            onSelectPerson={handleTogglePerson}
+                            onSelectPerson={openPerson}
                           />
 
                           <div className="flex items-center gap-2">
@@ -1701,7 +1314,7 @@ const OverlapResults = memo(function OverlapResults({
                         <ListenerAvatarStack
                           names={friends}
                           avatarMap={avatarMap}
-                          onSelectPerson={handleTogglePerson}
+                          onSelectPerson={openPerson}
                         />
                         <span className="min-w-[60px] text-right text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
                           {plays.toLocaleString()} {plays === 1 ? 'play' : 'plays'}
@@ -1717,6 +1330,92 @@ const OverlapResults = memo(function OverlapResults({
           </section>
         )}
       </NearViewport>
+      {genreMap && (
+        <NearViewport>
+          {() => (
+            <GenreTasteMap
+              genreMap={genreMap}
+              avatarMap={avatarMap}
+              findUserUri={resolveUri}
+              onOpenFriend={open}
+            />
+          )}
+        </NearViewport>
+      )}
+
+      <section>
+        <div data-page className="flex scroll-mt-4 flex-col">
+          <div className="pb-4">
+            <div className="flex items-center gap-2">
+              <Award className="h-4 w-4 text-[var(--accent-ember)]" />
+              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+                Trendsetters
+              </h2>
+              <InfoTooltip
+                iconOnly
+                content="Who listened to shared tracks first before other friends played them."
+              />
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+              First to spin shared tracks
+            </p>
+          </div>
+
+          <div className="divide-y divide-white/[0.06] border-t border-white/[0.07]">
+            {trendsetterLeaderboard.length === 0 ? (
+              <p className="py-8 text-xs text-[var(--ink-muted)]">
+                No trendsetter entries match the current filters.
+              </p>
+            ) : (
+              leaders.rows.map(([name, count], idx) => {
+                const uri = findUserUri(avatarMap, name);
+                const img = lookupAvatar(avatarMap, uri, name);
+                const pct = Math.max(5, (count / maxTrendsetter) * 100);
+
+                return (
+                  <div
+                    key={name}
+                    className="-mx-2.5 rounded-[8px] px-2.5 py-2.5 transition-colors hover:bg-white/[0.055]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="w-5 shrink-0 text-[12px] text-[var(--ink-muted)] tabular-nums">
+                          {String(leaders.start + idx + 1).padStart(2, '0')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openPerson(name)}
+                          className="tactile-press inline-flex min-w-0 cursor-pointer items-center gap-2 text-[13px] font-medium text-white transition-colors hover:text-[var(--accent-ember)]"
+                        >
+                          <UserAvatar
+                            name={name}
+                            imageUrl={img}
+                            size="sm"
+                            disableCrossfade
+                          />
+                          <span className="truncate">{name}</span>
+                        </button>
+                      </div>
+                      <span className="shrink-0 text-xs font-medium text-[var(--ink-secondary)] tabular-nums">
+                        {count} {count === 1 ? 'first' : 'firsts'}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 ml-7 h-[3px] overflow-hidden rounded-full bg-white/[0.06]">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className="h-full rounded-full bg-[var(--accent-ember)]/85"
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          {leaders.controls}
+        </div>
+      </section>
+
     </>
   );
 });

@@ -203,6 +203,7 @@ pub struct PairGenreShare {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FriendGenreProfile {
+    pub friend_uri: String,
     pub friend: String,
     /// Share of music plays whose artist has genre tags.
     pub coverage: f64,
@@ -233,10 +234,14 @@ fn sorted_shares(vector: &UserGenreVector) -> Vec<(&String, f64)> {
     shares
 }
 
-fn top_genres(vector: &UserGenreVector) -> Vec<GenreShare> {
+fn top_genres(vector: &UserGenreVector, detailed: bool) -> Vec<GenreShare> {
     sorted_shares(vector)
         .into_iter()
-        .take(TOP_GENRES_PER_FRIEND)
+        .take(if detailed {
+            usize::MAX
+        } else {
+            TOP_GENRES_PER_FRIEND
+        })
         .map(|(genre, share)| {
             let mut artists = vector.contributors.get(genre).cloned().unwrap_or_default();
             artists.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
@@ -253,13 +258,14 @@ fn top_genres(vector: &UserGenreVector) -> Vec<GenreShare> {
         .collect()
 }
 
-/// Builds the circle-wide genre matrix; `friends` is `(display name, vector)` in display order.
+/// Profiles and comparisons need every genre. Keep the circle-wide matrix small.
 pub(super) fn build_genre_map(
-    friends: &[(&str, &UserGenreVector)],
+    friends: &[(&str, &str, &UserGenreVector)],
     coverage: GenreCoverage,
+    detailed: bool,
 ) -> GenreMap {
     let mut column_scores: HashMap<&str, (f64, usize)> = HashMap::new();
-    for (_, vector) in friends {
+    for (_, _, vector) in friends {
         for (genre, &share) in &vector.shares {
             let entry = column_scores.entry(genre.as_str()).or_insert((0.0, 0));
             entry.0 += share;
@@ -285,12 +291,13 @@ pub(super) fn build_genre_map(
 
     let profiles = friends
         .iter()
-        .filter(|(_, vector)| !vector.is_empty())
-        .map(|(name, vector)| FriendGenreProfile {
+        .filter(|(_, _, vector)| !vector.is_empty())
+        .map(|(uri, name, vector)| FriendGenreProfile {
+            friend_uri: (*uri).to_owned(),
             friend: (*name).to_string(),
             coverage: vector.coverage,
             shares: genres.iter().map(|g| vector.share(g)).collect(),
-            top_genres: top_genres(vector),
+            top_genres: top_genres(vector, detailed),
         })
         .collect();
 
@@ -302,7 +309,11 @@ pub(super) fn build_genre_map(
 }
 
 /// Per-genre shares for both sides of a pair, strongest combined genres first.
-pub(super) fn pair_genre_overlap(a: &UserGenreVector, b: &UserGenreVector) -> Vec<PairGenreShare> {
+pub(super) fn pair_genre_overlap(
+    a: &UserGenreVector,
+    b: &UserGenreVector,
+    detailed: bool,
+) -> Vec<PairGenreShare> {
     let mut rows: Vec<PairGenreShare> = a
         .shares
         .keys()
@@ -321,7 +332,9 @@ pub(super) fn pair_genre_overlap(a: &UserGenreVector, b: &UserGenreVector) -> Ve
             .then_with(|| (y.share_a + y.share_b).total_cmp(&(x.share_a + x.share_b)))
             .then_with(|| x.genre.cmp(&y.genre))
     });
-    rows.truncate(PAIR_GENRE_ROWS);
+    if !detailed {
+        rows.truncate(PAIR_GENRE_ROWS);
+    }
     rows
 }
 
@@ -406,6 +419,30 @@ mod tests {
     }
 
     #[test]
+    fn detailed_genres_include_the_tail_and_one_sided_listens() {
+        let lk = lookups(&[
+            ("Solo", &["a", "b", "c", "d", "e", "f", "g", "h", "i"]),
+            ("Shared", &["j"]),
+        ]);
+        let a = build_user_genre_vector(&plays(&[("Solo", 9), ("Shared", 1)]), &lk);
+        let b = build_user_genre_vector(&plays(&[("Shared", 1)]), &lk);
+        assert_eq!(top_genres(&a, false).len(), TOP_GENRES_PER_FRIEND);
+        assert_eq!(pair_genre_overlap(&a, &b, false).len(), PAIR_GENRE_ROWS);
+        let profiles = build_genre_map(&[("uri", "Alice", &a)], GenreCoverage::default(), true);
+        let profile = &profiles.friends[0];
+        assert_eq!(profile.friend_uri, "uri");
+        assert_eq!(profile.top_genres.len(), 10);
+        let rows = pair_genre_overlap(&a, &b, true);
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[0].genre, "j");
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|r| r.share_a > 0.0 && r.share_b == 0.0)
+        );
+    }
+
+    #[test]
     fn genre_map_puts_common_genres_first_and_aligns_shares() {
         let lk = lookups(&[
             ("Shared", &["shoegaze"]),
@@ -414,7 +451,11 @@ mod tests {
         ]);
         let a = build_user_genre_vector(&plays(&[("Shared", 2), ("SoloBig", 50)]), &lk);
         let b = build_user_genre_vector(&plays(&[("Shared", 2), ("Other", 4)]), &lk);
-        let map = build_genre_map(&[("Alice", &a), ("Bob", &b)], GenreCoverage::default());
+        let map = build_genre_map(
+            &[("a", "Alice", &a), ("b", "Bob", &b)],
+            GenreCoverage::default(),
+            false,
+        );
         assert_eq!(map.genres[0], "shoegaze");
         for profile in &map.friends {
             assert_eq!(profile.shares.len(), map.genres.len());

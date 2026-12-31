@@ -1,5 +1,5 @@
 import { House, ListMusic, UserRound, Users } from 'lucide-react';
-import type { NavKey } from '@/hooks/useAppRouter';
+import type { NavKey, ProfileTab } from '@/hooks/useAppRouter';
 
 export type SectionKey = 'home' | 'friends' | 'library' | 'you';
 
@@ -9,6 +9,17 @@ export interface Section {
   icon: typeof House;
   /** Pages inside the section; the first one opens by default. */
   tabs: readonly { value: NavKey; label: string }[];
+}
+
+export const PROFILE_TABS = [
+  { value: 'overview', label: 'Overview' },
+  { value: 'listening', label: 'Listening' },
+  { value: 'taste', label: 'Taste' },
+  { value: 'connections', label: 'Connections' },
+] as const satisfies readonly { value: ProfileTab; label: string }[];
+
+export function isProfileTab(tab: NavKey): tab is ProfileTab {
+  return PROFILE_TABS.some(({ value }) => value === tab);
 }
 
 /** The whole navigation. Jam, Listen along and Party queue are reached from what they act on. */
@@ -21,6 +32,8 @@ export const SECTIONS: readonly Section[] = [
     tabs: [
       { value: 'profiles', label: 'Everyone' },
       { value: 'activity', label: 'Activity' },
+      { value: 'friend-stats', label: 'Stats' },
+      { value: 'overlap', label: 'Taste match' },
     ],
   },
   {
@@ -41,12 +54,12 @@ export const SECTIONS: readonly Section[] = [
     key: 'you',
     label: 'You',
     icon: UserRound,
-    tabs: [
-      { value: 'overview', label: 'Stats' },
-      { value: 'overlap', label: 'Taste match' },
-    ],
+    tabs: PROFILE_TABS,
   },
 ];
+
+// On desktop the account picture is the link to your profile.
+export const DESKTOP_SECTIONS = SECTIONS.filter(({ key }) => key !== 'you');
 
 export function sectionOf(tab: NavKey): Section | null {
   return SECTIONS.find((section) => section.tabs.some((t) => t.value === tab)) ?? null;

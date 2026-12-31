@@ -178,9 +178,12 @@ const playSong = (uri) => post('/api/player/play', { track_uri: uri });
 
 /** Opens a section from the sidebar, then one of its pages. */
 async function openPage(page, section, tab) {
-  await glideClick(page, page.locator('nav').getByRole('button', { name: section }).first(), 650);
+  const destination = section === 'You'
+    ? page.getByRole('button', { name: /^Your profile,/ })
+    : page.getByRole('button', { name: new RegExp(`^${section}\\b`) });
+  await glideClick(page, destination.first(), 650);
   await page.waitForTimeout(400);
-  await glideClick(page, page.getByRole('radio', { name: tab, exact: true }).first(), 500);
+  await glideClick(page, page.locator('nav').getByRole('button', { name: tab, exact: true }).first(), 500);
 }
 
 let cursor = { x: VIDEO_VIEWPORT.width * 0.6, y: VIDEO_VIEWPORT.height * 0.55 };
@@ -248,10 +251,13 @@ async function captureScreenshots() {
 
   // Heatmap: 7d timeframe shows the 7×24 weekday-by-hour grid.
   await playSongOf('Theo');
-  await show('/overview');
-  await page.getByRole('radio', { name: '7 days' }).click();
+  await show('/you/listening');
+  await page.getByRole('combobox', { name: 'Time range' }).click();
+  await page.getByRole('option', { name: 'Last 7 days' }).click();
   await page.waitForTimeout(1200);
-  await page.getByRole('tab', { name: 'Heatmap' }).first().click();
+  const heatmap = page.getByRole('tab', { name: 'Heatmap' }).first();
+  await heatmap.click();
+  await heatmap.evaluate((tab) => tab.closest('section').scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(1200);
   await save('heatmap');
 
@@ -322,11 +328,12 @@ async function captureVideo() {
   await page.waitForTimeout(2000);
 
   // 2. Your stats → heatmap.
-  await openPage(page, 'You', 'Stats');
+  await openPage(page, 'You', 'Listening');
   await page.waitForTimeout(900);
-  await glideClick(page, page.getByRole('tab', { name: 'Heatmap' }).first(), 650);
-  await page.waitForTimeout(300);
-  await smoothScroll(page, 330, 500);
+  const heatmap = page.getByRole('tab', { name: 'Heatmap' }).first();
+  await heatmap.evaluate((tab) => tab.closest('section').scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  await page.waitForTimeout(700);
+  await glideClick(page, heatmap, 650);
   await page.waitForTimeout(1500);
 
   // 3. Playlists → a friend's private playlist, rebuilt from observed plays.
@@ -344,9 +351,10 @@ async function captureVideo() {
   await page.waitForTimeout(2200);
 
   // 4. Taste match → taste bridge for the best-matching pair.
-  await openPage(page, 'You', 'Taste match');
+  await openPage(page, 'Friends', 'Taste match');
   await page.waitForTimeout(1200);
-  await glideClick(page, page.getByRole('button', { name: /Bridge taste/ }).first(), 650);
+  await glideClick(page, page.getByRole('button', { name: /^For / }).first(), 650);
+  await smoothScroll(page, 180, 500);
   await page.waitForTimeout(2800);
 
   await cdp.send('Page.stopScreencast');

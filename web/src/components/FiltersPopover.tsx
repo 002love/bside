@@ -2,9 +2,8 @@ import type { RefObject } from 'react';
 import { X } from 'lucide-react';
 import type { FriendOption } from '@/components/FriendMultiSelect';
 import { ListenerPicker } from '@/components/ListenerPicker';
-import { DEFAULT_TIMEFRAME, TIMEFRAMES } from '@/components/shell/TimeControl';
+import { DEFAULT_TIMEFRAME, TimeControl } from '@/components/shell/TimeControl';
 import { PopoverSurface } from '@/components/ui/popover';
-import { SegmentedControl } from '@/components/ui/segmented';
 import type { TimeframeKey } from '@/types/api';
 
 export interface FiltersPopoverProps {
@@ -83,15 +82,9 @@ function FiltersPanel({
         </div>
       </div>
 
-      <div className="shrink-0 space-y-2 px-4 pb-4">
-        <div className="text-[12px] font-medium text-[var(--ink-body)]">Time range</div>
-        <SegmentedControl
-          aria-label="Time range"
-          size="sm"
-          value={timeframe}
-          options={TIMEFRAMES}
-          onChange={onTimeframeChange}
-        />
+      <div className="flex shrink-0 items-center justify-between px-4 pb-2">
+        <span className="text-[13px] text-[var(--ink-secondary)]">Time range</span>
+        <TimeControl value={timeframe} onChange={onTimeframeChange} />
       </div>
 
       <ListenerPicker

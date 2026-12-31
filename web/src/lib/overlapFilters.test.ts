@@ -192,6 +192,14 @@ describe('extractOverlapPeople', () => {
 });
 
 describe('filterOverlapReport', () => {
+  it('limits personal matches to your account when listeners share a display name', () => {
+    const ours = makePair({ friend_a_uri: 'spotify:user:me', friend_b_uri: 'spotify:user:b' });
+    const theirs = { ...ours, friend_a_uri: 'spotify:user:other' };
+    const report = { ...makeReport(), friend_pairs: [theirs, ours] };
+    const result = filterOverlapReport(report, state({ selectedPeople: ['Alice'] }), {}, 'spotify:user:me');
+    expect(result.activePairs).toEqual([ours]);
+  });
+
   it('focuses on 1 person and shows all pairs involving them', () => {
     const res = filterOverlapReport(makeReport(), state({ selectedPeople: ['Alice'] }));
     expect(res.effectiveMode).toBe('focus');

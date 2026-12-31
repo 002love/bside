@@ -36,10 +36,10 @@ export function ProfileArtists({
         title={ranked ? 'Top artists' : 'Recently played artists'}
         detail={ranked && days ? (days === 1 ? 'Last day' : `Last ${days} days`) : undefined}
         action={
-          artists.length > 5 && (
+          artists.length > 3 && (
             <button
               type="button"
-              className={TEXT_BUTTON_CLASS}
+              className={artists.length > 5 ? TEXT_BUTTON_CLASS : `${TEXT_BUTTON_CLASS} @min-[600px]/page:hidden`}
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
             >
@@ -48,7 +48,7 @@ export function ProfileArtists({
           )
         }
       />
-      <ul className={`mt-4 ${COVER_GRID_CLASS}`}>
+      <ul className={`mt-4 ${COVER_GRID_CLASS} ${expanded ? '' : '@max-[600px]/page:[&>li:nth-child(n+4)]:hidden'}`}>
         {(expanded ? artists : artists.slice(0, 5)).map(({ name, uri, cover }) => {
           const address = uri && thingKeyOf(uri) === 'artist' ? uri : '';
           const image = address

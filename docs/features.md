@@ -134,8 +134,8 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 ## Stats, heatmap and taste overlap
 
-- **Stats** (`bside stats` and the You view): plays, listening time, unique tracks and artists, active days, current and longest streak, sessions and average session length, skip rate, average popularity with the most obscure and most mainstream track, top tracks and artists, most-skipped tracks, listening sources, release decades, weekday and hour charts, and a **7×24 weekday-by-hour heatmap** in local time.
-- **Genre taste map** (`bside genres` and Taste match in the You view): artist genres are fetched in the background and cached, giving a friends × genres map. Genre similarity is blended into the match score, so two friends who play different artists from the same scene still match.
+- **Stats** in `bside stats`, your Listening page and Friends → Stats include plays, listening time, unique tracks and artists, active days, current and longest streak, sessions and average session length, skip rate, average popularity with the most obscure and most mainstream track, top tracks and artists, most-skipped tracks, listening sources, release decades, weekday and hour charts, and a **7×24 weekday-by-hour heatmap** in local time.
+- The **Genre taste map** in `bside genres` and Friends → Taste match uses artist genres fetched in the background and cached. Genre similarity is blended into the match score, so two friends who play different artists from the same scene still match.
 - **Versions**: a single and its album version have different Spotify links but the same ISRC, so top tracks, unique tracks and taste overlap count them as one track. History and rebuilt playlists keep the version that was played.
 - **Compatibility**: artist and track similarity (`0.75 × artists + 0.25 × tracks`), with genre similarity blended in once enough of both friends' plays are tagged. Each similarity is a **weighted cosine similarity** over play counts, with each count weighted by `ln(1 + plays)`. Heavy rotation counts for more, but a single looped song can't dominate.
 - **Taste bridges**: for each pair, in each direction, up to 4 tracks by artists you already share that the other person plays and you haven't heard (at most 2 per artist), plus up to 4 of their core artists you have never played, each with a starter track.
@@ -149,25 +149,29 @@ A per-listener state machine turns raw "now playing" presence into clean plays:
 
 ## Web dashboard
 
-`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/`, `/friends`, `/friends?friend=…`, `/friends/activity`, `/library`, `/history`, `/playlists?context=…`, `/overview`, `/overlap`, `/party`).
+`bside ui` serves a React dashboard that is compiled into the binary. Every view has its own URL (`/`, `/friends`, `/friends?friend=…`, `/friends/activity`, `/friends/stats`, `/friends/taste-match`, `/library`, `/history`, `/playlists?context=…`, `/you`, `/you/listening`, `/you/taste`, `/you/connections`, `/party`). On desktop click your picture or name to open your profile. The dots beside it open account actions. On phones tap **You**.
 
 | View | What's there |
 | --- | --- |
 | **Home** | What you played last, to go on with, the friends who are playing right now, and the songs all of them play this week. [**Made for you**](assets/screenshots/home-discovery.png) opens Spotify picks like Daily Mixes, Discover Weekly and Release Radar. **New releases** has albums and singles from artists you follow. Each row appears when Spotify has music for you. **Start a Jam** and **Start a party** are here too. |
 | **Friends** | Everyone at once: a record for every friend who is playing, with track, progress and Listen along, then what the others played last, and streaks, repeats, new favorites and shared tracks. Updates arrive over SSE. |
 | **Friends: Activity** | What changed on their profiles, and who follows whom among them |
-| **A friend's page** | What they play now, top tracks and artists, usual hours, playlists, your match, changelog, and a followers, following and mutuals explorer |
+| **Friends → Stats** | Listening totals and charts for the whole group or just the people you choose |
+| [**Friends → Taste match**](assets/screenshots/taste-match.png) | Select a match to compare genres and get song suggestions in either direction. Filters can also show every pair. Shared music, the genre map and trendsetters follow below. |
+| **A friend's page** | Overview, listening, connections and changes. Open **Taste** to see how closely you match and explore all their tagged genres for the period, including genres only they play. |
 | **Library** | Your own playlists, folders, albums and artists, see [Library](#library) |
 | **Library: From friends** | Every playlist, album, Liked Songs and private context your friends played from, as a list or cover gallery, with rebuilt tracklists and exports |
 | **Library: History** | Infinite-scroll log with search across tracks, artists and albums, a completed/skipped/repeats filter, and CSV export of everything that matches |
-| **You: Stats** | Your plays compared with the period before, summary tiles, activity charts and heatmap, top tracks and artists, listening sources, release decades. Can show any people you pick, or everyone together. |
-| **You: Taste match** | Your matches ranked by score, or every pair, with top shared artists, taste bridges and trendsetters |
+| [**Your profile → Overview**](assets/screenshots/profile.png) | Top artists and tracks, recent plays and public playlists |
+| **Your profile → Listening** | Listening time, most played track, changes from the previous period, activity charts and heatmap, top tracks and artists, listening sources and decades |
+| **Your profile → Taste** | All your tagged genres, the artists behind them and your closest matches. Select a person to open their comparison or choose **All matches** to see the group. |
+| **Your profile → Connections** | Followers, following and profile changes |
 
 Two more pages open from what they act on: **Jam** and **Party queue** (both from Home or the player's queue).
 
 **Two looks.** You choose one when you connect bside for the first time, or when you first open a version that has both, and can switch under **Settings → Look** at any time. With **Panels**, the default, your library is on the left and the queue, friends and history are on the right. **Big record** takes both panels away: the sections and the faces of friends who are playing move to the top, and an artist, an album or a playlist gets a record half as wide as the window, with the songs next to it. The queue then opens over the page. Every device keeps its own choice, and phones look the same either way.
 
-Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, sleep timer, queue, device switching), a 7/30/90 days/all time period, a friend filter in Library and You, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
+Across all views: a Spotify Connect **player bar** (play/pause, previous/next, seek, volume, shuffle and [Smart Shuffle](#library), repeat, sleep timer, queue, device switching), a 7/30/90 days/all time period, a listener filter in Library and Friends → Stats, a track context menu (play, add to queue or remove from it, add to playlist, save, go to artist or album, open in Spotify, copy link, open the listener's page), and sign-in/sign-out.
 
 [**Sleep timer**](assets/screenshots/sleep-timer.jpg). Open **Sleep timer** from the bottom of the Queue panel, the command palette, or the fullscreen player to pause playback automatically after 15, 30, 45 or 60 minutes, a custom number of minutes, or at the end of the current track. The timer runs on the bside server, so the desktop app, browser and phone stay in sync and show a live countdown in the player bar while it is active.
 

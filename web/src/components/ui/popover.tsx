@@ -161,16 +161,22 @@ export function PopoverSurface({
   useEffect(() => {
     if (!open) return;
 
+    // A nested select renders its options in a portal. Let it handle dismissal first.
+    const childList = () => {
+      const trigger = popoverRef.current?.querySelector('button[role="combobox"][aria-expanded="true"]');
+      const id = trigger?.getAttribute('aria-controls');
+      return id ? document.getElementById(id) : null;
+    };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target) return;
       if (anchorRef.current?.contains(target)) return;
-      if (popoverRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target) || childList()?.contains(target)) return;
       onClose();
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented && !childList()) {
         onClose();
       }
     };

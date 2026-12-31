@@ -314,6 +314,7 @@ export function filterOverlapReport(
   report: OverlapReport,
   state: OverlapFilterState,
   avatars?: AvatarMap,
+  ownUri?: string | null,
 ): FilteredOverlapResult {
   const selectedLower = new Set(
     state.selectedPeople.map((name) => name.trim().toLowerCase()).filter(Boolean),
@@ -329,6 +330,9 @@ export function filterOverlapReport(
 
   const isSelected = createListenerMatcher(state.selectedPeople, avatars);
   const pairPassesPeople = (pair: FriendPairOverlap): boolean => {
+    if (ownUri && pair.friend_a_uri && pair.friend_b_uri) {
+      return normalize(pair.friend_a_uri) === normalize(ownUri) || normalize(pair.friend_b_uri) === normalize(ownUri);
+    }
     if (effectiveMode === 'all') return true;
     const hasA = isSelected(pair.friend_a);
     const hasB = isSelected(pair.friend_b);
