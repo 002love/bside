@@ -88,14 +88,19 @@ impl DjSource for Stage {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn start_with_request<'a>(&'a self, words: &'a str) -> BoxFuture<'a, Result<bool, PlayerError>> {
+    fn start_with_request<'a>(
+        &'a self,
+        words: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DjNow>, PlayerError>> {
         Box::pin(async move {
             if !self.accepts_prompt_on_start {
-                return Ok(false);
+                return Ok(None);
             }
+            self.show(self.greeting.clone());
+            let before = self.now.lock().unwrap().dj.clone().unwrap_or_default();
             self.heard.lock().unwrap().push(words.to_string());
             self.show(self.answers.lock().unwrap().pop_front().unwrap_or_default());
-            Ok(true)
+            Ok(Some(before))
         })
     }
 
@@ -207,41 +212,57 @@ fn form(name: &str) -> MoodForm {
     }
 }
 
+/// The DJ as the player loads it without a sound, with the last songs it had.
+fn loaded(mix: &str) -> PlayerSnapshot {
+    let mut now = dj(mix, Some("The last answer."), true);
+    now.listens = false;
+    let player = playing(now, &["clip:old", "old", "older"]);
+    PlayerSnapshot { is_playing: false, is_paused: true, ..player }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_mood_can_start_with_its_answer_without_a_welcome_or_second_request() {
     let db = TempDb::new("prompt-on-start");
-    // As Spotify plays it: the album goes on for a moment, then the DJ announces the first song. It
-    // neither repeats the request nor marks the session as an answer.
-    let now = dj("new", None, false);
-    let intro = vec![
-        an_album(),
-        playing(now.clone(), &["clip:a", "a", "b"]),
-        playing(now.clone(), &["clip:a", "b", "c"]),
-        playing(now, &["a", "b", "c"]),
-    ];
+    let mut thinking = dj("new", None, false);
+    thinking.listens = false;
+    let mut start = vec![playing(thinking, &["clip:0000000000000000000000"])];
+    start.extend(answer("new", "Synths it is.", &["a", "b", "clip:b"]));
+    for now in [an_album(), loaded("paused")] {
+        let stage = Stage {
+            accepts_prompt_on_start: true,
+            ..Stage::new(now.clone(), vec![now, loaded("loaded")], vec![start.clone()])
+        };
+        let (hub, stage) = hub(stage, &db);
+        let mut changes = hub.subscribe();
+        hub.clear().await.unwrap();
+        hub.ask(None, Some("night-drive".to_string())).await.unwrap();
+        let view = answered(&hub, &mut changes).await;
+        assert_eq!(stage.started.load(Ordering::SeqCst), 0);
+        assert_eq!(stage.heard(), [view.moods[0].words.clone()]);
+        assert_eq!(view.turns.len(), 1);
+        assert_eq!(view.turns[0].says.as_deref(), Some("Synths it is."));
+        assert_eq!(view.turns[0].songs.len(), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_the_start_drops_is_told_again() {
+    let db = TempDb::new("prompt-dropped");
+    // The DJ goes on with its last songs, and says nothing about the request.
+    let dropped = vec![playing(dj("new", None, false), &["clip:old", "old", "older"])];
+    let answers = vec![dropped, answer("newer", "Synths it is.", &["a", "b", "clip:b"])];
     let stage = Stage {
         accepts_prompt_on_start: true,
-        blocks: StdMutex::new(vec![DjBlock {
-            songs: ["a", "b", "c"].map(|song| format!("spotify:track:{song}")).to_vec(),
-            intro: Some("Here's some synths.".to_string()),
-            ..Default::default()
-        }]),
-        ..Stage::new(an_album(), vec![], vec![intro])
+        ..Stage::new(an_album(), vec![loaded("loaded")], answers)
     };
     let (hub, stage) = hub(stage, &db);
     let mut changes = hub.subscribe();
     hub.ask(None, Some("night-drive".to_string())).await.unwrap();
     let view = answered(&hub, &mut changes).await;
-    assert_eq!(stage.started.load(Ordering::SeqCst), 0);
-    assert_eq!(stage.heard(), [view.moods[0].words.clone()]);
-    assert_eq!(view.turns.len(), 1);
-    assert_eq!(view.turns[0].problem, None);
-    assert_eq!(view.turns[0].songs.len(), 3);
-    while hub.view().await.unwrap().turns[0].announces.is_none() {
-        changes.recv().await.unwrap();
-    }
-    let view = hub.view().await.unwrap();
-    assert_eq!(view.turns[0].announces.as_deref(), Some("Here's some synths."));
+    let words = view.moods[0].words.clone();
+    assert_eq!(stage.heard(), [words.clone(), words]);
+    assert_eq!(view.turns[0].says.as_deref(), Some("Synths it is."));
+    assert_eq!(view.turns[0].songs.len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

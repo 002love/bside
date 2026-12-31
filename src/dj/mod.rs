@@ -74,9 +74,13 @@ pub trait DjSource: Send + Sync {
         player
     }
     fn start(&self) -> BoxFuture<'_, Result<(), PlayerError>>;
-    /// False means no command was sent and the player needs a separate start.
-    fn start_with_request<'a>(&'a self, _words: &'a str) -> BoxFuture<'a, Result<bool, PlayerError>> {
-        Box::pin(std::future::ready(Ok(false)))
+    /// The DJ right before the request. `None` means no command was sent and the player needs a
+    /// separate start.
+    fn start_with_request<'a>(
+        &'a self,
+        _words: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DjNow>, PlayerError>> {
+        Box::pin(std::future::ready(Ok(None)))
     }
     /// Only heard while [`DjNow::listens`]. May not be sent twice.
     fn tell(&self, words: String) -> BoxFuture<'_, Result<(), PlayerError>>;
@@ -146,7 +150,10 @@ impl DjSource for SpotifyDj {
         })
     }
 
-    fn start_with_request<'a>(&'a self, words: &'a str) -> BoxFuture<'a, Result<bool, PlayerError>> {
+    fn start_with_request<'a>(
+        &'a self,
+        words: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DjNow>, PlayerError>> {
         Box::pin(self.player.start_dj_with_request(words))
     }
 
@@ -764,27 +771,47 @@ impl DjHub {
     ) -> Result<Answer, String> {
         let mut changes = self.source.changes();
         let current = self.source.player().await;
+        let is_on = is_dj_on(&current);
         let was_on = current.context.map(|context| context.uri);
-        let mut starting = current.dj.is_none()
-            && self.source.start_with_request(&words).await.map_err(|err| err.message)?;
-        let mut answer = if starting {
-            Answer::from_start()
-        } else {
-            let before = self.ready_to_tell(&mut changes).await?;
-            self.source.tell(words).await.map_err(|err| err.message)?;
-            Answer::to(before)
+        let last_mix = current.dj.map(|dj| dj.mix);
+        let started = match is_on {
+            true => None,
+            false => self.source.start_with_request(&words).await.map_err(|err| err.message)?,
+        };
+        let mut starting = started.is_some();
+        // A player can start the DJ and drop the request.
+        let mut can_repeat = starting;
+        let mut answer = match started {
+            Some(before) => Answer::to(before),
+            None => {
+                let before = self.ready_to_tell(&mut changes).await?;
+                self.source.tell(words.clone()).await.map_err(|err| err.message)?;
+                Answer::to(before)
+            }
         };
         let deadline = Instant::now() + ANSWER_TIMEOUT;
         loop {
             let Some(player) = self.next(&mut changes, deadline).await else {
                 return Err(NO_ANSWER.to_string());
             };
-            // The previous song can still be playing while the DJ prepares the answer.
-            let is_on = player.context.as_ref().map(|context| &context.uri);
-            if starting && player.dj.is_none() && is_on == was_on.as_ref() {
+            // What was on before can still be there while the DJ prepares the answer.
+            let is_as_before = match &player.dj {
+                Some(dj) => last_mix.as_ref() == Some(&dj.mix),
+                None => player.context.as_ref().map(|context| &context.uri) == was_on.as_ref(),
+            };
+            if starting && is_as_before {
                 continue;
             }
             starting = false;
+            if let Some(dj) = player.dj.as_ref().filter(|dj| can_repeat && dj.listens) {
+                can_repeat = false;
+                if !dj.is_answer {
+                    log::info!("The DJ started without the request, so it is asked again");
+                    answer = Answer::to(dj.clone());
+                    self.source.tell(words.clone()).await.map_err(|err| err.message)?;
+                    continue;
+                }
+            }
             let had_songs = !answer.songs.is_empty();
             let news = answer.read(&player);
             if matches!(news, News::Some | News::Complete) {
@@ -853,10 +880,7 @@ impl DjHub {
         changes: &mut broadcast::Receiver<PlayerSnapshot>,
     ) -> Result<DjNow, String> {
         let player = self.source.player().await;
-        let is_on = player
-            .dj
-            .as_ref()
-            .is_some_and(|dj| dj.is_acknowledging || (!player.is_paused && player.is_playing));
+        let is_on = is_dj_on(&player);
         if let Some(dj) = player.dj.filter(|dj| dj.listens) {
             return Ok(dj);
         }
@@ -1011,6 +1035,11 @@ impl DjHub {
 }
 
 /// The songs of a turn as Spotify has them. The latest if the DJ played them before.
+fn is_dj_on(player: &PlayerSnapshot) -> bool {
+    let is_heard = !player.is_paused && player.is_playing;
+    player.dj.as_ref().is_some_and(|dj| dj.is_acknowledging || is_heard)
+}
+
 fn block_of(blocks: Vec<DjBlock>, songs: &[Song]) -> Option<DjBlock> {
     let shared = |block: &DjBlock| songs.iter().filter(|song| block.songs.contains(&song.uri)).count();
     let best = blocks.into_iter().max_by_key(shared)?;
