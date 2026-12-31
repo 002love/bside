@@ -133,7 +133,9 @@ function FloatingMenu({
       }
     };
 
-    const handleScroll = () => {
+    const handleScroll = (event: Event) => {
+      // Following the song moves the lyrics independently of the menu trigger.
+      if (event.target instanceof HTMLElement && event.target.dataset.autoscroll) return;
       onClose();
     };
 

@@ -182,6 +182,26 @@ function menuLabels() {
 }
 
 describe('NowPlayingFullscreen context menu', () => {
+  it('keeps the menu open as lyrics follow the song and closes it on page scroll', async () => {
+    updateLyricsPrefs({ look: 'lines' });
+    await show();
+    await rightClick(document.querySelector('h2')!);
+    expect(menuLabels()).toContain('Pause');
+
+    await play(10_000);
+    expect(sungLine()).toBe('Line one');
+    // jsdom does not dispatch scroll events for scrollTo.
+    await act(async () => {
+      document.querySelector('.lyrics-scroll')!.dispatchEvent(new Event('scroll'));
+    });
+    expect(menuLabels()).toContain('Pause');
+
+    await act(async () => {
+      document.dispatchEvent(new Event('scroll'));
+    });
+    expect(menuLabels()).toHaveLength(0);
+  });
+
   it('opens the track context menu from cover, title, and artist and prevents default', async () => {
     await show({ lyricsOpen: false });
 
