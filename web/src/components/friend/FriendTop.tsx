@@ -2,14 +2,17 @@ import type { MouseEvent, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Lock, MoreHorizontal, RefreshCw } from 'lucide-react';
 import { playedFrom, showsPrivateLock, trackProgress } from '@/components/friend/friendStats';
+import { askAhead } from '@/components/library/askAhead';
 import { CoverLabel } from '@/components/library/CoverLabel';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { TILE, TilePlay } from '@/components/library/LibraryTileParts';
 import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
 import { ArtistLinks, ThingLink } from '@/components/side/ThingLink';
 import type { FriendPerson, HeroTrack } from '@/components/friend/people';
 import { Sleeve } from '@/components/library/Sleeve';
 import { ThingMenu } from '@/components/library/ThingMenu';
-import { ListenAlongButton, PlayableCover } from '@/components/PlaybackActions';
+import { CoverArt } from '@/components/CoverArt';
+import { ListenAlongButton } from '@/components/PlaybackActions';
 import { PixelEq } from '@/components/PixelEq';
 import { PlaylistCover } from '@/components/PlaylistCover';
 import type { SocialSubTab } from '@/components/SocialConnectionsSection';
@@ -18,6 +21,7 @@ import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
 import { useLiveClock } from '@/hooks/useLiveFeed';
+import { usePlayerCommands, useTrackPlaybackStatus } from '@/hooks/usePlayerSelector';
 import type { AccentPalette } from '@/lib/extractColor';
 import { cn, formatDuration, formatRelativeTime, isInspectableContext } from '@/lib/utils';
 
@@ -116,13 +120,10 @@ export function FriendTop({
           <div className="hidden shrink-0 @min-[640px]/page:block">
             <Sleeve
               front={
-                <PlayableCover
-                  src={track.coverUrl}
-                  trackUri={track.trackUri}
-                  trackName={track.trackName}
-                  size="fluid"
-                  className="h-full w-full rounded-[4px]"
-                  accentColor={palette.accent}
+                <SongSleeve
+                  track={track}
+                  className="h-full w-full"
+                  playClassName="@max-[900px]/page:right-2 @max-[900px]/page:bottom-2 @max-[900px]/page:size-10"
                 />
               }
               label={<CoverLabel imageUrl={track.coverUrl} />}
@@ -132,16 +133,11 @@ export function FriendTop({
               rim={track.playing && <RimProgress track={track} color={palette.accent} />}
             />
           </div>
-          <div className="shrink-0 @min-[640px]/page:hidden">
-            <PlayableCover
-              src={track.coverUrl}
-              trackUri={track.trackUri}
-              trackName={track.trackName}
-              size="sm"
-              className="h-12 w-12"
-              accentColor={palette.accent}
-            />
-          </div>
+          <SongSleeve
+            track={track}
+            className="h-12 w-12 shrink-0 @min-[640px]/page:hidden"
+            playClassName="right-1 bottom-1 size-6"
+          />
           <div className="flex min-w-0 max-w-full flex-1 items-center gap-1 @min-[640px]/page:block">
             <div className="min-w-0 flex-1">
               <Status track={track} palette={palette}>
@@ -164,6 +160,62 @@ export function FriendTop({
       )}
       {contextMenu}
     </header>
+  );
+}
+
+/** Their song's cover, like a tile on Home: it opens the album, the button in its corner plays. */
+function SongSleeve({
+  track,
+  className,
+  playClassName,
+}: {
+  track: HeroTrack;
+  className: string;
+  playClassName: string;
+}) {
+  const { open } = useLibraryNav();
+  const status = useTrackPlaybackStatus(track.trackUri);
+  const { play, togglePlay } = usePlayerCommands();
+  const { album } = track.places;
+  const art = (
+    <CoverArt
+      src={track.coverUrl}
+      alt={track.trackName}
+      size="fluid"
+      className="h-full w-full rounded-[4px]"
+    />
+  );
+  const handlePlay = () => {
+    if (status !== 'none') void togglePlay();
+    else void play({ track_uri: track.trackUri });
+  };
+
+  return (
+    <div className={cn(TILE, className)}>
+      {album ? (
+        <button
+          type="button"
+          onPointerDown={(event) =>
+            askAhead(album.uri, event, { name: album.name, imageUrl: track.coverUrl })
+          }
+          onClick={() => open(album.uri)}
+          aria-label={`Open ${album.name}`}
+          className="block h-full w-full cursor-pointer rounded-[4px] focus-visible:ring-2 focus-visible:ring-white/75 focus-visible:outline-none"
+        >
+          {art}
+        </button>
+      ) : (
+        art
+      )}
+      {track.trackUri && (
+        <TilePlay
+          name={track.trackName}
+          isPlaying={status === 'playing'}
+          onPlay={handlePlay}
+          className={playClassName}
+        />
+      )}
+    </div>
   );
 }
 
