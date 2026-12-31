@@ -821,7 +821,7 @@
 }
 
 /* Text-only and portrait layouts can put part of the label beyond the right edge. */
-.lyrics-record-disc:has(.record-initials) {
+.lyrics-record-disc:has(.horizon-avatar) {
   --center-x: min(var(--disc-x), 100cqw - var(--face) * 0.34);
 }
 
@@ -862,12 +862,8 @@
   animation: bsideOrbitCw 14s linear infinite;
 }
 
-/* Keep initials upright on small records. On the lyrics record they turn with the label. */
-.record-label-spin:has(.record-initials) {
-  animation: none;
-}
-
-.record-label:has(.record-initials) + .record-spindle {
+/* The generated label already includes the spindle. */
+.record-label:has(.horizon-avatar) + .record-spindle {
   display: none;
 }
 
