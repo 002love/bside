@@ -148,24 +148,31 @@ describe('Spotify Jam protocol helpers', () => {
     expect(canStartProtocol(both, 'spotify')).toBe(true);
   });
 
-  it('hides bside-only step-out and rejoin concepts for Spotify Jam', () => {
+  it('says that a pause in a Spotify Jam is only yours and offers the way back', () => {
     const spotifyStepped = jam({
       protocol: 'spotify',
       sync: 'stepped_out',
       on_a_break: true,
+      // Only your own player shows here, and it is silent.
+      is_playing: false,
       drift_ms: null,
       people: [
-        person('Maya', { id: 0, is_host: true, sync: 'waiting' }),
-        person('Sam', { is_you: true, sync: 'waiting' }),
+        person('Maya', { id: 0, is_host: true }),
+        person('Sam', { is_you: true, sync: 'stepped_out' }),
       ],
     });
-    expect(jamStatus(spotifyStepped)).toEqual({ text: 'Listening together', kind: 'good' });
+    expect(jamStatus(spotifyStepped)).toEqual({
+      text: 'You paused. The others go on.',
+      kind: 'calm',
+      action: 'Listen again',
+    });
+    const paused = jam({ protocol: 'spotify', sync: 'paused', is_playing: false });
+    expect(jamStatus(paused)).toEqual({ text: 'Paused', kind: 'calm' });
     expect(jamStatus(jam({ protocol: 'spotify', sync: 'failed' })).action).toBeUndefined();
     expect(jamStatus(jam({ protocol: 'spotify', connection: 'unavailable' })).text).toBe(
       'Could not reach Spotify Jam.',
     );
-    expect(syncLabel('stepped_out', 'spotify')).toBeNull();
-    expect(syncLabel('stepped_out', 'bside')).toBe('Taking a break');
+    expect(syncLabel('stepped_out')).toBe('Taking a break');
     const locked = { ...spotifyStepped, can_control: false };
     const nothing = { areForEveryone: true, canPause: false, canMove: false, canChangeModes: false };
     // You can always pause your own player, but not the speaker of the host.

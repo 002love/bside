@@ -520,15 +520,15 @@ impl SoloistManager {
         let hub = self.player_hub.read().await.clone();
         let dev_id = self.client.device_id().or(snap.device_id);
 
+        // Pausing and the volume of one's own player are always allowed.
+        let is_own = matches!(
+            resolved,
+            MediaCommand::SetVolume(_) | MediaCommand::Pause | MediaCommand::Play
+        );
         // These keys belong to Soloist. They must never take playback back
         // from the shared speaker, or bypass a host's limits via the socket.
         let blocked = || {
             hub.as_ref().is_some_and(|hub| {
-                // Pausing and the volume of one's own player are always allowed.
-                let is_own = matches!(
-                    resolved,
-                    MediaCommand::SetVolume(_) | MediaCommand::Pause | MediaCommand::Play
-                );
                 hub.uses_shared_speaker() || (!is_own && !hub.can_control_playback())
             })
         };
@@ -554,7 +554,8 @@ impl SoloistManager {
                     unreachable!("normalized above")
                 }
             };
-            if res.is_ok() || blocked() {
+            // What a Jam did not take must not happen only here either.
+            if res.is_ok() || blocked() || (!is_own && !hub.follows_library()) {
                 return;
             }
         }

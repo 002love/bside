@@ -1,5 +1,6 @@
 import { Disc3 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { JamFaces } from '@/components/jam/JamFaces';
 import { JamProtocolMark } from '@/components/jam/JamProtocolBadge';
 import { SyncIcon } from '@/components/playerIcons';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
@@ -28,7 +29,6 @@ export function JamStrip({
   playerActionLabel?: string;
 }) {
   const protocol = activeJamProtocol(state) ?? 'bside';
-  const isSpotify = protocol === 'spotify';
   const status = jamStatus(state);
   const line = (
     <span
@@ -86,11 +86,12 @@ export function JamStrip({
             <span className="block truncate @dock/bar:hidden">{line}</span>
           </span>
         </button>
-        <div className="hidden min-w-0 truncate text-center text-[var(--ink-secondary)] @dock/bar:block">
-          {line}
+        <div className="hidden min-w-0 items-center justify-center gap-3 text-[var(--ink-secondary)] @dock/bar:flex">
+          <JamFaces people={state.people} />
+          <span className="min-w-0 truncate">{line}</span>
         </div>
         <div className="flex min-w-0 items-center justify-end">
-          {status.action && !isSpotify ? (
+          {status.action ? (
             <button
               type="button"
               onClick={() => void jam.rejoin()}

@@ -795,7 +795,9 @@ pub(in crate::web) async fn api_auth_logout(
         .map_err(internal_error)?;
 
     state.listen_along.handle_disconnect_or_logout().await;
-    state.jam.leave().await;
+    if let Err(err) = state.jam.leave().await {
+        log::warn!("Signing out without leaving the Spotify Jam: {err}");
+    }
     // Its songs went to the player of this account.
     state.party.stop().await;
     state.player.sign_out().await;

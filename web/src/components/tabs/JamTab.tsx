@@ -294,7 +294,6 @@ function JamRoom({
             people={people}
             ownImageUrl={ownImageUrl}
             accent={accent}
-            protocol={protocol}
             freeSeat={freeSeat}
             onOpenPeople={() => setDialog('people')}
           />
@@ -307,7 +306,6 @@ function JamRoom({
             <StatusLine
               jam={jam}
               state={state}
-              protocol={protocol}
               accent={accent}
               onOpenPlayerSettings={onOpenPlayerSettings}
             />
@@ -420,19 +418,16 @@ function JamRoom({
 function StatusLine({
   jam,
   state,
-  protocol,
   accent,
   onOpenPlayerSettings,
 }: {
   jam: UseJamResult;
   state: JamState;
-  protocol: JamProtocol;
   accent: string;
   onOpenPlayerSettings?: () => void;
 }) {
-  const isSpotify = protocol === 'spotify';
   const status = jamStatus(state);
-  const showRejoin = Boolean(status.action && !isSpotify);
+  const showRejoin = Boolean(status.action);
   const soloist = useSoloist();
   const offerBuiltInPlayer =
     !showRejoin &&

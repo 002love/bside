@@ -52,6 +52,37 @@ describe('the record of a room', () => {
   });
 });
 
+describe('somebody who paused', () => {
+  it.each(PAGES)('stands apart from the others at %i by %i', (width, height) => {
+    const plan = planRoom(width, height);
+    const center = { x: plan.x, y: plan.y };
+    const far = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y);
+    for (let count = 2; count <= plan.seats; count += 1) {
+      for (let away = 1; away < count; away += 1) {
+        const seats = placeSeats(plan, count, away);
+        const firstAway = count - away;
+        for (const [index, seat] of seats.entries()) {
+          const half = plan.face / 2;
+          expect(seat.x - half).toBeGreaterThan(0);
+          expect(seat.x + half).toBeLessThan(plan.isSide ? plan.space - 40 : width);
+          expect(seat.y + half).toBeLessThan(plan.height);
+          const next = seats[index + 1];
+          if (next) expect(far(seat, next)).toBeGreaterThan(plan.face + 4);
+          const offRim = far(seat, center) - plan.size / 2;
+          if (index < firstAway) expect(Math.abs(offRim)).toBeLessThan(1);
+          // Under the record of a phone there is no room, so there only the gap tells.
+          else expect(offRim).toBeGreaterThan(plan.isSide ? plan.face / 3 : -1);
+        }
+        if (firstAway > 1) {
+          const gap = far(seats[firstAway - 1]!, seats[firstAway]!);
+          expect(gap).toBeGreaterThan(far(seats[0]!, seats[1]!) + 8);
+        }
+      }
+    }
+  });
+});
+
 describe('who sits on the rim', () => {
   const others = Array.from({ length: 9 }, (_, n) => person(n + 2));
 
