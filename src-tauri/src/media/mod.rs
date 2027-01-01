@@ -16,6 +16,7 @@ use tauri::AppHandle;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
+mod jam;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -223,9 +224,9 @@ async fn run_loop(
                     #[cfg(target_os = "macos")]
                     BackendEvent::SleepOrWake => soloist.on_sleep_or_wake(),
                     BackendEvent::Command(cmd) => {
-                        let soloist = Arc::clone(&soloist);
+                        let (app, soloist) = (app.clone(), Arc::clone(&soloist));
                         tauri::async_runtime::spawn(async move {
-                            soloist.handle_media_command(cmd).await;
+                            jam::run(&app, &soloist, cmd).await;
                         });
                     }
                     BackendEvent::RaiseWindow => {

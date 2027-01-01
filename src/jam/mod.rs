@@ -28,7 +28,7 @@ use self::app_queue::AppQueue;
 use self::follow::{Command, Failed, Follower, Next, Own, Song, Sync, Target, Wish};
 use self::spotify::{
     ActiveSpotifyJam, SessionUpdateEffect, SpotifyJam, build_session_command,
-    map_session_to_jam_look, map_session_to_jam_state, service_error_to_party_error,
+    map_session_to_jam_look, service_error_to_party_error,
 };
 use crate::listen_along::{
     ListenAlongError, ListenAlongErrorCode, ListenAlongPlayCommand, ListenAlongPlayerAdapter,
@@ -40,7 +40,7 @@ use crate::party::{
 };
 use crate::soloist::SoloistManager;
 use crate::spotify::social_connect::{
-    self, SocialConnectEvent, SocialConnectUpdate, is_spotify_jam_context,
+    self, SocialConnectEvent, SocialConnectSession, SocialConnectUpdate, is_spotify_jam_context,
 };
 use crate::spotify::{
     NamedUri, PlayRequest, PlayerContext, PlayerErrorCode, PlayerQueueItem, PlayerSnapshot,
@@ -916,8 +916,9 @@ impl JamManager {
         Ok(())
     }
 
-    /// Leaves the Jam, or ends it for everyone if it is ours.
-    pub async fn leave(&self) {
+    /// Leaves the Jam, or ends it for everyone if it is ours. An error means that we are still in
+    /// it, because Spotify did not let us go.
+    pub async fn leave(&self) -> Result<(), PartyError> {
         let mut membership = self.joined.lock().await;
         if let Some(active) = self.spotify.take()
             && let Some(hub) = self.player_hub()
@@ -925,31 +926,42 @@ impl JamManager {
         {
             // Also if whoever asked is gone before Spotify answers.
             hub.refresh_player.notify_one();
-            let dev_id = active
-                .local_device_id
-                .or(hub.local_device_id().await);
-            let res = if active.session.is_session_owner {
-                social_connect::end_session(&session, &active.session.session_id, dev_id.as_deref())
-                    .await
-            } else {
-                social_connect::leave_session(
-                    &session,
-                    &active.session.session_id,
-                    dev_id.as_deref(),
-                )
-                .await
+            let device_id = match &active.local_device_id {
+                Some(id) => Some(id.clone()),
+                None => hub.local_device_id().await,
             };
-            if let Err(err) = res {
-                log::warn!("Could not leave/end Spotify Jam cleanly: {err}");
-            }
+            let SocialConnectSession { session_id, is_session_owner, .. } = active.session.clone();
+            // In a task of its own, which goes on then as well. Or the Jam would be over here, but
+            // not for Spotify.
+            let goodbye = tokio::spawn(async move {
+                let device_id = device_id.as_deref();
+                if is_session_owner {
+                    social_connect::end_session(&session, &session_id, device_id).await
+                } else {
+                    social_connect::leave_session(&session, &session_id, device_id).await
+                }
+            });
+            let said = goodbye.await.unwrap_or_else(|err| Err(ServiceError::NoAnswer(err.to_string())));
             hub.refresh_player.notify_one();
+            if let Err(err) = said {
+                log::warn!("Could not leave or end the Spotify Jam: {err}");
+                self.spotify.put_back(active);
+                self.changed();
+                return Err(service_error_to_party_error(err));
+            }
         }
         if let Some(joined) = membership.take() {
             self.part_from(joined);
         }
+        let theirs = self.party.songs_of_guests().await;
         self.party.stop_jam().await;
+        if !theirs.is_empty() {
+            let player = self.party.player_snapshot().await;
+            self.spotify.leave_songs(theirs, &player);
+        }
         self.set_ended(None);
         self.changed();
+        Ok(())
     }
 
     fn part_from(&self, joined: Joined) {
@@ -972,8 +984,12 @@ impl JamManager {
     }
 
     /// Follows the room again after stepping out.
-    pub fn rejoin(&self) -> Result<(), PartyError> {
-        if self.is_spotify_jam() {
+    pub async fn rejoin(&self) -> Result<(), PartyError> {
+        if let Some(active) = self.spotify.active() {
+            if let Some(hub) = self.player_hub().filter(|_| active.is_own_listener()) {
+                hub.resume(None).await.map_err(PartyError::from_player_error)?;
+                self.changed();
+            }
             return Ok(());
         }
         let member = self.member().ok_or_else(no_jam)?;
@@ -1858,6 +1874,31 @@ impl JamManager {
         tokio::select! {
             _ = reconcile => {}
             _ = self.receive_spotify_events(&hub, &refresh) => {}
+            () = self.keep_queue_tidy(&hub) => {}
+        }
+    }
+
+    /// Without a player that is on, the songs of a Jam that is over wait until there is one.
+    async fn keep_queue_tidy(&self, hub: &PlayerHub) {
+        let mut news = hub.subscribe_confirmed();
+        let mut changes = self.subscribe();
+        loop {
+            hub.tidy_up_after_jam().await;
+            let due = async {
+                match hub.tidy_up_due_in() {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = due => {}
+                Ok(()) = changes.changed() => {}
+                heard = news.recv() => {
+                    if matches!(heard, Err(broadcast::error::RecvError::Closed)) {
+                        return std::future::pending().await;
+                    }
+                }
+            }
         }
     }
 
@@ -1878,9 +1919,13 @@ impl JamManager {
                                 refresh.notify_one();
                                 continue;
                             }
-                            use social_connect::SocialConnectReason::{NewSession, YouJoined};
-                            let incomplete = matches!(update.reason, NewSession | YouJoined)
-                                || update.session.as_ref().is_none_or(|s| s.queue_only_mode.is_none() || s.is_listening.is_none());
+                            use social_connect::SocialConnectReason::{
+                                NewSession, SessionMemberPauseChanged, YouJoined,
+                            };
+                            let incomplete = matches!(
+                                update.reason,
+                                NewSession | YouJoined | SessionMemberPauseChanged
+                            ) || update.session.as_ref().is_none_or(|s| s.queue_only_mode.is_none() || s.is_listening.is_none());
                             self.apply_social_connect_update(*update);
                             if incomplete {
                                 refresh.notify_one();
@@ -1968,11 +2013,7 @@ impl JamManager {
             Some(hub) => hub.snapshot().await,
             None => self.party.player_snapshot().await,
         };
-        Some(map_session_to_jam_state(
-            &active.session,
-            &player,
-            preferred_protocol,
-        ))
+        Some(active.state(&player, preferred_protocol))
     }
 
     async fn host_state(&self, preferred_protocol: JamProtocol) -> Option<JamState> {

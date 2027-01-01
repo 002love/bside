@@ -32,6 +32,7 @@ use super::models::{
 use super::own_observer::read_cluster;
 use super::realtime::percent_encode_path_segment;
 use super::service::ServiceError;
+use super::social_connect::send_session_command;
 use crate::library::model::LIKED_SONGS_URI;
 
 /// Where Spotify keeps its picture of the DJ. Covers are elsewhere.
@@ -345,6 +346,13 @@ impl PlayerSnapshot {
     /// The songs somebody put into the queue, in order.
     pub fn queued(&self) -> impl Iterator<Item = &PlayerQueueItem> + Clone {
         self.queue_next.iter().filter(|item| item.is_queued)
+    }
+
+    /// The queued songs that can be moved or taken out.
+    pub fn queued_songs(&self) -> Vec<QueuedSong> {
+        self.queued()
+            .filter_map(|item| Some((item.queue_id.clone()?, item.uri.clone())))
+            .collect()
     }
 
     pub fn estimated_position_ms(&self, now_ms: i64) -> i64 {
@@ -1543,10 +1551,11 @@ fn queue_skip_json(state: &PlayerState, target: &QueueTarget, now_ms: i64) -> Op
 
 pub async fn skip_to_queue_item(
     session: &Session,
-    device_id: &str,
+    goal: impl Into<Goal>,
     target: &QueueTarget,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let changed = || PlayerError::command_failed("The queue changed. Choose the song again.");
     let cluster = read_cluster(session).await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
@@ -1554,15 +1563,15 @@ pub async fn skip_to_queue_item(
         .player_state
         .as_ref()
         .filter(|_| {
-            cluster_output(&cluster, session.device_id()).as_deref() == Some(device_id.trim())
+            cluster_output(&cluster, session.device_id()).as_deref() == Some(goal.device_id.trim())
         })
         .ok_or_else(changed)?;
     let payload = queue_skip_json(state, target, Utc::now().timestamp_millis()).ok_or_else(changed)?;
     check()?;
-    send_connect_command(session, device_id, &payload).await?;
+    send_connect_command(session, &goal, &payload).await?;
     if state.is_paused {
         check()?;
-        resume(session, device_id).await?;
+        resume(session, &goal).await?;
     }
     Ok(())
 }
@@ -1797,12 +1806,58 @@ fn require_target_device_id(target_device_id: &str) -> Result<&str, PlayerError>
     Ok(trimmed)
 }
 
+/// Where a command goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub device_id: String,
+    /// The Spotify Jam of somebody else that the device plays along with. It passes the command on
+    /// to the host, and then everyone hears it, like in Spotify's own apps.
+    pub jam: Option<String>,
+}
+
+impl From<&str> for Goal {
+    fn from(device_id: &str) -> Self {
+        Self { device_id: device_id.to_string(), jam: None }
+    }
+}
+
+impl From<&String> for Goal {
+    fn from(device_id: &String) -> Self {
+        device_id.as_str().into()
+    }
+}
+
+impl From<&Goal> for Goal {
+    fn from(goal: &Goal) -> Self {
+        goal.clone()
+    }
+}
+
+fn no_answer_from_jam(err: ServiceError) -> PlayerError {
+    log::warn!("The Spotify Jam did not take a command: {err}");
+    match err {
+        ServiceError::NotFound => PlayerError::command_failed("This Spotify Jam is over."),
+        ServiceError::NotAllowed => PlayerError::new(
+            PlayerErrorCode::Refused,
+            "Spotify does not let you do this in the Jam.",
+        ),
+        ServiceError::NoAnswer(_) => PlayerError::offline(err.to_string()),
+        _ => PlayerError::command_failed(format!("The Spotify Jam did not take this: {err}")),
+    }
+}
+
 pub async fn send_connect_command(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     payload: &Value,
 ) -> Result<(), PlayerError> {
-    let target = require_target_device_id(target_device_id)?;
+    let goal = goal.into();
+    let target = require_target_device_id(&goal.device_id)?;
+    if let Some(jam) = &goal.jam {
+        return send_session_command(session, jam, target, payload.clone())
+            .await
+            .map_err(no_answer_from_jam);
+    }
     let from_device_id = session.device_id();
 
     let base_url = session
@@ -1937,13 +1992,14 @@ pub async fn send_transfer_command(
 
 async fn play_with_context_fallback(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     req: &PlayRequest,
     context_url: Option<&str>,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let now_ms = Utc::now().timestamp_millis();
     let payload = build_play_command_json(req, context_url, now_ms)?;
-    match send_connect_command(session, target_device_id, &payload).await {
+    match send_connect_command(session, &goal, &payload).await {
         Ok(()) => Ok(()),
         Err(err) => {
             let has_context = req
@@ -1978,26 +2034,28 @@ async fn play_with_context_fallback(
             };
             let fallback_payload =
                 build_play_command_json(&fallback_req, None, Utc::now().timestamp_millis())?;
-            send_connect_command(session, target_device_id, &fallback_payload).await
+            send_connect_command(session, &goal, &fallback_payload).await
         }
     }
 }
 
 pub async fn play(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     req: &PlayRequest,
 ) -> Result<(), PlayerError> {
-    play_if(session, target_device_id, req, || Ok(())).await
+    let goal = goal.into();
+    play_if(session, &goal, req, || Ok(())).await
 }
 
 /// Asks `check` right before the command goes out, as finding the DJ takes a while.
 pub async fn play_if(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     req: &PlayRequest,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let req = PlayRequest {
         context_uri: req
             .context_uri
@@ -2012,7 +2070,7 @@ pub async fn play_if(
         _ => None,
     };
     check()?;
-    play_with_context_fallback(session, target_device_id, &req, context_url.as_deref()).await
+    play_with_context_fallback(session, &goal, &req, context_url.as_deref()).await
 }
 
 /// Plays a song and leaves the DJ on, which goes on after it. `false` if the DJ is not on there.
@@ -2021,23 +2079,24 @@ pub async fn play_if(
 /// session with other songs.
 pub async fn play_within_dj(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     track_uri: &str,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<bool, PlayerError> {
+    let goal = goal.into();
     let track_uri = validate_spotify_uri(track_uri, "skip_to_uri")?;
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
     check()?;
-    if cluster_output(&cluster, session.device_id()).is_some_and(|id| id != target_device_id.trim())
+    if cluster_output(&cluster, session.device_id()).is_some_and(|id| id != goal.device_id.trim())
     {
         return Err(PlayerError::command_failed(
             "The output changed. Try again.",
         ));
     }
     let Some(state) = cluster.player_state.as_ref().filter(|state| {
-        cluster_output(&cluster, session.device_id()).as_deref() == Some(target_device_id.trim())
+        cluster_output(&cluster, session.device_id()).as_deref() == Some(goal.device_id.trim())
             && state.track.is_some()
             && is_spotify_dj_context(Some(&state.context_uri), None)
     }) else {
@@ -2046,16 +2105,16 @@ pub async fn play_within_dj(
     let now_ms = Utc::now().timestamp_millis();
     if let Some(payload) = build_go_to_json(state, track_uri, now_ms) {
         check()?;
-        send_connect_command(session, target_device_id, &payload).await?;
+        send_connect_command(session, &goal, &payload).await?;
         return Ok(true);
     }
     // From an answer of earlier: it comes in between, and then the DJ goes on where it was.
     check_queue(state)?;
     let payload = build_queue_first_json(state, track_uri, now_ms);
     check()?;
-    send_connect_command(session, target_device_id, &payload).await?;
+    send_connect_command(session, &goal, &payload).await?;
     check()?;
-    skip_next(session, target_device_id).await?;
+    skip_next(session, &goal).await?;
     Ok(true)
 }
 
@@ -2063,37 +2122,38 @@ pub async fn play_within_dj(
 /// falling back to a single-track play if nothing is playing or `set_queue` is disallowed.
 pub async fn play_now_preserving_queue(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     track_uri: &str,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let track_uri = validate_spotify_uri(track_uri, "track_uri")?;
     let cluster = read_cluster(session)
         .await
         .map_err(|err| map_librespot_error("Failed to read the queue", err))?;
     check()?;
-    if cluster_output(&cluster, session.device_id()).is_some_and(|id| id != target_device_id.trim())
+    if cluster_output(&cluster, session.device_id()).is_some_and(|id| id != goal.device_id.trim())
     {
         return Err(PlayerError::command_failed(
             "The output changed. Try again.",
         ));
     }
     if let Some(state) = cluster.player_state.as_ref().filter(|state| {
-        cluster_output(&cluster, session.device_id()).as_deref() == Some(target_device_id.trim())
+        cluster_output(&cluster, session.device_id()).as_deref() == Some(goal.device_id.trim())
             && state.track.is_some()
             && check_queue(state).is_ok()
     }) {
         if state.options.as_ref().is_some_and(|o| o.repeating_track) {
-            let _ = set_repeat(session, target_device_id, RepeatMode::Off).await;
+            let _ = set_repeat(session, &goal, RepeatMode::Off).await;
         }
         let payload = build_queue_first_json(state, track_uri, Utc::now().timestamp_millis());
         check()?;
-        send_connect_command(session, target_device_id, &payload).await?;
+        send_connect_command(session, &goal, &payload).await?;
         check()?;
-        skip_next(session, target_device_id).await?;
+        skip_next(session, &goal).await?;
         if state.is_paused {
             check()?;
-            let _ = resume(session, target_device_id).await;
+            let _ = resume(session, &goal).await;
         }
         return Ok(());
     }
@@ -2102,7 +2162,7 @@ pub async fn play_now_preserving_queue(
         initially_paused: Some(false),
         ..Default::default()
     };
-    play(session, target_device_id, &request).await
+    play(session, &goal, &request).await
 }
 
 fn no_dj(err: ServiceError) -> PlayerError {
@@ -2118,15 +2178,16 @@ fn no_dj(err: ServiceError) -> PlayerError {
 /// Loads the DJ without a sound.
 pub(crate) async fn load_dj(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let request = PlayRequest {
         context_uri: Some(dj_uri()),
         initially_paused: Some(true),
         ..Default::default()
     };
-    play_if(session, target_device_id, &request, check).await
+    play_if(session, &goal, &request, check).await
 }
 
 /// Starts the DJ with a request, so that it answers right away instead of greeting first. A player
@@ -2134,27 +2195,30 @@ pub(crate) async fn load_dj(
 /// songs of the DJ. Asks `check` right before the command goes out.
 pub(crate) async fn start_dj_with_request(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     words: &str,
     check: impl Fn() -> Result<(), PlayerError>,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let request = start_request_json(words, Utc::now().timestamp_millis())
         .map_err(|err| PlayerError::command_failed(err.to_string()))?;
     check()?;
-    send_connect_command(session, target_device_id, &request).await
+    send_connect_command(session, &goal, &request).await
 }
 
 /// Tells the DJ what to play. Only while it listens, or the player turns the request down.
-pub async fn tell_dj(session: &Session, target_device_id: &str, words: &str) -> Result<(), PlayerError> {
+pub async fn tell_dj(session: &Session, goal: impl Into<Goal>, words: &str) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let request = request_json(words, Utc::now().timestamp_millis())
         .map_err(|err| PlayerError::command_failed(err.to_string()))?;
-    send_connect_command(session, target_device_id, &request).await
+    send_connect_command(session, &goal, &request).await
 }
 
 /// Tells the DJ to switch to a different vibe (`jump` signal).
-pub async fn jump_dj(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
+pub async fn jump_dj(session: &Session, goal: impl Into<Goal>) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let request = jump_json(Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &request).await
+    send_connect_command(session, &goal, &request).await
 }
 
 /// Tells a player that the playlist it has loaded is no longer mixed. It goes on without a break.
@@ -2241,26 +2305,30 @@ pub async fn pause(session: &Session, target_device_id: &str) -> Result<(), Play
     send_connect_command(session, target_device_id, &payload).await
 }
 
-pub async fn resume(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
+pub async fn resume(session: &Session, goal: impl Into<Goal>) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let payload = build_simple_command_json("resume", Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
-pub async fn skip_next(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
+pub async fn skip_next(session: &Session, goal: impl Into<Goal>) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let payload = build_simple_command_json("skip_next", Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
-pub async fn skip_prev(session: &Session, target_device_id: &str) -> Result<(), PlayerError> {
+pub async fn skip_prev(session: &Session, goal: impl Into<Goal>) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let payload = build_simple_command_json("skip_prev", Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
 pub async fn seek(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     position_ms: i64,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     if position_ms < 0 {
         return Err(PlayerError::invalid_input(
             "position_ms must be non-negative",
@@ -2268,7 +2336,7 @@ pub async fn seek(
     }
     let pos = position_ms.min(u32::MAX as i64) as u32;
     let payload = build_seek_command_json(pos, Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
 pub async fn set_volume(
@@ -2287,28 +2355,31 @@ pub async fn set_volume(
 /// `was_smart` says that Smart Shuffle is on, which has to be turned off by itself.
 pub async fn set_shuffle(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     mode: ShuffleMode,
     was_smart: bool,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let payload = build_shuffle_command_json(mode, was_smart, Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
 pub async fn set_repeat(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     mode: RepeatMode,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let payload = build_repeat_command_json(mode, Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
 pub async fn add_to_queue(
     session: &Session,
-    target_device_id: &str,
+    goal: impl Into<Goal>,
     track_uri: &str,
 ) -> Result<(), PlayerError> {
+    let goal = goal.into();
     let uri = track_uri.trim();
     if !(uri.starts_with("spotify:track:") || uri.starts_with("spotify:episode:")) {
         return Err(PlayerError::invalid_input(
@@ -2316,7 +2387,7 @@ pub async fn add_to_queue(
         ));
     }
     let payload = build_add_to_queue_command_json(uri, Utc::now().timestamp_millis());
-    send_connect_command(session, target_device_id, &payload).await
+    send_connect_command(session, &goal, &payload).await
 }
 
 fn check_queue(state: &PlayerState) -> Result<(), PlayerError> {
@@ -2343,9 +2414,11 @@ pub(crate) fn change_empty_queue(change: &QueueChange<'_>) -> Result<bool, Playe
     ))
 }
 
-/// Changes the queue of the active device. Returns `true` if a command was sent to Spotify.
+/// Changes the queue of the active device, or of the `jam` it plays along with. Returns `true` if
+/// a command was sent to Spotify.
 pub async fn change_queue(
     session: &Session,
+    jam: Option<String>,
     change: QueueChange<'_>,
     allowed: impl FnOnce(&str) -> bool,
 ) -> Result<bool, PlayerError> {
@@ -2367,7 +2440,8 @@ pub async fn change_queue(
         return Ok(false);
     };
     check_queue(state)?;
-    send_connect_command(session, &output, &payload).await?;
+    let goal = Goal { device_id: output, jam };
+    send_connect_command(session, &goal, &payload).await?;
     Ok(true)
 }
 

@@ -335,13 +335,25 @@ describe('PlayerBar', () => {
     expect(jam.rejoin).toHaveBeenCalledOnce();
   });
 
-  it('labels Spotify Jam in the strip and hides bside step-out rejoin', () => {
+  it('shows in the strip of a Spotify Jam that you paused, and leads back', () => {
+    const face = (name: string, more: object) => ({
+      name,
+      image_url: null,
+      sync: 'unknown',
+      is_host: false,
+      is_you: false,
+      ...more,
+    });
     const state = {
       role: 'member',
       protocol: 'spotify',
       connection: 'online',
       name: 'Maya’s Jam',
-      people: [],
+      people: [
+        face('Maya', { id: 0, is_host: true }),
+        face('Sam', { id: 1, is_you: true, sync: 'stepped_out' }),
+        face('Kim', { id: 2 }),
+      ],
       queue: [],
       track: null,
       sync: 'stepped_out',
@@ -349,11 +361,20 @@ describe('PlayerBar', () => {
     } as unknown as JamState;
     const jam = { state, isOn: true, rejoin: vi.fn() } as unknown as UseJamResult;
     render({ jam, jamOpen: false, onOpenJam: () => {} });
+    const faces = [...byLabel('Who listens')!.children];
+    expect(faces.map((el) => el.querySelector('[title]')!.getAttribute('title'))).toEqual([
+      'Maya',
+      'Kim',
+      'Sam',
+    ]);
+    expect(faces.map((el) => el.hasAttribute('data-away'))).toEqual([false, false, true]);
+    expect(container.textContent).toContain('You paused. The others go on.');
     expect(container.querySelector('[title="Open the Jam"]')!.textContent).toContain('Spotify Jam');
     const back = [...container.querySelectorAll('button')].find((el) =>
       el.textContent?.includes('Listen again'),
     );
-    expect(back).toBeUndefined();
+    act(() => back!.click());
+    expect(jam.rejoin).toHaveBeenCalledOnce();
   });
 
   it('only offers what works for somebody in a Jam', () => {

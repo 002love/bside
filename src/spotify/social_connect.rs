@@ -192,6 +192,8 @@ pub enum SocialConnectReason {
     DiscoverabilityChanged,
     UserKicked,
     QueueOnlyModeChanged,
+    SessionMemberPauseChanged,
+    YouWereRemovedUnsupportedContent,
     #[default]
     #[serde(other)]
     Unknown,
@@ -202,7 +204,10 @@ impl SocialConnectReason {
     pub fn is_session_ended(self) -> bool {
         matches!(
             self,
-            Self::SessionDeleted | Self::YouLeft | Self::YouWereKicked
+            Self::SessionDeleted
+                | Self::YouLeft
+                | Self::YouWereKicked
+                | Self::YouWereRemovedUnsupportedContent
         )
     }
 }
@@ -375,6 +380,12 @@ pub struct SocialConnectSession {
     pub host_device_info: Option<SocialConnectHostDeviceInfo>,
     #[serde(default, alias = "volumeControlEnabled")]
     pub volume_control_enabled: Option<bool>,
+    /// Whether this account paused for itself, while the others go on.
+    #[serde(default, alias = "isPaused")]
+    pub is_paused: Option<bool>,
+    /// Whether the host paused the music for everyone.
+    #[serde(default, alias = "isJamPaused")]
+    pub is_jam_paused: Option<bool>,
 }
 
 impl SocialConnectSession {
@@ -650,6 +661,8 @@ fn from_proto_session(
             .and_then(non_empty_opt),
         host_device_info: None,
         volume_control_enabled: None,
+        is_paused: None,
+        is_jam_paused: None,
     };
     session.normalize();
     session
@@ -1571,6 +1584,8 @@ mod tests {
                 "isListening": true,
                 "isControlling": true,
                 "queueOnlyMode": true,
+                "isPaused": true,
+                "isJamPaused": false,
                 "initialSessionType": "REMOTE_V2",
                 "hostActiveDeviceId": "speaker-7",
                 "hostDeviceInfo": {
@@ -1613,6 +1628,7 @@ mod tests {
                 let sess = update.session.expect("session present");
                 assert_eq!(sess.session_id, "sess-camel-1");
                 assert_eq!(sess.queue_only_mode, Some(true));
+                assert_eq!((sess.is_paused, sess.is_jam_paused), (Some(true), Some(false)));
                 assert_eq!(
                     sess.initial_session_type,
                     SocialConnectSessionType::RemoteV2
@@ -1649,6 +1665,15 @@ mod tests {
 
         let kicked: SocialConnectReason = serde_json::from_str("\"YOU_WERE_KICKED\"").unwrap();
         assert!(kicked.is_session_ended());
+
+        let unplayable: SocialConnectReason =
+            serde_json::from_str("\"YOU_WERE_REMOVED_UNSUPPORTED_CONTENT\"").unwrap();
+        assert!(unplayable.is_session_ended());
+
+        let paused: SocialConnectReason =
+            serde_json::from_str("\"SESSION_MEMBER_PAUSE_CHANGED\"").unwrap();
+        assert_eq!(paused, SocialConnectReason::SessionMemberPauseChanged);
+        assert!(!paused.is_session_ended());
 
         let qmode: SocialConnectReason =
             serde_json::from_str("\"QUEUE_ONLY_MODE_CHANGED\"").unwrap();

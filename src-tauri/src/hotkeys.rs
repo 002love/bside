@@ -245,7 +245,7 @@ async fn post_empty(http: &reqwest::Client, base: &Url, path: &str) -> Result<()
     Ok(())
 }
 
-async fn get_json(
+pub(crate) async fn get_json(
     http: &reqwest::Client,
     base: &Url,
     path: &str,
@@ -264,7 +264,7 @@ async fn get_json(
     serde_json::from_str(&text).map_err(|err| err.to_string())
 }
 
-async fn post_json(
+pub(crate) async fn post_json(
     http: &reqwest::Client,
     base: &Url,
     path: &str,

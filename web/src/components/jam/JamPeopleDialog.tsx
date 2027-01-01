@@ -38,7 +38,7 @@ export function JamPeopleDialog({
       <Dialog.Description className="sr-only">Everyone who is here right now</Dialog.Description>
       <ul className="px-6 pt-2 pb-5">
         {shown.map((person, index) => {
-          const label = syncLabel(person.sync, protocol);
+          const label = syncLabel(person.sync);
           const guestId = person.guest_id;
           return (
             <li key={personKey(person, index)} className="flex min-h-16 items-center gap-4 py-2">
