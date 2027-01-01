@@ -1,7 +1,7 @@
 //! Native Spotify Jam (`social-connect/v2`) state management, event handling, and
 //! mapping into bside's unified [`JamState`] / [`JamLook`] representations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use crate::spotify::social_connect::{
     SocialConnectMember, SocialConnectReason, SocialConnectSession, SocialConnectUpdate,
     is_inactive_background_session,
 };
-use crate::spotify::{PlayerSnapshot, ServiceError};
+use crate::spotify::{PlayerSnapshot, QueuedSong, ServiceError, TrackSource};
 
 /// An active native Spotify Jam tracked by bside.
 #[derive(Debug, Clone)]
@@ -27,6 +27,8 @@ pub struct ActiveSpotifyJam {
     pub started_by_bside: bool,
     /// Local Connect device ID we started or joined with, if known.
     pub local_device_id: Option<String>,
+    /// When we paused only for ourselves here. Spotify may not say so, or only later.
+    pub paused_here: Option<Instant>,
 }
 
 /// Outcome of applying a live Dealer update or fetched session snapshot.
@@ -43,6 +45,33 @@ pub enum SessionUpdateEffect {
 impl ActiveSpotifyJam {
     pub fn shared_speaker(&self) -> bool {
         !self.session.is_session_owner && self.session.is_listening == Some(false)
+    }
+
+    /// Whether we follow somebody else's Jam on a device of our own.
+    pub fn is_own_listener(&self) -> bool {
+        !self.session.is_session_owner && !self.shared_speaker()
+    }
+
+    /// Whether we stopped only our own player, so that play means coming back.
+    pub fn is_on_a_break(&self, player: &PlayerSnapshot) -> bool {
+        self.is_own_listener()
+            && player.active_device_id.is_some()
+            && (player.is_paused || !player.is_playing)
+            && self.session.is_jam_paused != Some(true)
+            && (self.paused_here.is_some() || self.session.is_paused == Some(true))
+    }
+
+    /// The Jam as bside shows it.
+    pub fn state(&self, player: &PlayerSnapshot, preferred_protocol: JamProtocol) -> JamState {
+        let mut state = map_session_to_jam_state(&self.session, player, preferred_protocol);
+        if self.is_on_a_break(player) {
+            state.on_a_break = true;
+            state.sync = Sync::SteppedOut;
+            for you in state.people.iter_mut().filter(|person| person.is_you) {
+                you.sync = Some(Sync::SteppedOut);
+            }
+        }
+        state
     }
 
     pub fn can_control(&self) -> bool {
@@ -110,9 +139,85 @@ impl ActiveSpotifyJam {
     }
 }
 
+/// What a Jam put into the queue of our own player. It stays there when the Jam is over, and
+/// would play before everything else from then on. Spotify's own apps clear it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct JamSongs {
+    /// All that was to come, as a player can put the rest of a list into the queue at the end.
+    uris: HashSet<String>,
+    context: Option<String>,
+}
+
+impl JamSongs {
+    fn of(player: &PlayerSnapshot) -> Self {
+        let next = player.next.iter().map(|song| &song.uri);
+        let shown = player.queue_next.iter().map(|item| &item.uri);
+        Self {
+            uris: next.chain(shown).cloned().collect(),
+            context: player.context.as_ref().map(|context| context.uri.clone()),
+        }
+    }
+
+    fn still_in(&self, player: &PlayerSnapshot) -> LeftOver {
+        let mut songs = player.queued_songs();
+        songs.retain(|(_, uri)| self.uris.contains(uri));
+        let mut next = player.next.iter();
+        let is_ours = |uri: &str| !self.uris.contains(uri);
+        if songs.is_empty() {
+            LeftOver::Nothing
+        } else if player.queued().any(|item| is_ours(&item.uri))
+            || next.any(|song| song.source == TrackSource::Queue && is_ours(&song.uri))
+        {
+            LeftOver::Songs(songs)
+        } else {
+            LeftOver::Everything
+        }
+    }
+}
+
+/// What is in the queue of our player that belongs to a Jam which is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LeftOver {
+    Nothing,
+    Everything,
+    /// The others were put there by somebody who wants to hear them.
+    Songs(Vec<QueuedSong>),
+}
+
+struct Pending {
+    songs: JamSongs,
+    since: Instant,
+    /// Spotify may still be busy with the end of the Jam, or may have refused the last time.
+    not_before: Instant,
+    tries: u8,
+}
+
+impl Pending {
+    fn new(songs: JamSongs) -> Self {
+        let now = Instant::now();
+        Self {
+            songs,
+            since: now,
+            not_before: now + SETTLES_IN,
+            tries: 0,
+        }
+    }
+}
+
+/// How long Spotify has to put our player in order by itself.
+const SETTLES_IN: Duration = Duration::from_secs(2);
+const TRY_AGAIN_IN: Duration = Duration::from_secs(10);
+const MOST_TRIES: u8 = 5;
+/// Later than this, a song with the same place in the queue is another one.
+const LEFT_OVER_FOR: Duration = Duration::from_secs(12 * 60 * 60);
+/// What the player says can be older than our pause.
+const PAUSES_IN: Duration = Duration::from_secs(3);
+
 #[derive(Default)]
 struct State {
     active: Option<ActiveSpotifyJam>,
+    songs: JamSongs,
+    left_over: Option<Pending>,
     // A buffered membership update must not re-open the Jam we just left.
     departed: Option<String>,
     // A previous speaker can still be active in Connect after leaving. It may also be
@@ -136,8 +241,11 @@ impl State {
     fn take(&mut self) -> Option<ActiveSpotifyJam> {
         self.revision += 1;
         let old = self.active.take()?;
+        let songs = std::mem::take(&mut self.songs);
         if old.shared_speaker() {
             self.leave_behind(old.host_device());
+        } else if old.is_own_listener() && songs != JamSongs::default() {
+            self.left_over = Some(Pending::new(songs));
         }
         self.departed = Some(old.session.session_id.clone());
         Some(old)
@@ -158,6 +266,8 @@ impl State {
                 .or(old.session.volume_control_enabled);
             session.timestamp = session.timestamp.or(old.session.timestamp);
             session.is_listening = session.is_listening.or(old.session.is_listening);
+            session.is_paused = session.is_paused.or(old.session.is_paused);
+            session.is_jam_paused = session.is_jam_paused.or(old.session.is_jam_paused);
             if !session.session_members.iter().any(|m| m.is_current_user)
                 && let Some(me) = old
                     .session
@@ -188,6 +298,7 @@ impl State {
             return SessionUpdateEffect::Unchanged;
         }
         let local_device_id = previous.and_then(|a| a.local_device_id.clone());
+        let paused_here = previous.and_then(|a| a.paused_here);
         if let Some(old) = previous {
             // The host can move playback while the old cluster is still visible.
             if old.shared_speaker() {
@@ -196,11 +307,14 @@ impl State {
             }
         } else {
             self.take();
+            // The new Jam brings a queue of its own.
+            self.left_over = None;
         }
         self.active = Some(ActiveSpotifyJam {
             session,
             started_by_bside,
             local_device_id,
+            paused_here,
         });
         self.revision += 1;
         SessionUpdateEffect::Updated
@@ -228,9 +342,98 @@ impl SpotifyJam {
         self.lock().active.clone()
     }
 
+    /// Takes in what Connect says about our player.
+    pub(crate) fn observe(&self, snap: &PlayerSnapshot) {
+        {
+            let mut state = self.lock();
+            let has_player = snap.active_device_id.is_some() && snap.track.is_some();
+            if let Some(jam) = state.active.as_mut().filter(|jam| jam.is_own_listener())
+                && has_player
+            {
+                let plays = snap.is_playing && !snap.is_paused;
+                if plays && jam.paused_here.is_some_and(|at| at.elapsed() >= PAUSES_IN) {
+                    jam.paused_here = None;
+                }
+                state.songs = JamSongs::of(snap);
+            }
+        }
+        self.observe_devices(snap);
+    }
+
+    /// The session our own player follows, if `device_id` is that player. What is meant for
+    /// everyone goes there. The player itself would only leave the others behind.
+    pub(crate) fn room_of(&self, device_id: &str, player: &PlayerSnapshot) -> Option<String> {
+        let state = self.lock();
+        let jam = state.active.as_ref().filter(|jam| jam.is_own_listener())?;
+        (player.active_device_id.as_deref() == Some(device_id))
+            .then(|| jam.session.session_id.clone())
+    }
+
+    /// We paused only for ourselves, or go on again.
+    pub(crate) fn set_paused_here(&self, is_paused: bool) {
+        let mut state = self.lock();
+        if let Some(jam) = state.active.as_mut().filter(|jam| jam.is_own_listener()) {
+            jam.paused_here = is_paused.then(Instant::now);
+            if !is_paused {
+                jam.session.is_paused = None;
+            }
+            state.revision += 1;
+        }
+    }
+
+    /// The songs of the guests stay in our queue after a bside Jam of ours too.
+    pub(crate) fn leave_songs(&self, uris: Vec<String>, player: &PlayerSnapshot) {
+        let context = player.context.as_ref().map(|context| context.uri.clone());
+        let uris = uris.into_iter().collect();
+        self.lock().left_over = Some(Pending::new(JamSongs { uris, context }));
+    }
+
+    /// What to take out of our queue after a Jam, once it is time to.
+    pub(crate) fn left_over_in(&self, player: &PlayerSnapshot) -> LeftOver {
+        let mut state = self.lock();
+        let is_in_another = state.active.is_some();
+        let Some(left) = &state.left_over else {
+            return LeftOver::Nothing;
+        };
+        if is_in_another || left.since.elapsed() >= LEFT_OVER_FOR || left.tries >= MOST_TRIES {
+            state.left_over = None;
+            return LeftOver::Nothing;
+        }
+        let has_player = player.active_device_id.is_some() && player.track.is_some();
+        if !has_player || Instant::now() < left.not_before {
+            return LeftOver::Nothing;
+        }
+        let songs = left.songs.still_in(player);
+        let context = player.context.as_ref().map(|context| &context.uri);
+        // Something else plays already, and they did not come along.
+        if songs == LeftOver::Nothing && context != left.songs.context.as_ref() {
+            state.left_over = None;
+        }
+        songs
+    }
+
+    /// Whether the songs from [`Self::left_over_in`] could be taken out.
+    pub(crate) fn took_out_left_over(&self, worked: bool) {
+        let mut state = self.lock();
+        match state.left_over.as_mut() {
+            Some(left) if !worked => {
+                left.tries += 1;
+                left.not_before = Instant::now() + TRY_AGAIN_IN;
+            }
+            _ => state.left_over = None,
+        }
+    }
+
+    /// When to look at the queue again without any news.
+    pub(crate) fn left_over_due_in(&self) -> Option<Duration> {
+        let state = self.lock();
+        let wait = state.left_over.as_ref()?.not_before;
+        Some(wait.saturating_duration_since(Instant::now())).filter(|wait| !wait.is_zero())
+    }
+
     /// Once the old speaker has disappeared from Connect it may become
     /// available again as an ordinary device, including on another account.
-    pub(crate) fn observe_devices(&self, snap: &PlayerSnapshot) {
+    fn observe_devices(&self, snap: &PlayerSnapshot) {
         let mut state = self.lock();
         // Only forgotten with news from Connect. What is shown until then may still be the Jam.
         state
@@ -325,19 +528,37 @@ impl SpotifyJam {
         session.normalize();
         let mut state = self.lock();
         state.revision += 1;
+        state.songs = JamSongs::default();
+        state.left_over = None;
         state.active = Some(ActiveSpotifyJam {
             session,
             started_by_bside,
             local_device_id,
+            paused_here: None,
         });
+    }
+
+    /// Spotify did not let us go, so we are still in the Jam that was just taken.
+    pub fn put_back(&self, jam: ActiveSpotifyJam) {
+        let mut state = self.lock();
+        if state.active.is_none() && state.departed.as_ref() == Some(&jam.session.session_id) {
+            state.departed = None;
+            state.songs = state.left_over.take().map(|left| left.songs).unwrap_or_default();
+            state.active = Some(jam);
+            state.revision += 1;
+        }
     }
 
     pub fn take(&self) -> Option<ActiveSpotifyJam> {
         self.lock().take()
     }
 
+    /// For when the account is gone.
     pub fn clear(&self) -> bool {
-        self.lock().take().is_some()
+        let mut state = self.lock();
+        let was_in = state.take().is_some();
+        state.left_over = None;
+        was_in
     }
 
     pub fn set_queue_only_optimistic(&self, id: &str, queue_only: bool) {
@@ -400,7 +621,8 @@ impl SpotifyJam {
                 return SessionUpdateEffect::Unchanged;
             }
             return SessionUpdateEffect::Ended(match update.reason {
-                SocialConnectReason::YouWereKicked => JamEnd::Removed,
+                SocialConnectReason::YouWereKicked
+                | SocialConnectReason::YouWereRemovedUnsupportedContent => JamEnd::Removed,
                 _ => JamEnd::Over,
             });
         }
@@ -703,7 +925,9 @@ pub fn build_session_command(name: &str, body: &Value, now_ms: i64) -> Option<Va
 mod tests {
     use super::*;
     use crate::spotify::social_connect::SocialConnectSessionType;
-    use crate::spotify::{NamedUri, PlayerContext, PlayerQueueItem, PlayerTrack, RepeatMode};
+    use crate::spotify::{
+        NamedUri, NextSong, PlayerContext, PlayerQueueItem, PlayerTrack, RepeatMode,
+    };
 
     fn sample_member(
         id: &str,
@@ -751,6 +975,8 @@ mod tests {
             host_active_device_id: Some("dev-1".to_string()),
             host_device_info: None,
             volume_control_enabled: Some(false),
+            is_paused: None,
+            is_jam_paused: None,
         };
         session.normalize();
         session
@@ -867,7 +1093,7 @@ mod tests {
         for id in ["dev-1", "dev-2"] {
             let mut snap = sample_player(true);
             snap.active_device_id = Some(id.into());
-            jam.observe_devices(&snap);
+            jam.observe(&snap);
             assert!(jam.player_view(snap).active_device_id.is_none());
             assert!(jam.former_speaker(id));
         }
@@ -879,7 +1105,7 @@ mod tests {
         snap.active_device_id = Some("dev-2".into());
         assert!(jam.player_view(snap.clone()).active_device_id.is_none());
         assert_eq!(jam.former_speaker_returns_in(), Some(Duration::ZERO));
-        jam.observe_devices(&snap);
+        jam.observe(&snap);
         assert_eq!(jam.former_speaker_returns_in(), None);
         assert_eq!(jam.player_view(snap).active_device_id.as_deref(), Some("dev-2"));
         assert!(!jam.former_speaker("dev-2"));
@@ -1115,5 +1341,174 @@ mod tests {
             SessionUpdateEffect::Ended(JamEnd::Over)
         );
         assert!(!holder.is_active());
+    }
+
+    /// Our own player in the Jam of somebody else, with one song queued and one from their list.
+    fn listener() -> (SpotifyJam, PlayerSnapshot) {
+        let jam = SpotifyJam::default();
+        jam.set_active(sample_session(false, false), true, Some("dev-1".into()));
+        let mut player = sample_player(true);
+        player.queue_next.push(PlayerQueueItem {
+            uri: "spotify:track:333".to_string(),
+            ..Default::default()
+        });
+        player.queued = 1;
+        jam.observe(&player);
+        (jam, player)
+    }
+
+    /// What plays once the Jam is over: a playlist of our own, behind what is queued.
+    fn own_playlist(queued: &[(&str, &str)]) -> PlayerSnapshot {
+        let mut player = sample_player(true);
+        player.context.as_mut().unwrap().uri = "spotify:playlist:mine".to_string();
+        player.queue_next = queued
+            .iter()
+            .map(|(id, uri)| PlayerQueueItem {
+                uri: uri.to_string(),
+                is_queued: true,
+                queue_id: Some(id.to_string()),
+                ..Default::default()
+            })
+            .collect();
+        player.queued = queued.len();
+        player
+    }
+
+    fn settle(jam: &SpotifyJam) {
+        jam.lock().left_over.as_mut().unwrap().not_before = Instant::now();
+    }
+
+    #[test]
+    fn only_a_listener_on_their_own_device_tells_the_room_what_to_play() {
+        let (jam, player) = listener();
+        assert_eq!(jam.room_of("dev-1", &player).as_deref(), Some("sess-abc"));
+        // Somebody who wants to hear something on another device does not mean the others.
+        assert_eq!(jam.room_of("kitchen", &player), None);
+
+        let mut speaker = sample_session(false, false);
+        speaker.is_listening = Some(false);
+        for session in [speaker, sample_session(true, false)] {
+            jam.set_active(session, true, None);
+            assert_eq!(jam.room_of("dev-1", &player), None);
+        }
+        jam.take();
+        assert_eq!(jam.room_of("dev-1", &player), None);
+    }
+
+    #[test]
+    fn a_pause_of_ones_own_is_a_break_and_one_of_the_host_is_not() {
+        let (jam, playing) = listener();
+        let mut paused = playing.clone();
+        (paused.is_playing, paused.is_paused) = (false, true);
+        let sync = |player: &PlayerSnapshot| {
+            let state = jam.active().unwrap().state(player, JamProtocol::Spotify);
+            let you = state.people.iter().find(|person| person.is_you).unwrap();
+            (state.sync, state.on_a_break, you.sync)
+        };
+        let in_sync = Some(Sync::InSync);
+        // Nobody knows who stopped it.
+        assert_eq!(sync(&paused), (Sync::Paused, false, in_sync));
+
+        jam.set_paused_here(true);
+        let on_a_break = (Sync::SteppedOut, true, Some(Sync::SteppedOut));
+        assert_eq!(sync(&paused), on_a_break);
+        // News from before the pause.
+        jam.observe(&playing);
+        assert_eq!(sync(&paused), on_a_break);
+        assert_eq!(sync(&playing), (Sync::InSync, false, in_sync));
+
+        // Started again in another app.
+        jam.lock().active.as_mut().unwrap().paused_here = Some(Instant::now() - PAUSES_IN);
+        jam.observe(&playing);
+        assert_eq!(sync(&paused), (Sync::Paused, false, in_sync));
+
+        // Spotify tells it as well, also of a pause in another app.
+        let mut session = sample_session(false, false);
+        session.is_paused = Some(true);
+        jam.apply_fetched_session(Some(session.clone()), false, jam.revision());
+        assert_eq!(sync(&paused), on_a_break);
+        session.is_jam_paused = Some(true);
+        jam.apply_fetched_session(Some(session), false, jam.revision());
+        assert_eq!(sync(&paused), (Sync::Paused, false, in_sync));
+    }
+
+    #[test]
+    fn songs_of_a_jam_that_is_over_are_found_in_the_own_queue() {
+        let (jam, _) = listener();
+        jam.take();
+        // The second one was in the list of the host, and the last one is ours.
+        let player = own_playlist(&[
+            ("q-222", "spotify:track:222"),
+            ("q-9", "spotify:track:333"),
+            ("q-10", "spotify:track:mine"),
+        ]);
+        let theirs = LeftOver::Songs(player.queued_songs()[..2].to_vec());
+        let nothing = LeftOver::Nothing;
+        assert_eq!(jam.left_over_in(&player), nothing, "Spotify has a moment to do it");
+        assert!(jam.left_over_due_in().is_some());
+        settle(&jam);
+        assert_eq!(jam.left_over_in(&PlayerSnapshot::default()), nothing);
+        assert_eq!(jam.left_over_in(&player), theirs);
+
+        jam.took_out_left_over(false);
+        assert_eq!(jam.left_over_in(&player), nothing, "not right again");
+        settle(&jam);
+        assert_eq!(jam.left_over_in(&player), theirs);
+        jam.took_out_left_over(true);
+        assert_eq!(jam.left_over_in(&player), nothing);
+    }
+
+    #[test]
+    fn a_queue_that_is_all_from_the_jam_goes_as_a_whole() {
+        let (jam, _) = listener();
+        jam.take();
+        settle(&jam);
+        let mut player = own_playlist(&[("q-222", "spotify:track:222")]);
+        assert_eq!(jam.left_over_in(&player), LeftOver::Everything);
+        // Further back than the part of the queue that shows.
+        player.next.push(NextSong {
+            uri: "spotify:track:mine".to_string(),
+            source: TrackSource::Queue,
+        });
+        assert_eq!(
+            jam.left_over_in(&player),
+            LeftOver::Songs(player.queued_songs())
+        );
+    }
+
+    #[test]
+    fn what_was_queued_after_a_jam_stays() {
+        let (jam, _) = listener();
+        jam.take();
+        settle(&jam);
+        // They are gone already, and only then somebody queues the same song.
+        assert_eq!(jam.left_over_in(&own_playlist(&[])), LeftOver::Nothing);
+        let player = own_playlist(&[("q-20", "spotify:track:333")]);
+        assert_eq!(jam.left_over_in(&player), LeftOver::Nothing);
+
+        // The next Jam has a queue of its own, and a host keeps theirs.
+        let (jam, player) = listener();
+        jam.take();
+        jam.set_active(sample_session(true, false), true, None);
+        jam.observe(&player);
+        jam.take();
+        assert!(jam.lock().left_over.is_none());
+    }
+
+    #[test]
+    fn a_jam_that_spotify_did_not_end_is_still_there() {
+        let (jam, player) = listener();
+        let active = jam.take().unwrap();
+        jam.put_back(active.clone());
+        assert!(jam.is_active());
+        jam.take();
+        settle(&jam);
+        assert_eq!(jam.left_over_in(&player), LeftOver::Everything);
+
+        let mut other = sample_session(false, false);
+        other.session_id = "other".to_string();
+        jam.set_active(other, true, None);
+        jam.put_back(active);
+        assert_eq!(jam.active().unwrap().session.session_id, "other");
     }
 }

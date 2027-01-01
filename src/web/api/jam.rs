@@ -186,7 +186,7 @@ pub(in crate::web) async fn api_jam_start(State(state): State<AppState>, body: B
             );
             return Err(party_error_response(error));
         }
-        state.jam.leave().await;
+        state.jam.leave().await.map_err(party_error_response)?;
     }
 
     let started = match target {
@@ -302,7 +302,7 @@ pub(in crate::web) async fn api_jam_join(
                     );
                     return Err(party_error_response(error));
                 }
-                state.jam.leave().await;
+                state.jam.leave().await.map_err(party_error_response)?;
             }
             let own_name = resolve_host_display_name(&state).await;
             let name = body.name.filter(|name| !name.trim().is_empty());
@@ -339,7 +339,7 @@ pub(in crate::web) async fn api_jam_join(
                     );
                     return Err(party_error_response(error));
                 }
-                state.jam.leave().await;
+                state.jam.leave().await.map_err(party_error_response)?;
             }
             let joined = state
                 .jam
@@ -353,13 +353,13 @@ pub(in crate::web) async fn api_jam_join(
     }
 }
 
-pub(in crate::web) async fn api_jam_leave(State(state): State<AppState>) -> Json<JamState> {
-    state.jam.leave().await;
-    Json(current(&state).await)
+pub(in crate::web) async fn api_jam_leave(State(state): State<AppState>) -> Answer {
+    let result = state.jam.leave().await;
+    done(&state, result).await
 }
 
 pub(in crate::web) async fn api_jam_rejoin(State(state): State<AppState>) -> Answer {
-    let result = state.jam.rejoin();
+    let result = state.jam.rejoin().await;
     done(&state, result).await
 }
 

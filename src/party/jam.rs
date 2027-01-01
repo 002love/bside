@@ -327,6 +327,11 @@ impl Jam {
         }
     }
 
+    fn songs_of_guests(&self) -> Vec<String> {
+        let theirs = self.attributions.iter().filter(|song| song.guest_id != HOST_ID);
+        theirs.map(|song| song.track_uri.clone()).collect()
+    }
+
     pub(super) fn person_of(&self, guest_id: &str) -> Option<u32> {
         self.members.get(guest_id).map(|member| member.person)
     }
@@ -861,6 +866,12 @@ impl PartyManager {
         if self.is_jam() {
             self.stop().await;
         }
+    }
+
+    /// What the guests of a Jam put into our queue that has not played yet.
+    pub async fn songs_of_guests(&self) -> Vec<String> {
+        let inner = self.inner.lock().await;
+        inner.jam.as_ref().map(Jam::songs_of_guests).unwrap_or_default()
     }
 
     /// The code [`Self::jam_act`] wants, while a Jam is on.
@@ -1769,6 +1780,8 @@ mod tests {
         assert_eq!(room.queue[3].item.name, "Ctx2");
         assert!(!room.queue[3].item.is_queued);
         assert_eq!(room.next.as_ref().map(|n| n.name.as_str()), Some("One"));
+        // These go with the guests. What the host queued stays.
+        assert_eq!(inner.jam.as_ref().unwrap().songs_of_guests(), [uri("One")]);
     }
 
     #[test]
