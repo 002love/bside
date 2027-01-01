@@ -8,7 +8,13 @@ Connect your Spotify account and select a playback device. Choose **Spotify Jam*
 
 When you join with an invitation, choose how to listen. **Listen on my device** plays the Jam on your own player. **Use the host’s speaker** plays nothing on your side: you see what the host's speaker plays and control it as far as the host allows, including its volume.
 
-If the host keeps the controls to themselves, you can still add songs. On your own device you can also pause for yourself.
+If the host keeps the controls to themselves, you can still add songs. Otherwise skipping, seeking and playing something are for everyone, also when you listen on your own device.
+
+A pause on your own device is only for you: the others go on, and your picture moves away from the group. Press play or **Listen again** to be back where they are.
+
+![A Spotify Jam with the picture of somebody who paused next to the record](assets/screenshots/jam-pause.png)
+
+When the Jam is over or you leave, bside takes its songs out of your queue. Songs that you added yourself outside the Jam stay.
 
 To switch modes during a Jam, open the three-dot menu and choose **Switch to bside Jam** or **Switch to Spotify Jam**. Confirming starts a new room. If you host the current Jam, it ends for everyone. If you joined someone else's Jam, only you leave.
 

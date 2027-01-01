@@ -132,8 +132,7 @@ export async function searchSongs(query: string, signal: AbortSignal): Promise<P
  * What to say about somebody who does not hear the same as the room. `null` if all is well. A pause
  * is for everyone, so the page says it once.
  */
-export function syncLabel(sync: JamSync | null, protocol: JamProtocol = 'bside'): string | null {
-  if (protocol === 'spotify' && sync === 'stepped_out') return null;
+export function syncLabel(sync: JamSync | null): string | null {
   switch (sync) {
     case null:
       return 'Adds songs';
@@ -184,9 +183,10 @@ export function jamStatus(jam: JamState): JamStatus {
   }
   switch (jam.sync) {
     case 'stepped_out':
-      if (isSpotify) break;
       if (jam.on_a_break) {
-        return jam.is_playing
+        // In a Spotify Jam `is_playing` is about your own player. Spotify tells about a pause of
+        // everyone with the sync.
+        return jam.is_playing || isSpotify
           ? { text: 'You paused. The others go on.', kind: 'calm', action: 'Listen again' }
           : { text: 'Paused', kind: 'calm' };
       }
@@ -244,6 +244,11 @@ export function jamButtons(jam: JamState | null): JamButtons {
     canMove: !isFollowing || jam.can_control,
     canChangeModes: !isFollowing || jam.can_control,
   };
+}
+
+/** Somebody who went away from the music of the others, mostly with a pause. */
+export function isAway(person: JamPerson): boolean {
+  return person.sync === 'stepped_out';
 }
 
 /** Those who hear the music, for a short count. */

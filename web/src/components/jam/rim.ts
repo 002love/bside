@@ -1,3 +1,4 @@
+import { isAway } from '@/lib/jamApi';
 import type { JamPerson } from '@/types/jam';
 
 /** Where the record of a Jam's room is, and how much room its people have. */
@@ -60,26 +61,46 @@ export interface Seat {
   y: number;
 }
 
-/** Places for `count` faces on the rim, from the top down or from left to right. */
-export function placeSeats(plan: RoomPlan, count: number): Seat[] {
+/** Between those who listen and those who do not, in places. */
+const AWAY_GAP = 0.6;
+/** How far off the rim those are, in faces. */
+const AWAY_OFFSET = 0.42;
+
+/**
+ * Places for `count` faces on the rim, from the top down or from left to right. The last `away` of
+ * them are off the record and apart from the others.
+ */
+export function placeSeats(plan: RoomPlan, count: number, away = 0): Seat[] {
   const radius = plan.size / 2;
+  const awayRadius = radius + plan.face * AWAY_OFFSET;
   // On top the outermost faces must not touch the edge of the window. At the
   // side, a steeper place would have its name behind the next face.
-  const reach = plan.isSide
-    ? 60
-    : (Math.asin(clamp((plan.width / 2 - plan.face / 2 - 14) / radius, 0.3, 0.9)) * 180) / Math.PI;
-  const step = count > 1 ? Math.min(plan.isSide ? 40 : 42, (2 * reach) / (count - 1)) : 0;
+  const reach = (of: number) =>
+    plan.isSide
+      ? 60
+      : (Math.asin(clamp((plan.width / 2 - plan.face / 2 - 14) / of, 0.3, 0.9)) * 180) / Math.PI;
+  const before = reach(away < count ? radius : awayRadius);
+  const after = reach(away > 0 ? awayRadius : radius);
+  const firstAway = count - away;
+  const gap = away > 0 && away < count ? AWAY_GAP : 0;
+  const places = count - 1 + gap;
+  const step = places > 0 ? Math.min(plan.isSide ? 40 : 42, (before + after) / places) : 0;
+  const start = clamp((-places * step) / 2, -before, after - places * step);
   return Array.from({ length: count }, (_, index) => {
-    const angle = ((index - (count - 1) / 2) * step * Math.PI) / 180;
-    const along = Math.cos(angle) * radius;
-    const across = Math.sin(angle) * radius;
-    return plan.isSide
-      ? { x: plan.x + along, y: plan.y + across }
-      : { x: plan.x + across, y: plan.y + along };
+    const isOff = index >= firstAway;
+    const angle = ((start + (index + (isOff ? gap : 0)) * step) * Math.PI) / 180;
+    const along = Math.cos(angle) * (isOff ? awayRadius : radius);
+    const across = Math.sin(angle) * (isOff ? awayRadius : radius);
+    if (plan.isSide) return { x: plan.x + along, y: plan.y + across };
+    // Under the lowest point of the record there is only room for the name.
+    return { x: plan.x + across, y: plan.y + Math.min(along, radius) };
   });
 }
 
-/** Who sits on the rim: the host and you always, then those who listen. The rest is a number. */
+/**
+ * Who sits on the rim: the host and you always, then those who listen, and those who are away
+ * before those who only add songs. The rest is a number.
+ */
 export function seatPeople(
   people: JamPerson[],
   seats: number,
@@ -87,7 +108,8 @@ export function seatPeople(
   const rank = (person: JamPerson) => {
     if (person.is_host) return 0;
     if (person.is_you) return 1;
-    return person.sync === null ? 3 : 2;
+    if (person.sync === null) return 4;
+    return isAway(person) ? 3 : 2;
   };
   const sorted = [...people].sort((a, b) => rank(a) - rank(b));
   if (sorted.length <= seats) return { shown: sorted, more: 0 };

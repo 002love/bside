@@ -13,9 +13,9 @@ import {
 import { StageRecord } from '@/components/settings/StageRecord';
 import { EASE_SMOOTH_OUT, SPRING_SMOOTH } from '@/components/ui/motion';
 import { useLiveClock } from '@/hooks/useLiveFeed';
-import { syncLabel } from '@/lib/jamApi';
+import { isAway, syncLabel } from '@/lib/jamApi';
 import { cn } from '@/lib/utils';
-import type { JamPerson, JamProtocol, JamTrack } from '@/types/jam';
+import type { JamPerson, JamTrack } from '@/types/jam';
 
 export interface PlayingSong {
   track: JamTrack | null;
@@ -66,7 +66,7 @@ export interface FreeSeat {
 
 /**
  * The record of a Jam, partly outside the window, with everyone who is there on its rim. It shows
- * as many as fit. A number stands for the others.
+ * as many as fit. A number stands for the others. Whoever paused moves off the record.
  */
 export function JamRecord({
   plan,
@@ -74,7 +74,6 @@ export function JamRecord({
   people,
   ownImageUrl,
   accent,
-  protocol = 'bside',
   freeSeat = null,
   onOpenPeople,
 }: {
@@ -83,13 +82,43 @@ export function JamRecord({
   people: JamPerson[];
   ownImageUrl: string | null;
   accent: string;
-  protocol?: JamProtocol;
   freeSeat?: FreeSeat | null;
   onOpenPeople?: () => void;
 }) {
   const { shown, more } = seatPeople(people, plan.seats);
-  const seats = placeSeats(plan, shown.length + (more > 0 || freeSeat ? 1 : 0));
-  const last = seats[seats.length - 1];
+  const present = shown.filter((person) => !isAway(person));
+  const away = shown.filter(isAway);
+  const extra = more > 0 || freeSeat ? 1 : 0;
+  const seats = placeSeats(plan, shown.length + extra, away.length);
+  const last = seats[present.length];
+
+  const place = (person: JamPerson, index: number, seat: Seat) => {
+    const label = syncLabel(person.sync);
+    return (
+      <RimPlace
+        key={personKey(person, index)}
+        seat={seat}
+        size={plan.face}
+        isOff={isAway(person)}
+      >
+        <PlaceButton onClick={onOpenPeople}>
+          <JamFace
+            name={person.name}
+            imageUrl={person.is_you ? ownImageUrl : person.image_url}
+            size={plan.face}
+            ring={person.sync === 'in_sync' ? accent : null}
+            isDimmed={label !== null}
+          />
+          <PlaceName
+            plan={plan}
+            seat={seat}
+            name={person.is_you ? 'You' : person.name}
+            detail={label}
+          />
+        </PlaceButton>
+      </RimPlace>
+    );
+  };
 
   return (
     <div className="relative h-full w-full">
@@ -113,28 +142,7 @@ export function JamRecord({
       </motion.div>
       <ul aria-label="In this Jam">
         <AnimatePresence initial={false}>
-          {shown.map((person, index) => {
-            const label = syncLabel(person.sync, protocol);
-            return (
-              <RimPlace key={personKey(person, index)} seat={seats[index]} size={plan.face}>
-                <PlaceButton onClick={onOpenPeople}>
-                  <JamFace
-                    name={person.name}
-                    imageUrl={person.is_you ? ownImageUrl : person.image_url}
-                    size={plan.face}
-                    ring={person.sync === 'in_sync' ? accent : null}
-                    isDimmed={label !== null}
-                  />
-                  <PlaceName
-                    plan={plan}
-                    seat={seats[index]}
-                    name={person.is_you ? 'You' : person.name}
-                    detail={label}
-                  />
-                </PlaceButton>
-              </RimPlace>
-            );
-          })}
+          {present.map((person, index) => place(person, index, seats[index]))}
           {more > 0 && (
             <RimPlace key="more" seat={last} size={plan.face}>
               <PlaceButton onClick={onOpenPeople}>
@@ -161,17 +169,31 @@ export function JamRecord({
               </PlaceButton>
             </RimPlace>
           )}
+          {away.map((person, index) =>
+            place(person, index, seats[present.length + extra + index]),
+          )}
         </AnimatePresence>
       </ul>
     </div>
   );
 }
 
-function RimPlace({ seat, size, children }: { seat: Seat; size: number; children: ReactNode }) {
+function RimPlace({
+  seat,
+  size,
+  isOff = false,
+  children,
+}: {
+  seat: Seat;
+  size: number;
+  isOff?: boolean;
+  children: ReactNode;
+}) {
   const x = seat.x - size / 2;
   const y = seat.y - size / 2;
   return (
     <motion.li
+      data-away={isOff || undefined}
       className="absolute top-0 left-0"
       style={{ width: size, height: size }}
       initial={{ x, y, scale: 0.6, opacity: 0 }}

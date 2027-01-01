@@ -442,7 +442,28 @@ describe('in a Jam', () => {
     expect(jam.rejoin).toHaveBeenCalledOnce();
   });
 
-  it('shows Spotify Jam badge, hides bside step-out rejoin, and confirms switching protocols', async () => {
+  it('moves whoever paused away from the others', async () => {
+    const kim: JamPerson = { ...sam, id: 2, name: 'Kim', guest_id: 'r_kim' };
+    const places = async (people: JamPerson[]) => {
+      await render({ ...HOSTING, people });
+      return [...byLabel('In this Jam')!.children].map((place) => ({
+        name: place.querySelector('[title]')!.getAttribute('title'),
+        isAway: place.hasAttribute('data-away'),
+      }));
+    };
+    expect(await places([maya, sam, kim])).toEqual([
+      { name: 'Maya', isAway: false },
+      { name: 'Sam', isAway: false },
+      { name: 'Kim', isAway: false },
+    ]);
+    expect(await places([maya, { ...sam, sync: 'stepped_out' }, kim])).toEqual([
+      { name: 'Maya', isAway: false },
+      { name: 'Kim', isAway: false },
+      { name: 'Sam', isAway: true },
+    ]);
+  });
+
+  it('shows Spotify Jam badge, leads back after a pause, and confirms switching protocols', async () => {
     await render({
       ...LISTENING,
       protocol: 'spotify',
@@ -453,7 +474,8 @@ describe('in a Jam', () => {
       drift_ms: null,
     });
     expect(container.textContent).toContain('Spotify Jam');
-    expect(button('Listen again')).toBeUndefined();
+    await click(button('Listen again'));
+    expect(jam.rejoin).toHaveBeenCalledOnce();
 
     await openMenu();
     await click(button('Switch to bside Jam'));
