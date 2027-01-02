@@ -15,6 +15,13 @@ const MOST_AT_ONCE = 100;
 const GATHER_MS = 150;
 /** Songs can be put into playlists in Spotify too. The server remembers its answers longer. */
 const ASK_AGAIN_MS = 60_000;
+/** That look leaves out the songs that came and were asked about since half of the time. */
+const JUST_NOW_MS = ASK_AGAIN_MS / 2;
+/**
+ * Songs that are remembered, about 3 MB. It is twice the longest playlist Spotify allows, and a page
+ * only asks for the rows that are on the screen.
+ */
+export const HELD_SONGS_LIMIT = 20_000;
 /** Nobody waits longer than this for something they pressed. */
 const PATIENCE_MS = 2000;
 
@@ -22,8 +29,11 @@ interface Known {
   /** Null after a change that nobody has asked about yet. */
   isHeld: boolean | null;
   at: number;
+  /** Taken out of a list, and nobody has said since whether it is still in another one. */
+  isInDoubt?: boolean;
 }
 
+/** What was used longest ago comes first. */
 const known = new Map<string, Known>();
 /** How many places show a song and want to know about it. */
 const watched = new Map<string, number>();
@@ -58,6 +68,19 @@ function notifyAll(): void {
       notified.add(listener);
       listener();
     }
+  }
+}
+
+function remember(uri: string, now: Known): void {
+  known.delete(uri);
+  known.set(uri, now);
+}
+
+/** Makes room. What is on the screen stays. */
+function forgetOldest(): void {
+  for (const uri of known.keys()) {
+    if (known.size <= HELD_SONGS_LIMIT) return;
+    if (!listenersByUri.has(uri)) known.delete(uri);
   }
 }
 
@@ -100,9 +123,10 @@ async function lookUp(uris: readonly string[]): Promise<void> {
     const previous = known.get(uri);
     if ((previous?.at ?? 0) > at) continue;
     const isHeld = held.has(uri);
-    known.set(uri, { isHeld, at });
+    remember(uri, { isHeld, at });
     if (previous?.isHeld !== isHeld) changed.push(uri);
   }
+  forgetOldest();
   if (changed.length > 0) notifyUris(changed);
 }
 
@@ -124,9 +148,10 @@ export function noteHeld(uris: readonly string[]): void {
   const at = Date.now();
   for (const uri of uris) {
     const previous = known.get(uri);
-    known.set(uri, { isHeld: true, at });
+    remember(uri, { isHeld: true, at });
     if (previous?.isHeld !== true) changed.push(uri);
   }
+  forgetOldest();
   if (changed.length > 0) notifyUris(changed);
 }
 
@@ -137,8 +162,9 @@ export function noteHeld(uris: readonly string[]): void {
 export function askHeldAgain(uris: Iterable<string>): void {
   const changed = [...uris];
   for (const uri of changed) {
-    known.set(uri, { isHeld: known.get(uri)?.isHeld ?? null, at: Date.now() });
+    remember(uri, { isHeld: known.get(uri)?.isHeld ?? null, at: Date.now(), isInDoubt: true });
   }
+  forgetOldest();
   ask(changed);
 }
 
@@ -160,17 +186,27 @@ export function clearHeldSongs(): void {
   ask(watched.keys());
 }
 
+function isOlderThan(ms: number, uri: string): boolean {
+  const last = known.get(uri);
+  return !last || last.isHeld === null || Boolean(last.isInDoubt) || Date.now() - last.at > ms;
+}
+
 function watch(uri: string): () => void {
   watched.set(uri, (watched.get(uri) ?? 0) + 1);
-  const last = known.get(uri);
-  if (!last || last.isHeld === null || Date.now() - last.at > ASK_AGAIN_MS) ask([uri]);
+  if (isOlderThan(ASK_AGAIN_MS, uri)) ask([uri]);
   again ??= setInterval(() => {
-    if (document.visibilityState !== 'hidden') ask(watched.keys());
+    if (document.visibilityState !== 'hidden') {
+      ask([...watched.keys()].filter((song) => isOlderThan(JUST_NOW_MS, song)));
+    }
   }, ASK_AGAIN_MS);
   return () => {
     const left = watched.get(uri)! - 1;
     if (left > 0) watched.set(uri, left);
-    else watched.delete(uri);
+    else {
+      watched.delete(uri);
+      const last = known.get(uri);
+      if (last) remember(uri, last);
+    }
     if (watched.size > 0 || again === null) return;
     clearInterval(again);
     again = null;
@@ -186,7 +222,8 @@ function subscribeUri(uri: string, listener: () => void): () => void {
   bucket.add(listener);
   return () => {
     bucket.delete(listener);
-    if (bucket.size === 0) listenersByUri.delete(uri);
+    // Unless there are others again since.
+    if (bucket.size === 0 && listenersByUri.get(uri) === bucket) listenersByUri.delete(uri);
   };
 }
 

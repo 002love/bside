@@ -14,6 +14,13 @@ const MOST_AT_ONCE = 200;
 const GATHER_MS = 30;
 /** Songs on the screen are looked up again after this: they can be liked in Spotify too. */
 const ASK_AGAIN_MS = 60_000;
+/** That look leaves out the songs that came and were asked about since half of the time. */
+const JUST_NOW_MS = ASK_AGAIN_MS / 2;
+/**
+ * Songs that are remembered, about 3 MB. It is twice the longest playlist Spotify allows, and a page
+ * only asks for the rows that are on the screen.
+ */
+export const SAVED_SONGS_LIMIT = 20_000;
 
 interface Known {
   isSaved: boolean;
@@ -23,6 +30,7 @@ interface Known {
   edited?: boolean;
 }
 
+/** What was used longest ago comes first. */
 const known = new Map<string, Known>();
 /** Loaded rows of Liked Songs, including those outside the visible part of a long list. */
 const likedLists = new Set<ReadonlySet<string>>();
@@ -72,6 +80,23 @@ function inLikedSongs(uri: string): boolean {
   return false;
 }
 
+function remember(uri: string, now: Known): void {
+  known.delete(uri);
+  known.set(uri, now);
+}
+
+/**
+ * Makes room. What is on the screen stays, and so does what was changed here: lists from before the
+ * change still say otherwise. Songs of an open list stay because nobody would ask for them.
+ */
+function forgetOldest(): void {
+  for (const [uri, { edited }] of known) {
+    if (known.size <= SAVED_SONGS_LIMIT) return;
+    if (edited || changing.has(uri) || listenersByUri.has(uri) || inLikedSongs(uri)) continue;
+    known.delete(uri);
+  }
+}
+
 /** Share membership with the player and menus. The background sync can lag behind this list. */
 export function showLikedSongs(
   songs: readonly ({ uri: string } | null)[],
@@ -86,9 +111,10 @@ export function showLikedSongs(
     const previous = known.get(song.uri);
     if (changing.has(song.uri) || (!isCurrent && previous?.edited)) continue;
     if (!previous?.isSaved) changed.push(song.uri);
-    known.set(song.uri, saved);
+    remember(song.uri, saved);
   }
   likedLists.add(list);
+  forgetOldest();
   if (changed.length > 0) notifyUris(changed);
   return () => {
     likedLists.delete(list);
@@ -126,9 +152,10 @@ async function lookUp(uris: readonly string[]): Promise<void> {
     const previous = known.get(uri);
     if (inLikedSongs(uri) || changing.has(uri) || (previous?.at ?? 0) > at) continue;
     const isSaved = saved.has(uri);
-    known.set(uri, { isSaved, at });
+    remember(uri, { isSaved, at, edited: previous?.edited });
     if (previous?.isSaved !== isSaved) changed.push(uri);
   }
+  forgetOldest();
   if (changed.length > 0) notifyUris(changed);
 }
 
@@ -156,9 +183,10 @@ export function noteSaved(uris: readonly string[], isSaved: boolean): void {
   const at = Date.now();
   for (const uri of uris) {
     const previous = known.get(uri);
-    known.set(uri, { isSaved, at, edited: true });
+    remember(uri, { isSaved, at, edited: true });
     if (previous?.isSaved !== isSaved) changed.push(uri);
   }
+  forgetOldest();
   if (changed.length > 0) notifyUris(changed);
 }
 
@@ -179,16 +207,23 @@ export function clearSavedSongs(): void {
   ask([...watched.keys()]);
 }
 
+const isDue = (uri: string): boolean =>
+  Date.now() - (known.get(uri)?.at ?? 0) > JUST_NOW_MS;
+
 function watch(uri: string): () => void {
   watched.set(uri, (watched.get(uri) ?? 0) + 1);
   if (Date.now() - (known.get(uri)?.at ?? 0) > ASK_AGAIN_MS) ask([uri]);
   again ??= setInterval(() => {
-    if (document.visibilityState !== 'hidden') ask([...watched.keys()]);
+    if (document.visibilityState !== 'hidden') ask([...watched.keys()].filter(isDue));
   }, ASK_AGAIN_MS);
   return () => {
     const left = watched.get(uri)! - 1;
     if (left > 0) watched.set(uri, left);
-    else watched.delete(uri);
+    else {
+      watched.delete(uri);
+      const last = known.get(uri);
+      if (last) remember(uri, last);
+    }
     if (watched.size > 0 || again === null) return;
     clearInterval(again);
     again = null;
@@ -204,7 +239,8 @@ function subscribeUri(uri: string, listener: () => void): () => void {
   bucket.add(listener);
   return () => {
     bucket.delete(listener);
-    if (bucket.size === 0) listenersByUri.delete(uri);
+    // Unless there are others again since.
+    if (bucket.size === 0 && listenersByUri.get(uri) === bucket) listenersByUri.delete(uri);
   };
 }
 
