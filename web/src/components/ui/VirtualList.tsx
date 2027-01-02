@@ -6,13 +6,15 @@ export interface VirtualListProps<T> {
   /** Height in pixels, including the gap to the next row. */
   rowHeight: number | ((item: T, index: number) => number);
   overscanPx?: number;
+  /** Changing this resets the virtual window to the top without remounting the list. */
+  resetKey?: Key;
   getKey: (item: T) => Key;
   renderRow: (item: T, index: number) => ReactNode;
 }
 
 /** Renders just the rows near the viewport of the closest scrollable ancestor. */
 export function VirtualList<T>({
-  items, rowHeight, overscanPx, getKey, renderRow,
+  items, rowHeight, overscanPx, resetKey, getKey, renderRow,
 }: VirtualListProps<T>) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const count = items.length;
@@ -28,7 +30,7 @@ export function VirtualList<T>({
     return offsets;
   }, [count, items, rowHeight]);
   const layout = fixedLayout ?? variableLayout!;
-  const { start, end } = useVirtualWindow(listRef, layout, overscanPx);
+  const { start, end } = useVirtualWindow(listRef, layout, overscanPx, resetKey);
   const offset = (index: number) => Array.isArray(layout) ? layout[index] : index * layout.rowHeight;
   const totalHeight = offset(count);
 

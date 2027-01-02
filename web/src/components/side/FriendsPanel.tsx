@@ -97,6 +97,7 @@ const PlayingFriend = memo(function PlayingFriend({
         imageUrl={imageUrl}
         isLive
         ringColor={accent}
+        disableCrossfade
         className="h-[38px] w-[38px]"
       />
       <FriendText name={friend.user_name} line={song} />

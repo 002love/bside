@@ -547,7 +547,7 @@ function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTic
                 <span className="flex -space-x-2">
                   {people.map((p, index) => (
                     <UserAvatar key={index} name={p.name} imageUrl={lookupAvatar(avatarMap, p.uri, p.name)}
-                      size={people.length > 1 ? 'sm' : 'md'} className="rounded-full ring-2 ring-[var(--bg-canvas)]" />
+                      size={people.length > 1 ? 'sm' : 'md'} disableCrossfade className="rounded-full ring-2 ring-[var(--bg-canvas)]" />
                   ))}
                 </span>
                 <span className="flex-1 truncate">{name}</span>

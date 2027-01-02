@@ -456,15 +456,17 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
     if (document.activeElement === document.body) tile.focus();
   }, []);
   const [{ columns, gap, height }, setLayout] = useState(() => galleryLayout(window.innerWidth));
+  const columnsRef = useRef(columns);
   useLayoutEffect(() => {
     const node = container.current;
     if (!node) return;
     const measure = () => {
       const next = galleryLayout(node.clientWidth || window.innerWidth);
       const focused = document.activeElement;
-      if (next.columns !== columns && focused instanceof HTMLButtonElement && node.contains(focused)) {
+      if (next.columns !== columnsRef.current && focused instanceof HTMLButtonElement && node.contains(focused)) {
         pendingFocus.current = focused.dataset.galleryKey ?? null;
       }
+      columnsRef.current = next.columns;
       setLayout((prev) =>
         prev.columns === next.columns && prev.gap === next.gap && prev.height === next.height
           ? prev
@@ -479,7 +481,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [columns]);
+  }, []);
   // A deep row may be outside the virtual window after reflow. Bring it into
   // range first, then restore focus when its button mounts.
   useLayoutEffect(() => {
@@ -503,7 +505,6 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
   return (
     <div ref={container} className="pb-8">
       <VirtualList
-        key={columns}
         items={rows}
         rowHeight={height}
         overscanPx={height}
@@ -945,8 +946,22 @@ function Rebuilt({
   useEffect(() => {
     railEntries.current = sortedAndFilteredContexts;
   }, [sortedAndFilteredContexts]);
+  const railRafRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (railRafRef.current !== null) {
+        window.cancelAnimationFrame(railRafRef.current);
+        railRafRef.current = null;
+      }
+    },
+    [],
+  );
   const scrollRailTo = useCallback((key: string) => {
-    window.requestAnimationFrame(() => {
+    if (railRafRef.current !== null) {
+      window.cancelAnimationFrame(railRafRef.current);
+    }
+    railRafRef.current = window.requestAnimationFrame(() => {
+      railRafRef.current = null;
       const rail = railRef.current;
       if (!rail?.clientHeight) return;
       const index = railEntries.current.findIndex((entry) => entry.key === key);
@@ -1477,7 +1492,7 @@ function Rebuilt({
                   {/* Track rows */}
                   <div className="pt-1">
                     <VirtualList
-                      key={inspectorKey}
+                      resetKey={inspectorKey}
                       items={filteredTracks}
                       rowHeight={TRACK_ROW_PX}
                       getKey={(track) => track.track_uri}
