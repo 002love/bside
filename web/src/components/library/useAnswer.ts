@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useLibraryRefreshTick } from '@/components/library/libraryContexts';
 import { useAsking } from '@/components/library/useAsking';
 import { libraryErrorOf, retryAfterOf } from '@/lib/libraryApi';
 import {
@@ -44,7 +45,8 @@ export function useAnswer<T>(
   isValid: Validator<T>,
   { requireFresh = false }: { requireFresh?: boolean } = {},
 ): Answer<T> {
-  const { selfUri, refreshTick } = useLibraryNav();
+  const { selfUri } = useLibraryNav();
+  const refreshTick = useLibraryRefreshTick();
   const [known, setKnown] = useState<Known<T> | null>(null);
   const [attempt, setAttempt] = useState(0);
   const key = `${selfUri ?? ''} ${url ?? ''}`;

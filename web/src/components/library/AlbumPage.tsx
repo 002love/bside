@@ -1,14 +1,13 @@
 import { Fragment, useMemo } from 'react';
 import { AlbumRow } from '@/components/library/AlbumRow';
 import { CoverLabel } from '@/components/library/CoverLabel';
-import { FansSection } from '@/components/library/FansSection';
 import { glimpseAlbum, isInSaved } from '@/components/library/glimpse';
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
-import { fansOf } from '@/components/library/peopleNow';
+import { useLibraryNav } from '@/components/library/LibraryNav';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { ThingArt } from '@/components/library/ThingArt';
+import { PlayingNowLine, RimFans, ThingFans } from '@/components/library/ThingFans';
 import { useStage } from '@/components/library/stage';
 import {
   EmptyArt,
@@ -18,10 +17,10 @@ import {
   ThingTopSkeleton,
 } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
+import type { Audience } from '@/components/library/useFans';
 import {
   albumKind,
   playCount,
-  playingNow,
   releaseDay,
   songCount,
   totalLength,
@@ -52,25 +51,19 @@ export function AlbumPage({ uri }: { uri: string }) {
 /** `isGlimpse`: only what the link here said is known so far. */
 function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }) {
   const { open } = useLibraryNav();
-  const { liveFriends } = useLibraryPeople();
   const isStage = useStage();
   const { uri, name, artists, people, songs } = album;
-  const fans = useMemo(
-    () => fansOf({ kind: 'album', uri, name, artists }, people.friends, liveFriends),
-    [uri, name, artists, people, liveFriends],
+  const audience = useMemo<Audience>(
+    () => ({ thing: { kind: 'album', uri, name, artists }, listeners: people.friends }),
+    [uri, name, artists, people],
   );
-  const length = songs.reduce((sum, song) => sum + song.duration_ms, 0);
+  const length = useMemo(() => songs.reduce((sum, song) => sum + song.duration_ms, 0), [songs]);
   const isKept = isGlimpse ? isInSaved(uri) : album.is_saved;
   const facts = [
     songCount(album.total_songs),
     // Without all songs it would say too little.
     songs.length >= album.total_songs && length > 0 && totalLength(length),
   ];
-  const isPlayedNow = playingNow(
-    fans.filter((fan) => fan.live).map((fan) => fan.name),
-    'album',
-  );
-  const sentence = isPlayedNow ?? (people.own && `You have ${playCount(people.own.plays)}.`);
 
   return (
     <ThingPage>
@@ -91,7 +84,7 @@ function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }
           )
         }
         label={isGlimpse && !album.cover_url ? null : <CoverLabel imageUrl={album.cover_url} />}
-        fans={fans}
+        faces={<RimFans audience={audience} />}
         canPlay={isGlimpse || songs.length > 0}
         isGlimpse={isGlimpse}
         line={
@@ -114,10 +107,16 @@ function Album({ album, isGlimpse }: { album: AlbumDetails; isGlimpse: boolean }
               </>
             ) : null}
             {!isGlimpse && `${facts.filter(Boolean).join(', ')}. `}
-            {!isGlimpse && sentence}
+            {!isGlimpse && (
+              <PlayingNowLine
+                audience={audience}
+                otherwise={people.own && `You have ${playCount(people.own.plays)}.`}
+              />
+            )}
           </>
         }
-        people={fans.length > 0 && <FansSection fans={fans} few={isStage ? 3 : undefined} />}
+        audience={audience}
+        people={<ThingFans audience={audience} few={isStage ? 3 : undefined} />}
       >
         {/* The numbers of the rows go to the left of the name, and the titles below it. */}
         {isGlimpse ? (

@@ -46,13 +46,25 @@ export function tuningInWords({ bpm, key }: Song): string {
   return words.join(', ');
 }
 
+/** What is looked through, made once for every song: a list can have thousands of them. */
+const namesInPlainText = new WeakMap<Song, string>();
+
+function namesOf(song: Song): string {
+  let text = namesInPlainText.get(song);
+  if (text === undefined) {
+    const names = [song.name, ...song.artists.map((artist) => artist.name), song.album?.name ?? ''];
+    text = plainText(names.join('\n'));
+    namesInPlainText.set(song, text);
+  }
+  return text;
+}
+
 /** The songs in which every typed word is somewhere in the title, the artists or the album. */
 export function findSongs(songs: readonly (Song | null)[], typed: string): readonly Song[] {
   const words = plainText(typed).split(/\s+/);
   return songs.filter((song): song is Song => {
     if (!song) return false;
-    const names = [song.name, ...song.artists.map((artist) => artist.name), song.album?.name ?? ''];
-    const text = plainText(names.join('\n'));
+    const text = namesOf(song);
     return words.every((word) => text.includes(word));
   });
 }

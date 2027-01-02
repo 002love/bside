@@ -143,8 +143,6 @@ export function LookMiniature({
                 )
               }
               isTurning={isTurning}
-              fans={[]}
-              onOpenFan={() => undefined}
             />
             {onRim.map((song, index) => {
               const { x, y } = rimPlace(angles[index]);

@@ -23,7 +23,7 @@ import { useSongDrag } from '@/components/library/songDrag';
 import { landing } from '@/components/library/songEdits';
 import { tuningInWords } from '@/components/library/songParts';
 import { ThingArt } from '@/components/library/ThingArt';
-import { usePlay } from '@/components/library/usePlay';
+import { usePlayActions, useSongStatus } from '@/components/library/usePlay';
 import { addedAgo, songLength, spotifyPlays } from '@/components/library/words';
 import { PixelEq } from '@/components/PixelEq';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
@@ -272,7 +272,7 @@ function useMoveKeys(
 }
 
 /** Songs to play. Holds thousands of them, and scrolls with the page it is on. */
-export function SongList({
+export const SongList = memo(function SongList({
   songs,
   contextUri,
   layout,
@@ -284,7 +284,7 @@ export function SongList({
   onMove,
 }: SongListProps) {
   const { open, selfUri } = useLibraryNav();
-  const { isPlaying, canControl, isSong, playSong } = usePlay();
+  const { canControl, isSongNow, playSong } = usePlayActions();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const [blendedSong, setBlendedSong] = useState<Song | null>(null);
   const onWait = useWaitingRows(onNeed);
@@ -334,12 +334,12 @@ export function SongList({
         // Nobody has to be led to the page they are on.
         artists: song.artists.filter((artist) => artist.uri !== contextUri),
         album: song.album?.uri === contextUri ? null : song.album,
-        onPlay: canControl || isSong(song.uri) ? () => playSong(song.uri, contextUri) : null,
+        onPlay: canControl || isSongNow(song.uri) ? () => playSong(song.uri, contextUri) : null,
         isSaved: song.is_saved,
         onRemoveFromPlaylist: onRemove && remove,
       });
     },
-    [openTrackMenu, playSong, canControl, isSong, contextUri, onRemove, focusNext, count],
+    [openTrackMenu, playSong, canControl, isSongNow, contextUri, onRemove, focusNext, count],
   );
 
   return (
@@ -378,7 +378,6 @@ export function SongList({
                   />
                 );
               }
-              const isCurrent = isSong(song.uri);
               return (
                 <SongRow
                   song={song}
@@ -387,8 +386,6 @@ export function SongList({
                   hasPlays={hasPlays}
                   tuning={tuning}
                   now={now}
-                  isCurrent={isCurrent}
-                  isOn={isCurrent && isPlaying}
                   canRemove={onRemove !== undefined}
                   canMove={onMove !== undefined && song.row_id !== null}
                   isDragged={dragged !== null && song.row_id === dragged.rowId}
@@ -421,7 +418,7 @@ export function SongList({
       {contextMenu}
     </div>
   );
-}
+});
 
 function HeaderLine({
   kind,
@@ -516,9 +513,6 @@ interface SongRowProps {
   hasPlays: boolean;
   tuning: Tuning;
   now: number;
-  /** In the player, playing or not. */
-  isCurrent: boolean;
-  isOn: boolean;
   /** It can be taken out of the playlist, so there is a menu even if it cannot be played. */
   canRemove: boolean;
   canMove: boolean;
@@ -537,8 +531,6 @@ const SongRow = memo(function SongRow({
   hasPlays,
   tuning,
   now,
-  isCurrent,
-  isOn,
   canRemove,
   canMove,
   isDragged,
@@ -548,6 +540,10 @@ const SongRow = memo(function SongRow({
   onInspectBlend,
   selfUri,
 }: SongRowProps) {
+  // Asked for here and not by the list, so that a new song draws two rows and not all of them.
+  const status = useSongStatus(song.uri);
+  const isCurrent = status !== 'none';
+  const isOn = status === 'playing';
   const canPlay = canPlaySong(song);
   const hasMenu = canPlay || canRemove;
   const name = nameOf(song);

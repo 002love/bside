@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { memo, type CSSProperties, type ReactNode } from 'react';
 import { StageRecord } from '@/components/settings/StageRecord';
 import { UserAvatar } from '@/components/UserAvatar';
 import { rimAngles, rimPlace, type Fan } from '@/components/library/peopleNow';
@@ -16,7 +16,15 @@ const FACE = 0.178;
 /** The whole of it, with room for the faces even when there are none. The page leaves this much. */
 export const SLEEVE_WIDTH = RECORD_LEFT + RECORD + FACE / 2;
 
-function RimFace({ fan, degrees, onOpen }: { fan: Fan; degrees: number; onOpen: () => void }) {
+const RimFace = memo(function RimFace({
+  fan,
+  degrees,
+  onOpen,
+}: {
+  fan: Fan;
+  degrees: number;
+  onOpen: (uri: string) => void;
+}) {
   const color = useLiveColor(fan.live);
   const { x, y } = rimPlace(degrees);
   const left = RECORD_LEFT + x * RECORD - FACE / 2;
@@ -32,7 +40,7 @@ function RimFace({ fan, degrees, onOpen }: { fan: Fan; degrees: number; onOpen: 
     >
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => onOpen(fan.uri)}
         aria-label={fan.live ? `Open ${fan.name}, playing now` : `Open ${fan.name}`}
         className="block h-full w-full cursor-pointer rounded-full bg-[var(--bg-canvas)] focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-[5px] focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none"
       >
@@ -54,7 +62,7 @@ function RimFace({ fan, degrees, onOpen }: { fan: Fan; degrees: number; onOpen: 
       </button>
     </li>
   );
-}
+});
 
 function RimMore({ extra, degrees }: { extra: readonly Fan[]; degrees: number }) {
   const { x, y } = rimPlace(degrees);
@@ -81,32 +89,50 @@ function RimMore({ extra, degrees }: { extra: readonly Fan[]; degrees: number })
   );
 }
 
-/** The sleeve with the record coming out of it. Friends who listen sit on the rim. */
-export function Sleeve({
-  front,
-  label,
-  isTurning,
+/** People on the rim of the record: the first ones, as many as fit there. */
+export function RimFaces({
   fans,
-  onOpenFan,
-  rim,
-  rimLabel = 'Friends who listen',
+  onOpen,
+  label = 'Friends who listen',
   showMore = false,
 }: {
-  front: ReactNode;
-  label: ReactNode;
-  isTurning: boolean;
   fans: readonly Fan[];
-  onOpenFan: (uri: string) => void;
-  /** Something as large as the record, over its rim. */
-  rim?: ReactNode;
-  rimLabel?: string;
+  onOpen: (uri: string) => void;
+  label?: string;
   /** Show a `+N` badge on the last seat when more people than fit are given. */
   showMore?: boolean;
 }) {
+  if (fans.length === 0) return null;
   const hasMore = showMore && fans.length > SEATS;
   const seated = hasMore ? fans.slice(0, SEATS - 1) : fans.slice(0, SEATS);
   const extra = hasMore ? fans.slice(SEATS - 1) : [];
   const angles = rimAngles(seated.length + (hasMore ? 1 : 0));
+  return (
+    <ul aria-label={label}>
+      {seated.map((fan, index) => (
+        <RimFace key={fan.uri} fan={fan} degrees={angles[index]} onOpen={onOpen} />
+      ))}
+      {hasMore && <RimMore extra={extra} degrees={angles[seated.length]} />}
+    </ul>
+  );
+}
+
+/** The sleeve with the record coming out of it. */
+export function Sleeve({
+  front,
+  label,
+  isTurning,
+  rim,
+  faces,
+}: {
+  front: ReactNode;
+  label: ReactNode;
+  isTurning: boolean;
+  /** Something as large as the record, over its rim. */
+  rim?: ReactNode;
+  /** Who sits on the rim, see `RimFaces`. */
+  faces?: ReactNode;
+}) {
   const recordStyle: CSSProperties = {
     left: of(RECORD_LEFT),
     top: of((1 - RECORD) / 2),
@@ -137,19 +163,7 @@ export function Sleeve({
           {rim}
         </div>
       )}
-      {seated.length > 0 && (
-        <ul aria-label={rimLabel}>
-          {seated.map((fan, index) => (
-            <RimFace
-              key={fan.uri}
-              fan={fan}
-              degrees={angles[index]}
-              onOpen={() => onOpenFan(fan.uri)}
-            />
-          ))}
-          {hasMore && <RimMore extra={extra} degrees={angles[seated.length]} />}
-        </ul>
-      )}
+      {faces}
     </div>
   );
 }

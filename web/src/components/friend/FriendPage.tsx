@@ -1,4 +1,14 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { FriendConnections } from '@/components/friend/FriendConnections';
 import { FriendListening, RecentPlays, TopTracks } from '@/components/friend/FriendListening';
 import { FriendPlaylists, PublicPlaylists } from '@/components/friend/FriendPlaylists';
@@ -48,7 +58,7 @@ export interface FriendPageProps {
   onOpenHistory?: (userUri: string) => void;
 }
 
-export function FriendPage({
+export const FriendPage = memo(function FriendPage({
   person,
   self,
   tab,
@@ -72,6 +82,7 @@ export function FriendPage({
   } | null>(null);
 
   const { uri } = person;
+  const onlyThem = useMemo(() => [uri], [uri]);
   const scope = { owner: uri, days, refreshTick };
   const overview = useScopedResource({
     ...scope,
@@ -229,7 +240,7 @@ export function FriendPage({
           <Suspense fallback={<SkeletonRows count={5} />}>
             <ListeningStats
               overview={overview}
-              selectedUsers={[uri]}
+              selectedUsers={onlyThem}
               days={days}
               refreshTick={refreshTick}
               avatarMap={avatarMap}
@@ -277,4 +288,4 @@ export function FriendPage({
       </div>
     </>
   );
-}
+});

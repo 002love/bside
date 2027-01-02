@@ -357,7 +357,11 @@ interface ListeningStatsProps extends OverviewTabProps {
   personal?: boolean;
 }
 
-export function ListeningStats({ overview, personal, ...props }: ListeningStatsProps) {
+export const ListeningStats = memo(function ListeningStats({
+  overview,
+  personal,
+  ...props
+}: ListeningStatsProps) {
   if (overview.failed) return <LoadError what="listening stats" onRetry={overview.retry} />;
   if (!overview.data) return <SkeletonRows count={5} />;
   const { stats, friends_summary } = overview.data;
@@ -380,9 +384,9 @@ export function ListeningStats({ overview, personal, ...props }: ListeningStatsP
       />
     </div>
   );
-}
+});
 
-function MostPlayed({ track }: { track: TopTrackStat }) {
+const MostPlayed = memo(function MostPlayed({ track }: { track: TopTrackStat }) {
   const palette = useCoverAccent(track.cover_url, track.track_uri || track.track_name);
   return (
     <div className="flex min-w-0 items-center gap-[clamp(14px,2.4cqw,26px)]">
@@ -409,8 +413,131 @@ function MostPlayed({ track }: { track: TopTrackStat }) {
       </div>
     </div>
   );
-}
+});
 
+/** What was played from, and when the songs came out. */
+const SourcesAndDecades = memo(function SourcesAndDecades({ stats }: { stats: StatsSummary }) {
+  const maxContext = stats.context_breakdown[0]?.[1] ?? 1;
+  const playsWithSource = stats.context_breakdown.reduce((sum, [, plays]) => sum + plays, 0);
+  const maxDecade = stats.release_decades[0]?.[1] ?? 1;
+
+  const deepCut =
+    stats.most_obscure_track ??
+    (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
+    null;
+
+  return (
+    <section
+      className="grid grid-cols-1 gap-10 border-b border-white/[0.07] py-8 @min-[800px]/page:grid-cols-2"
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 340px' }}
+    >
+      <div>
+        <div className="pb-4">
+          <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+            Listening sources
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+            Playlists, albums, and Liked Songs
+          </p>
+        </div>
+
+        <div className="space-y-4 border-t border-white/[0.07] pt-5">
+          {stats.context_breakdown.length === 0 && (
+            <p className="text-[13px] text-[var(--ink-secondary)]">
+              Spotify’s history leaves this out. It fills up with the songs you play from now on.
+            </p>
+          )}
+          {stats.context_breakdown.map(([ctx, plays]) => {
+            const share = Math.round((plays / playsWithSource) * 100);
+            const pct = Math.max(3, (plays / maxContext) * 100);
+            return (
+              <div key={ctx} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-white">
+                    {formatContextLabel(ctx)}
+                  </span>
+                  <span className="text-[var(--ink-secondary)] tabular-nums">
+                    {plays.toLocaleString()} · {share}%
+                  </span>
+                </div>
+                <div className="h-[4px] overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    style={{ width: `${pct}%` }}
+                    className="h-full rounded-full bg-[var(--accent-blue)]/85"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <div className="pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
+                Release decades
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                Era distribution of played tracks
+              </p>
+            </div>
+            {deepCut && (
+              <InfoTooltip
+                content="Least popular track listened to in this period (lowest Spotify 0–100 score)"
+                side="top"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ember)]">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Deep cut · Pop {deepCut[2]}</span>
+                </span>
+              </InfoTooltip>
+            )}
+          </div>
+
+          {deepCut && (
+            <div className="mt-3 flex items-center gap-2 border-l-2 border-[var(--accent-ember)]/70 pl-3 text-xs">
+              <span className="truncate font-medium text-white">{deepCut[1]}</span>
+              <span className="text-[var(--ink-muted)]">·</span>
+              <span className="truncate text-[var(--ink-secondary)]">{deepCut[0]}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-4 border-t border-white/[0.07] pt-5">
+          {stats.release_decades.length === 0 ? (
+            <p className="text-xs text-[var(--ink-muted)]">
+              No release metadata available yet.
+            </p>
+          ) : (
+            stats.release_decades.map(([decade, plays]) => {
+              const pct = Math.max(3, (plays / maxDecade) * 100);
+              return (
+                <div key={decade} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-white tabular-nums">{decade}</span>
+                    <span className="text-[var(--ink-secondary)] tabular-nums">
+                      {plays.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="h-[4px] overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      style={{ width: `${pct}%` }}
+                      className="h-full rounded-full bg-[var(--accent-ember)]/85"
+                    />
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </section>
+  );
+});
+
+/** Drawn with every look for news as well, because it says how long ago things were. */
 function OverviewContent({
   selectedUsers, days, refreshTick, avatarMap, onSelectPlaylist, onOpenFriend, personal, data,
 }: Omit<ListeningStatsProps, 'overview'> & { data: OverviewResponse }) {
@@ -481,20 +608,11 @@ function OverviewContent({
   const doubled = data.previous_period === undefined
     ? previous.stale ? null : previous.data?.stats
     : data.previous_period;
-  const usualHours = findUsualHours(stats.hourly);
+  const usualHours = useMemo(() => findUsualHours(stats.hourly), [stats.hourly]);
   const historyShare = spotifyHistoryShare(stats);
 
   const judgedPlays = stats.skipped_plays + stats.completed_plays;
   const completionRate = judgedPlays > 0 ? (stats.completed_plays / judgedPlays) * 100 : null;
-  const maxContext = stats.context_breakdown[0]?.[1] ?? 1;
-  const playsWithSource = stats.context_breakdown.reduce((sum, [, plays]) => sum + plays, 0);
-  const maxDecade = stats.release_decades[0]?.[1] ?? 1;
-
-  const deepCut =
-    stats.most_obscure_track ??
-    (stats as unknown as { deep_cut_track?: [string, string, number] | null }).deep_cut_track ??
-    null;
-
   const details = [
     ['Active days', stats.active_days.toLocaleString()],
     ['Sessions', stats.session_count.toLocaleString()],
@@ -551,114 +669,7 @@ function OverviewContent({
         </dl>
       </div>
 
-      {/* Listening Sources & Release Decades */}
-      <section
-        className="grid grid-cols-1 gap-10 border-b border-white/[0.07] py-8 @min-[800px]/page:grid-cols-2"
-        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 340px' }}
-      >
-        <div>
-          <div className="pb-4">
-            <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-              Listening sources
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-              Playlists, albums, and Liked Songs
-            </p>
-          </div>
-
-          <div className="space-y-4 border-t border-white/[0.07] pt-5">
-            {stats.context_breakdown.length === 0 && (
-              <p className="text-[13px] text-[var(--ink-secondary)]">
-                Spotify’s history leaves this out. It fills up with the songs you play from now on.
-              </p>
-            )}
-            {stats.context_breakdown.map(([ctx, plays]) => {
-              const share = Math.round((plays / playsWithSource) * 100);
-              const pct = Math.max(3, (plays / maxContext) * 100);
-              return (
-                <div key={ctx} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-white">
-                      {formatContextLabel(ctx)}
-                    </span>
-                    <span className="text-[var(--ink-secondary)] tabular-nums">
-                      {plays.toLocaleString()} · {share}%
-                    </span>
-                  </div>
-                  <div className="h-[4px] overflow-hidden rounded-full bg-white/[0.06]">
-                    <div
-                      style={{ width: `${pct}%` }}
-                      className="h-full rounded-full bg-[var(--accent-blue)]/85"
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div>
-          <div className="pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-white">
-                  Release decades
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                  Era distribution of played tracks
-                </p>
-              </div>
-              {deepCut && (
-                <InfoTooltip
-                  content="Least popular track listened to in this period (lowest Spotify 0–100 score)"
-                  side="top"
-                >
-                  <span className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ember)]">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>Deep cut · Pop {deepCut[2]}</span>
-                  </span>
-                </InfoTooltip>
-              )}
-            </div>
-
-            {deepCut && (
-              <div className="mt-3 flex items-center gap-2 border-l-2 border-[var(--accent-ember)]/70 pl-3 text-xs">
-                <span className="truncate font-medium text-white">{deepCut[1]}</span>
-                <span className="text-[var(--ink-muted)]">·</span>
-                <span className="truncate text-[var(--ink-secondary)]">{deepCut[0]}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-4 border-t border-white/[0.07] pt-5">
-            {stats.release_decades.length === 0 ? (
-              <p className="text-xs text-[var(--ink-muted)]">
-                No release metadata available yet.
-              </p>
-            ) : (
-              stats.release_decades.map(([decade, plays]) => {
-                const pct = Math.max(3, (plays / maxDecade) * 100);
-                return (
-                  <div key={decade} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-white tabular-nums">{decade}</span>
-                      <span className="text-[var(--ink-secondary)] tabular-nums">
-                        {plays.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="h-[4px] overflow-hidden rounded-full bg-white/[0.06]">
-                      <div
-                        style={{ width: `${pct}%` }}
-                        className="h-full rounded-full bg-[var(--accent-ember)]/85"
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </section>
+      <SourcesAndDecades stats={stats} />
 
       {/* Listeners & Recent Listens */}
       {!personal && (friendsSummary.length > 0 || recentListens.length > 0) && (

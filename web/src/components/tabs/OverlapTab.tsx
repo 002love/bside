@@ -1,4 +1,5 @@
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useAvatarMap } from '@/components/library/libraryContexts';
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import { LoadError, SectionHeading } from '@/components/friend/parts';
 import { TrackLink } from '@/components/library/MusicLinks';
@@ -112,7 +113,7 @@ function findUserUri(avatarMap: AvatarMap, name: string): string | null {
   return getAvatarNameIndex(avatarMap).get(lower) ?? null;
 }
 
-function ListenerAvatarStack({
+const ListenerAvatarStack = memo(function ListenerAvatarStack({
   names,
   avatarMap,
   onSelectPerson,
@@ -165,7 +166,7 @@ function ListenerAvatarStack({
       )}
     </div>
   );
-}
+});
 
 const MATCH_EXPLAINER =
   "Play-weighted cosine similarity (75% artists, 25% tracks) using log-scaled play counts, so favorite artists count more than one-off listens. Once enough of both friends' artists have Spotify genres, genre similarity is blended in for up to 30% of the score, so different artists from the same scene still count as common taste.";
@@ -179,7 +180,7 @@ interface OverlapPeoplePickerProps {
   onChangeMode: (next: OverlapPeopleMode) => void;
 }
 
-function OverlapPeoplePicker({
+const OverlapPeoplePicker = memo(function OverlapPeoplePicker({
   people,
   selectedPeople,
   peopleMode,
@@ -498,7 +499,7 @@ function OverlapPeoplePicker({
       </PopoverSurface>
     </div>
   );
-}
+});
 
 function isBridgeResponse(value: unknown): value is TasteBridgeResponse {
   const response = value as TasteBridgeResponse | null;
@@ -507,7 +508,7 @@ function isBridgeResponse(value: unknown): value is TasteBridgeResponse {
   return valid(response?.bridge_for_a) && valid(response?.bridge_for_b);
 }
 
-function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTick, selected, onSelect }: {
+const PairBrowser = memo(function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTick, selected, onSelect }: {
   selected: string | null;
   onSelect: (key: string) => void;
   pairs: FriendPairOverlap[];
@@ -523,6 +524,10 @@ function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTic
   const bridge = useScopedResource({ owner: url, url, isValid: isBridgeResponse, refreshTick });
   const uriA = pair.friend_a_uri ?? findUserUri(avatarMap, pair.friend_a);
   const uriB = pair.friend_b_uri ?? findUserUri(avatarMap, pair.friend_b);
+  const compared = useMemo(
+    () => ({ ...pair, friend_a_uri: uriA ?? undefined, friend_b_uri: uriB ?? undefined }),
+    [pair, uriA, uriB],
+  );
 
   return (
     <div className="grid items-start gap-5 @min-[760px]/page:grid-cols-[minmax(190px,26%)_1fr] @min-[760px]/page:gap-10">
@@ -560,7 +565,7 @@ function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTic
       </div>
       <TasteComparison
         key={url}
-        pair={{ ...pair, friend_a_uri: uriA ?? undefined, friend_b_uri: uriB ?? undefined }}
+        pair={compared}
         avatarA={lookupAvatar(avatarMap, uriA, pair.friend_a)}
         avatarB={lookupAvatar(avatarMap, uriB, pair.friend_b)}
         bridgeData={bridge.data}
@@ -569,7 +574,7 @@ function PairBrowser({ pairs, focusedName, avatarMap, days, controls, refreshTic
       />
     </div>
   );
-}
+});
 
 function NearViewport({ children }: { children: () => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -615,25 +620,30 @@ function usePage<T>(
     page = 0;
     setState({ page: 0, key: resetKey });
   }
-  function goTo(button: HTMLButtonElement, next: number) {
-    setState({ page: next, key: resetKey });
-    if (next > page && items.length - (initial + next * size) <= size) onNearEnd?.();
-    const top = button.closest('[data-page]');
-    if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' });
-  }
-  const last = Math.max(0, Math.ceil((items.length - initial) / size));
+  const count = items.length;
+  const goTo = useCallback(
+    (button: HTMLButtonElement, next: number) => {
+      setState({ page: next, key: resetKey });
+      if (next > page && count - (initial + next * size) <= size) onNearEnd?.();
+      const top = button.closest('[data-page]');
+      if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' });
+    },
+    [resetKey, page, count, initial, size, onNearEnd],
+  );
+  const last = Math.max(0, Math.ceil((count - initial) / size));
   const current = Math.min(page, last);
   const start = current ? initial + (current - 1) * size : 0;
-  const end = Math.min(items.length, initial + current * size);
-  const remaining = items.length - end;
-  const controls = last > 0 && (
+  const end = Math.min(count, initial + current * size);
+  const remaining = count - end;
+  const rows = useMemo(() => items.slice(start, end), [items, start, end]);
+  const controls = useMemo(() => last > 0 && (
     <div className="flex flex-wrap items-center gap-3 pt-2 text-xs text-[var(--ink-secondary)]">
       {current > 0 && (
         <button type="button" className="cursor-pointer hover:text-white" onClick={(event) => goTo(event.currentTarget, current - 1)}>
           Previous {label}
         </button>
       )}
-      <span className="tabular-nums">{start + 1}–{end} of {items.length}</span>
+      <span className="tabular-nums">{start + 1}–{end} of {count}</span>
       {remaining > 0 && (
         <button
           type="button"
@@ -644,8 +654,8 @@ function usePage<T>(
         </button>
       )}
     </div>
-  );
-  return { rows: items.slice(start, end), start, controls };
+  ), [last, current, start, end, count, remaining, label, goTo]);
+  return { rows, start, controls };
 }
 
 export const OverlapTab = memo(function OverlapTab({
@@ -655,7 +665,7 @@ export const OverlapTab = memo(function OverlapTab({
   showFilters,
   onToggleFilters,
 }: OverlapTabProps) {
-  const { avatarMap } = useLibraryPeople();
+  const avatarMap = useAvatarMap();
   const { selfUri } = useLibraryNav();
   const [filters, setFilters] = useState<OverlapFilterState>(() => ({
     ...DEFAULT_OVERLAP_FILTERS, selectedPeople: personName ? [personName] : [],
@@ -691,11 +701,11 @@ export const OverlapTab = memo(function OverlapTab({
     const controller = new AbortController();
     const { signal } = controller;
     const staleTimeMs = refreshTick > lastRefresh.current ? 0 : DEFAULT_STALE_TIME_MS;
-    lastRefresh.current = refreshTick;
 
     loadResource(requestUrl, isOverlapReport, signal, { staleTimeMs })
       .then((data) => {
         if (signal.aborted) return;
+        lastRefresh.current = refreshTick;
         setReport((prev) => prev.report === data && prev.reportUrl === requestUrl && !prev.failed
           ? prev
           : { report: data, reportUrl: requestUrl, failed: false });
@@ -780,14 +790,28 @@ export const OverlapTab = memo(function OverlapTab({
     setShowZeroPairs(false);
   }, [personName]);
 
+  const handleRetry = useCallback(() => {
+    setReport((prev) => ({ ...prev, failed: false }));
+    setRetry((value) => value + 1);
+  }, []);
+  const hasFailedToExpand = failed && reportUrl === uncappedUrl;
+  const sharedStatus = useMemo(
+    () =>
+      expand && (
+        hasFailedToExpand ? (
+          <button type="button" className="text-xs text-white underline" onClick={handleRetry}>
+            Retry loading all shared music
+          </button>
+        ) : <span role="status" className="text-xs text-[var(--ink-secondary)]">Loading all shared music…</span>
+      ),
+    [expand, hasFailedToExpand, handleRetry],
+  );
+
   const filtersActive = (personName ? !ownMatches : !!filters.selectedPeople.length)
     || hasActiveOverlapFilters({ ...filters, selectedPeople: [] }) || !!searchQuery.trim();
 
   if (failed && !baseReport) {
-    return <LoadError what="matches" onRetry={() => {
-      setReport((prev) => ({ ...prev, failed: false }));
-      setRetry((value) => value + 1);
-    }} />;
+    return <LoadError what="matches" onRetry={handleRetry} />;
   }
 
   if (loading && !baseReport) {
@@ -1058,16 +1082,7 @@ export const OverlapTab = memo(function OverlapTab({
         selectedPair={selectedPair}
         onSelectPair={setSelectedPair}
         onNearEnd={handleNearEnd}
-        sharedStatus={expand && (
-          failed && reportUrl === uncappedUrl ? (
-            <button type="button" className="text-xs text-white underline" onClick={() => {
-              setReport((prev) => ({ ...prev, failed: false }));
-              setRetry((value) => value + 1);
-            }}>
-              Retry loading all shared music
-            </button>
-          ) : <span role="status" className="text-xs text-[var(--ink-secondary)]">Loading all shared music…</span>
-        )}
+        sharedStatus={sharedStatus}
         filtered={filtered}
         report={baseReport}
         refreshTick={refreshTick}
@@ -1104,13 +1119,32 @@ const OverlapResults = memo(function OverlapResults({
 }) {
   const { activePairs, zeroPairs, sharedTracks, sharedArtists, trendsetterLeaderboard, genreMap } = filtered;
   const includeZero = showZeroPairs || !activePairs.length;
-  const matches = includeZero ? [...activePairs, ...zeroPairs] : activePairs;
+  const matches = useMemo(
+    () => (includeZero ? [...activePairs, ...zeroPairs] : activePairs),
+    [includeZero, activePairs, zeroPairs],
+  );
   const pairs = usePage(matches, PAIRS_PAGE_SIZE, 'pairs', resetKey, PAIRS_PAGE_SIZE);
   const leaders = usePage(trendsetterLeaderboard, INITIAL_LEADERS, 'listeners', resetKey);
   const tracks = usePage(sharedTracks, INITIAL_SHARED, 'tracks', resetKey, 20, onNearEnd);
   const artists = usePage(sharedArtists, INITIAL_SHARED, 'artists', resetKey, 20, onNearEnd);
   const maxTrendsetter = trendsetterLeaderboard[0]?.[1] ?? 1;
   const { open } = useLibraryNav();
+  const zeroCount = activePairs.length > 0 ? zeroPairs.length : 0;
+  const pairControls = useMemo(
+    () => (
+      <>
+        {pairs.controls}
+        {zeroCount > 0 && (
+          <button type="button" aria-pressed={showZeroPairs}
+            onClick={() => setShowZeroPairs(!showZeroPairs)}
+            className="mt-3 cursor-pointer text-[13px] text-[var(--ink-secondary)] hover:text-white">
+            {showZeroPairs ? 'Hide' : 'Include'} {zeroCount} {zeroCount === 1 ? 'pair' : 'pairs'} with no overlap
+          </button>
+        )}
+      </>
+    ),
+    [pairs.controls, zeroCount, showZeroPairs, setShowZeroPairs],
+  );
   const resolveUri = useCallback((name: string) => findUserUri(avatarMap, name), [avatarMap]);
 
   const openPerson = useCallback((name: string) => {
@@ -1131,16 +1165,7 @@ const OverlapResults = memo(function OverlapResults({
             avatarMap={avatarMap}
             days={days}
             refreshTick={refreshTick}
-            controls={<>
-              {pairs.controls}
-              {zeroPairs.length > 0 && activePairs.length > 0 && (
-                <button type="button" aria-pressed={showZeroPairs}
-                  onClick={() => setShowZeroPairs(!showZeroPairs)}
-                  className="mt-3 cursor-pointer text-[13px] text-[var(--ink-secondary)] hover:text-white">
-                  {showZeroPairs ? 'Hide' : 'Include'} {zeroPairs.length} {zeroPairs.length === 1 ? 'pair' : 'pairs'} with no overlap
-                </button>
-              )}
-            </>}
+            controls={pairControls}
           />
         ) : (
           <EmptyState

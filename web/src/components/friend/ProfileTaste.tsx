@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { lookupAvatar, UserAvatar } from '@/components/UserAvatar';
 import { buildApiUrl, isOverlapReport, overlapUrl } from '@/lib/pageRequests';
@@ -29,7 +30,7 @@ function identity(person: FriendPerson) {
 }
 
 /** A friend's report has both listeners so it contains the comparison and their full genre list. */
-export function ProfileTaste({
+export const ProfileTaste = memo(function ProfileTaste({
   person,
   self,
   days,
@@ -49,10 +50,11 @@ export function ProfileTaste({
     refreshTick,
     isValid: isOverlapReport,
   });
-  const match =
-    other && report.data
-      ? findFriendPair(report.data.friend_pairs, identity(other), identity(person))
-      : null;
+  const pairs = report.data?.friend_pairs;
+  const match = useMemo(
+    () => (other && pairs ? findFriendPair(pairs, identity(other), identity(person)) : null),
+    [other, pairs, person],
+  );
   const allMatches = onAllMatches && (
     <button type="button" className={cn(TEXT_BUTTON_CLASS, 'shrink-0')} onClick={onAllMatches}>
       All matches <ArrowRight className="size-4" aria-hidden="true" />
@@ -106,7 +108,7 @@ export function ProfileTaste({
       )}
     </div>
   );
-}
+});
 
 function partner(pair: FriendPairOverlap, person: FriendPerson) {
   const isA = pair.friend_a_uri
@@ -124,7 +126,7 @@ function partner(pair: FriendPairOverlap, person: FriendPerson) {
   };
 }
 
-function ClosestMatches({
+const ClosestMatches = memo(function ClosestMatches({
   person,
   days,
   refreshTick,
@@ -139,13 +141,18 @@ function ClosestMatches({
     refreshTick,
     isValid: isOverlapReport,
   });
+  const pairs = report.data?.friend_pairs;
+  const matches = useMemo(
+    () =>
+      (pairs ?? [])
+        .map((pair) => partner(pair, person))
+        .filter((friend) => friend !== null)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3),
+    [pairs, person],
+  );
   if (report.failed) return <LoadError what="your matches" onRetry={report.retry} />;
   if (!report.data) return <SkeletonRows count={3} />;
-  const matches = report.data.friend_pairs
-    .map((pair) => partner(pair, person))
-    .filter((friend) => friend !== null)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
 
   if (!matches.length) return <EmptyNote>No matches {formatPeriod(report.dataDays)}.</EmptyNote>;
   return (
@@ -178,4 +185,4 @@ function ClosestMatches({
       })}
     </div>
   );
-}
+});

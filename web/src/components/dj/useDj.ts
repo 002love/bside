@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { changeProblem, tellTrouble } from '@/components/library/edit/notice';
 import { useAnswer, type Answer } from '@/components/library/useAnswer';
-import { usePlay } from '@/components/library/usePlay';
-import { usePlayerState } from '@/headless';
+import { useIsPlaying, useThingStatus } from '@/components/library/usePlay';
+import { usePlayerCommands, usePlayerSelector } from '@/hooks/usePlayerSelector';
 import { listenToServer } from '@/lib/appStream';
 import {
   askDj,
@@ -119,26 +119,40 @@ export interface MoodPlay extends OnAir {
   playMood: (mood: DjMood) => void;
 }
 
-/** Playing moods from any place that shows them. */
-export function useMoodPlay(talk: DjTalk | null): MoodPlay {
-  const { isFrom, isPlaying } = usePlay();
-  const { track, togglePlay } = usePlayerState();
+/**
+ * What is on and how to play moods, for places that are not about the player: a change of song or a
+ * pause draws them again only if another mood is on then.
+ */
+export function useMoodActions(talk: DjTalk | null): Omit<MoodPlay, 'isPlaying'> {
+  const isDjOn = useThingStatus(DJ_URI) !== 'none';
+  const { togglePlay } = usePlayerCommands();
+  // One song of the turn says as much as any other.
+  const songs = talk?.turns.at(-1)?.songs;
+  const songUri = usePlayerSelector(({ trackUri }) =>
+    songs?.some((song) => song.uri === trackUri) ? songs[0].uri : null,
+  );
   const { turn, mood: moodOn } = useMemo(
-    () => onAir(talk, isFrom(DJ_URI), track?.uri ?? null),
-    [talk, isFrom, track?.uri],
+    () => onAir(talk, isDjOn, songUri),
+    [talk, isDjOn, songUri],
   );
   return useMemo(
     () => ({
       turn,
       mood: moodOn,
-      isPlaying,
       playMood: (mood) => {
         if (mood.id !== moodOn?.id) tellDj(mood.words, mood.id);
         else if (!turn?.is_waiting) void togglePlay();
       },
     }),
-    [turn, moodOn, isPlaying, togglePlay],
+    [turn, moodOn, togglePlay],
   );
+}
+
+/** Playing moods from any place that shows them. */
+export function useMoodPlay(talk: DjTalk | null): MoodPlay {
+  const actions = useMoodActions(talk);
+  const isPlaying = useIsPlaying();
+  return useMemo(() => ({ ...actions, isPlaying }), [actions, isPlaying]);
 }
 
 /** Spotify makes new ones every day, not every time somebody looks. */

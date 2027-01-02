@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { tell, tellTrouble } from '@/components/library/edit/notice';
 import { inOrder } from '@/components/library/songEdits';
 import { smartOrder } from '@/components/library/smartOrder';
-import { usePlay } from '@/components/library/usePlay';
+import { usePlayActions } from '@/components/library/usePlay';
 import type { Songs } from '@/components/library/useSongs';
 import { playInOrder } from '@/lib/playerApi';
 import { finishOrder, orderStart, putOrder, songsToPlay, useNewOrder, type NewOrder } from '@/lib/songOrders';
@@ -68,19 +68,18 @@ export function useSmartOrder(uri: string, list: Songs, canSave: boolean): Smart
   const { isComplete, needAll, arrange } = list;
   const own = list.songs;
   const order = useNewOrder(uri);
-  const { isFrom } = usePlay();
-  const isOn = isFrom(uri);
+  const { isFromNow } = usePlayActions();
   const [isDue, setIsDue] = useState(false);
 
   /** `null` for the order that the playlist has. */
   const follow = useCallback(
     (songs: readonly Song[] | null, options?: { keepsShuffle: boolean }) => {
-      if (!isOn && (songs || !orderStart(uri))) return;
+      if (!isFromNow(uri) && (songs || !orderStart(uri))) return;
       playInOrder(uri, songs && songsToPlay(songs), options).catch(() =>
         tellTrouble('The player goes on in the order it had.'),
       );
     },
-    [isOn, uri],
+    [isFromNow, uri],
   );
 
   const unsaved = order && order.state !== 'saved' ? order.songs : null;

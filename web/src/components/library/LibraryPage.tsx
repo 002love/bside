@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { askNewPlaylist } from '@/components/library/edit/dialogs';
 import { folderActions } from '@/components/library/edit/folderActions';
-import { useEntryMenu } from '@/components/library/edit/folderMenu';
+import {
+  useEntryMenu,
+  type EntryMenu,
+  type MenuContent,
+} from '@/components/library/edit/folderMenu';
 import { tellProblem } from '@/components/library/edit/notice';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import {
@@ -14,7 +18,7 @@ import {
   type LibraryItem,
 } from '@/components/library/LibraryItems';
 import { EmptyRows, LibraryList, rowWords } from '@/components/library/LibraryList';
-import { listRows } from '@/components/library/LibraryListRows';
+import { listRows, type ListRow } from '@/components/library/LibraryListRows';
 import { LibraryNotice } from '@/components/library/LibraryNotice';
 import { inOrder, useLibraryOrder } from '@/components/library/LibraryOrder';
 import { usePlayedAt } from '@/components/library/LibraryPlayed';
@@ -39,6 +43,7 @@ import { useLibrary, useSaved } from '@/components/library/useLibrary';
 import type { Thing } from '@/components/library/useThingEntries';
 import type { LibraryKey } from '@/hooks/useAppRouter';
 import { useIsPhone } from '@/hooks/useIsPhone';
+import { useSteadyList } from '@/hooks/useSteady';
 import { pinPlaylist, unpinPlaylist } from '@/lib/libraryEdits';
 import {
   DJ_URI,
@@ -66,7 +71,10 @@ const LIKED: Thing = { uri: LIKED_SONGS_URI, name: 'Liked Songs', imageUrl: null
 const NEVER = new Map<string, number>();
 const SOON = Array.from({ length: 24 }, (_, index) => index);
 const itself = (index: number) => index;
-const keyOf = (item: LibraryItem | typeof DJ) => item.key;
+type Shown = LibraryItem | typeof DJ;
+const keyOf = (item: Shown) => item.key;
+const renderSoon = () => <EmptyTile />;
+const renderRoundSoon = () => <EmptyTile isRound />;
 
 function itemsOf(view: LibraryKey, library: Library | null, saved: Saved | null): LibraryItem[] {
   switch (view) {
@@ -91,6 +99,82 @@ const thingOf = (item: Extract<LibraryItem, { type: 'thing' }>): Thing => ({
   imageUrl: item.imageUrl,
   artists: item.artists,
   playlist: item.card ?? undefined,
+});
+
+/** What the menu of a tile or a row is about. */
+function menuContent(item: ListRow['item'] | typeof DJ): MenuContent {
+  switch (item.type) {
+    case 'folder':
+      return folderActions(item.folder);
+    case 'liked':
+      return LIKED;
+    case 'dj':
+      return DJ_THING;
+    case 'thing':
+      return thingOf(item);
+  }
+}
+
+/** One tile of the page. Given the same things it stays as it is, whatever happens around it. */
+const KeptTile = memo(function KeptTile({
+  item,
+  isPinned,
+  pinLabel,
+  onOpenFolder,
+  menuOf,
+}: {
+  item: Shown;
+  isPinned: boolean;
+  pinLabel: string;
+  onOpenFolder: (folder: LibraryFolder) => void;
+  menuOf: EntryMenu['menuOf'];
+}) {
+  const menu = useMemo(() => menuOf(() => menuContent(item)), [menuOf, item]);
+  const folder = item.type === 'folder' ? item.folder : null;
+  const card = item.type === 'thing' ? item.card : null;
+  const openFolder = useCallback(() => {
+    if (folder) onOpenFolder(folder);
+  }, [folder, onOpenFolder]);
+  const pin = useCallback(() => {
+    if (card) (isPinned ? unpinPlaylist(card.uri) : pinPlaylist(card)).catch(tellProblem);
+  }, [card, isPinned]);
+  if (item.type === 'dj') {
+    return (
+      <Tile
+        uri={DJ_URI}
+        kind="dj"
+        name="DJ"
+        detail="Picks songs for you"
+        imageUrl={null}
+        menu={menu}
+      />
+    );
+  }
+  if (item.type === 'folder') {
+    return <FolderTile folder={item.folder} onOpen={openFolder} menu={menu} />;
+  }
+  if (item.card) {
+    return (
+      <PlaylistTile
+        card={item.card}
+        isPinned={isPinned}
+        pinLabel={pinLabel}
+        onPin={pin}
+        menu={menu}
+      />
+    );
+  }
+  return (
+    <Tile
+      uri={item.key}
+      kind={item.kind}
+      name={item.name}
+      detail={item.detail}
+      imageUrl={item.imageUrl}
+      artists={item.artists}
+      menu={menu}
+    />
+  );
 });
 
 /** The way into the open folder, by the ids of the folders. Going back to the page finds it again. */
@@ -142,13 +226,14 @@ function Kept({ view }: { view: LibraryKey }) {
     [folder, view, library.data, saved.data],
   );
   const isStage = useStage();
-  const sorted = useMemo(() => {
+  const inPlace = useMemo(() => {
     const all = inOrder(items, order, playedAt ?? NEVER);
     // There is no panel with the pins on a stage, so they come first here.
     if (!isStage || folder || !(view === 'library' || view === 'library-playlists')) return all;
     const onTop = pinItems(library.data?.pins ?? []);
     return [...onTop, ...all.filter(({ key }) => !pinned.has(key))];
   }, [items, order, playedAt, isStage, folder, view, library.data, pinned]);
+  const sorted = useSteadyList<LibraryItem>(inPlace, keyOf);
   const hasLiked = view === 'library' && folder === null && library.data !== null;
   const rows = useMemo(
     () =>
@@ -164,6 +249,54 @@ function Kept({ view }: { view: LibraryKey }) {
     [isList, items, folder, library.data, openFolders, hasLiked, order, playedAt],
   );
 
+  const goTo = useCallback(
+    (way: readonly LibraryFolder[]) => {
+      setPath(way.map(({ id }) => id));
+      top.current?.scrollIntoView({ block: 'start' });
+    },
+    [setPath],
+  );
+  const openFolder = useCallback(
+    (next: LibraryFolder) => goTo([...folders, next]),
+    [goTo, folders],
+  );
+  const pinLabel = isStage ? 'to the top' : 'to the panel';
+  // Next to Liked Songs in every order.
+  const shown = useMemo<readonly Shown[]>(
+    () => (hasLiked ? [DJ, ...sorted] : sorted),
+    [hasLiked, sorted],
+  );
+  const renderTile = useCallback(
+    (item: Shown) => (
+      <KeptTile
+        item={item}
+        isPinned={item.type === 'thing' && item.card !== null && pinned.has(item.card.uri)}
+        pinLabel={pinLabel}
+        onOpenFolder={openFolder}
+        menuOf={menuOf}
+      />
+    ),
+    [pinned, pinLabel, openFolder, menuOf],
+  );
+  const likedTotal = library.data?.liked_total ?? null;
+  const lead = useMemo(
+    () => hasLiked && <LikedTile total={likedTotal} menu={menuOf(() => LIKED)} />,
+    [hasLiked, likedTotal, menuOf],
+  );
+  const openRowMenu = useCallback(
+    (row: ListRow, place: { x: number; y: number }) => {
+      const { item } = row;
+      if (item.type !== 'folder') {
+        openAt(place, menuContent(item));
+        return;
+      }
+      const { kind, name, detail } = rowWords(row, null);
+      const art = <ThingArt kind={kind} className="h-full w-full" />;
+      openAt(place, menuContent(item), { name, detail, art });
+    },
+    [openAt],
+  );
+
   const needed = [
     ...(view === 'library' || view === 'library-playlists' ? [library] : []),
     ...(view === 'library' || view === 'library-albums' || view === 'library-artists' ? [saved] : []),
@@ -177,7 +310,7 @@ function Kept({ view }: { view: LibraryKey }) {
       <LibraryGrid
         items={SOON}
         getKey={itself}
-        renderTile={() => <EmptyTile isRound={view === 'library-artists'} />}
+        renderTile={view === 'library-artists' ? renderRoundSoon : renderSoon}
         lead={view === 'library' && path.length === 0 && <EmptyLikedTile />}
       />
     );
@@ -194,13 +327,7 @@ function Kept({ view }: { view: LibraryKey }) {
     return <LibraryNotice error={error} retryAfterSecs={retryAfterSecs} onRetry={retry} />;
   }
 
-  const goTo = (way: LibraryFolder[]) => {
-    setPath(way.map(({ id }) => id));
-    top.current?.scrollIntoView({ block: 'start' });
-  };
   const isEmpty = sorted.length === 0 && !hasLiked;
-  // Next to Liked Songs in every order.
-  const shown = hasLiked ? [DJ, ...sorted] : sorted;
   return (
     <>
       <div ref={top} />
@@ -212,83 +339,9 @@ function Kept({ view }: { view: LibraryKey }) {
           <LibraryNotice>{EMPTY[view]}</LibraryNotice>
         )
       ) : isList ? (
-        <LibraryList
-          rows={rows}
-          likedTotal={library.data?.liked_total ?? null}
-          onMenu={(row, place) => {
-            const { item } = row;
-            if (item.type === 'folder') {
-              const { kind, name, detail } = rowWords(row, null);
-              const art = <ThingArt kind={kind} className="h-full w-full" />;
-              openAt(place, folderActions(item.folder), { name, detail, art });
-            } else if (item.type === 'liked') {
-              openAt(place, LIKED);
-            } else if (item.type === 'dj') {
-              openAt(place, DJ_THING);
-            } else if (item.type === 'thing') {
-              openAt(place, thingOf(item));
-            }
-          }}
-        />
+        <LibraryList rows={rows} likedTotal={likedTotal} onMenu={openRowMenu} />
       ) : (
-        <LibraryGrid
-          items={shown}
-          getKey={keyOf}
-          lead={
-            hasLiked && (
-              <LikedTile total={library.data?.liked_total ?? null} menu={menuOf(() => LIKED)} />
-            )
-          }
-          renderTile={(item) => {
-            if (item.type === 'dj') {
-              return (
-                <Tile
-                  uri={DJ_URI}
-                  kind="dj"
-                  name="DJ"
-                  detail="Picks songs for you"
-                  imageUrl={null}
-                  menu={menuOf(() => DJ_THING)}
-                />
-              );
-            }
-            if (item.type === 'folder') {
-              return (
-                <FolderTile
-                  folder={item.folder}
-                  onOpen={() => goTo([...folders, item.folder])}
-                  menu={menuOf(() => folderActions(item.folder))}
-                />
-              );
-            }
-            const { card } = item;
-            if (card) {
-              const isPinned = pinned.has(card.uri);
-              return (
-                <PlaylistTile
-                  card={card}
-                  isPinned={isPinned}
-                  pinLabel={isStage ? 'to the top' : 'to the panel'}
-                  onPin={() => {
-                    (isPinned ? unpinPlaylist(card.uri) : pinPlaylist(card)).catch(tellProblem);
-                  }}
-                  menu={menuOf(() => thingOf(item))}
-                />
-              );
-            }
-            return (
-              <Tile
-                uri={item.key}
-                kind={item.kind}
-                name={item.name}
-                detail={item.detail}
-                imageUrl={item.imageUrl}
-                artists={item.artists}
-                menu={menuOf(() => thingOf(item))}
-              />
-            );
-          }}
-        />
+        <LibraryGrid items={shown} getKey={keyOf} lead={lead} renderTile={renderTile} />
       )}
       {menu}
       {error !== null && (

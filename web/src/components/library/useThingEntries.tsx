@@ -7,10 +7,10 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
 import { useAnswer } from '@/components/library/useAnswer';
-import { usePlay } from '@/components/library/usePlay';
+import { usePlayActions, useSongStatus, useThingStatus } from '@/components/library/usePlay';
 import { keptText, keepLabel, queuedText } from '@/components/library/words';
 import { ContextMenu, type ContextMenuEntry } from '@/components/ui/ContextMenu';
-import { usePlayerState } from '@/headless';
+import { usePlayerCommands } from '@/hooks/usePlayerSelector';
 import { copyText } from '@/lib/clipboard';
 import { allPlaylists, isLibrary, isSaved, LIBRARY_URL, SAVED_URL } from '@/lib/libraryApi';
 import { keepThing, plainCard, type Keepable } from '@/lib/libraryEdits';
@@ -78,8 +78,10 @@ export function useKept(thing: Thing): Kept {
 export function useThingEntries(thing: Thing): ContextMenuEntry[] {
   const { uri, name, artists, episode, isPage = false } = thing;
   const { open, showRebuilt } = useLibraryNav();
-  const { queueAll } = usePlayerState();
-  const { canControl, isJamMember, isFrom, isPlaying, playThing, isSong, playSong } = usePlay();
+  const { queueAll } = usePlayerCommands();
+  const { canControl, isJamMember, playThing, playSong } = usePlayActions();
+  const songStatus = useSongStatus(episode ? uri : null);
+  const thingStatus = useThingStatus(episode ? null : uri);
   const { canKeep, isKept, card } = useKept(thing);
   const playlistActions = usePlaylistActions();
 
@@ -92,8 +94,9 @@ export function useThingEntries(thing: Thing): ContextMenuEntry[] {
 
   const listening: ContextMenuEntry[] = [];
   if (!isPage && !isEmpty) {
-    const current = episode ? isSong(uri) : isFrom(uri);
-    const isOn = isPlaying && current;
+    const status = episode ? songStatus : thingStatus;
+    const current = status !== 'none';
+    const isOn = status === 'playing';
     listening.push({
       type: 'item',
       id: 'play-pause',

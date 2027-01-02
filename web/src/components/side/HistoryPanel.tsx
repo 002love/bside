@@ -6,7 +6,7 @@ import { useOwnHistory } from '@/components/side/useOwnHistory';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { VirtualList } from '@/components/ui/VirtualList';
-import { usePlayerState } from '@/headless';
+import { usePlayerCommands } from '@/hooks/usePlayerSelector';
 import { placesOfRecord } from '@/lib/songPlaces';
 import type { ListenRecord } from '@/types/api';
 
@@ -25,7 +25,7 @@ export function HistoryPanel() {
 
 function OwnHistory({ selfUri }: { selfUri: string }) {
   const { items, hasMore, isLoading, hasFailed, hasMoreFailed, loadMore } = useOwnHistory(selfUri);
-  const { play } = usePlayerState();
+  const { play } = usePlayerCommands();
   const { open } = useLibraryNav();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const scrollerRef = useRef<HTMLDivElement | null>(null);

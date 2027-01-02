@@ -15,19 +15,22 @@ import { Section } from './Section';
 import { ThingArt } from './ThingArt';
 import { ThingPage, ThingTop, ThingTopSkeleton } from './ThingTop';
 import { useAnswer, type Answer } from './useAnswer';
-import { usePlay } from './usePlay';
+import { usePlayActions, useSongStatus, useThingStatus } from './usePlay';
 import type { Thing } from './useThingEntries';
 import { releaseDay, totalLength } from './words';
 
 function Row({ item, from }: { item: Show | Episode; from?: Show }) {
   const { open } = useLibraryNav();
-  const { isPlaying, isSong, isFrom, canControl, playSong } = usePlay();
+  const { canControl, playSong } = usePlayActions();
   const { menu, openAt, isOpen, openNextTo } = useEntryMenu();
   const { uri, name, image_url: imageUrl } = item;
   const episode = 'duration_ms' in item ? { ...item, show: item.show ?? from ?? null } : undefined;
   const show = episode?.show;
-  const current = episode ? isSong(uri) : isFrom(uri);
-  const playing = current && isPlaying;
+  const songStatus = useSongStatus(episode ? uri : null);
+  const thingStatus = useThingStatus(episode ? null : uri);
+  const status = episode ? songStatus : thingStatus;
+  const current = status !== 'none';
+  const playing = status === 'playing';
   const { accent } = useCoverAccent(imageUrl, uri);
   const thing: Thing = {
     uri,
@@ -272,7 +275,6 @@ export function ShowPage({ uri }: { uri: string }) {
           }}
           front={<ThingArt kind="album" imageUrl={show.image_url} className="size-full" />}
           label={<CoverLabel imageUrl={show.image_url} />}
-          fans={[]}
           line={show.publisher}
           lead={
             <p className="mt-3 text-[14px] leading-6 text-pretty [overflow-wrap:anywhere] text-white">

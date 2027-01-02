@@ -190,13 +190,14 @@ function useLibraryResource<T>(url: string | null, validate: Validator<T[]>, ref
   useEffect(() => {
     if (!url) return;
     const force = lastRefresh.current !== refreshTick;
-    lastRefresh.current = refreshTick;
     if (!force && initial.data && isResourceFresh(url)) return;
     const controller = new AbortController();
     const { signal } = controller;
     loadResource(url, validate, signal, { staleTimeMs: force ? 0 : DEFAULT_STALE_TIME_MS })
       .then((data) => {
-        if (!signal.aborted) setResult({ url, data });
+        if (signal.aborted) return;
+        lastRefresh.current = refreshTick;
+        setResult((prev) => (prev.url === url && prev.data === data ? prev : { url, data }));
       })
       .catch(() => {
         if (!signal.aborted) setResult((prev) => prev.data ? prev : { url, data: [] });
@@ -327,8 +328,12 @@ const GalleryTile = memo(function GalleryTile({
   const showPrivateLock = isPrivate && !isPersonalPrivate;
   const ownerName = ctx.context_owner || ctx.user_name;
   const isLive = liveHere.length > 0;
-  const listeners = resolveContextListeners(ctx).filter((l) =>
-    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+  const listeners = useMemo(
+    () =>
+      resolveContextListeners(ctx).filter((l) =>
+        matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+      ),
+    [ctx, selectedUsers],
   );
   const people = isLive
     ? liveHere.map((person) => person.user_name).join(', ')
@@ -447,7 +452,7 @@ interface GalleryProps extends Omit<GalleryTileProps, 'entry' | 'liveHere' | 'ti
   listeners: Map<string, LiveFriendItem[]>;
 }
 
-function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
+const Gallery = memo(function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
   const container = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<string | null>(null);
   const restoreFocus = useCallback((tile: HTMLButtonElement | null) => {
@@ -530,7 +535,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
       />
     </div>
   );
-}
+});
 
 /** Number, song, album, the plus, plays and length. Narrow pages leave out the album, phones the length too. */
 const SONG_COLUMNS =
