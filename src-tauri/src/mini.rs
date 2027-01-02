@@ -8,6 +8,7 @@ use tauri::{
     window::Color, AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
+use url::Url;
 
 #[derive(Default)]
 pub struct MiniWindow {
@@ -20,6 +21,14 @@ fn check_origin(window: &WebviewWindow) -> Result<(), String> {
         return Err("Not the bside server".into());
     }
     Ok(())
+}
+
+/// The page with only the player. An older server on another computer does not know it and answers
+/// with the dashboard, which shows the same in this window.
+fn page(dashboard: &Url) -> Url {
+    let mut page = dashboard.clone();
+    page.set_path("/mini");
+    page
 }
 
 pub fn toggle(app: &AppHandle) {
@@ -70,7 +79,7 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
         .preset
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = None;
-    let url = state.dashboard.clone();
+    let url = page(&state.dashboard);
     let initial = LogicalSize::new(400_u32, 144_u32);
     let mut builder = WebviewWindowBuilder::new(app, "mini", WebviewUrl::External(url.clone()))
         .title("bside — Mini player")
@@ -259,6 +268,19 @@ pub async fn mini_action(window: WebviewWindow, action: String) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_is_on_the_same_server_as_the_dashboard() {
+        let dashboard = Url::parse("http://127.0.0.1:4321").unwrap();
+        let mini = page(&dashboard);
+        assert_eq!(mini.as_str(), "http://127.0.0.1:4321/mini");
+        // What the window may open and what may call the app both go by this.
+        assert_eq!(mini.origin(), dashboard.origin());
+        // Nothing that the address says besides gets lost.
+        let named = Url::parse("http://127.0.0.1:4321/jam?as=robin").unwrap();
+        assert_eq!(page(&named).as_str(), "http://127.0.0.1:4321/mini?as=robin");
+    }
+
     #[test]
     fn keeps_the_whole_player_on_screen_including_negative_monitor_origins() {
         assert_eq!(inside(-1500, -1920, 1920, 400), -1500);

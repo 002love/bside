@@ -31,6 +31,17 @@ export function readSidePanel(saved: string | null): SidePanelState {
   return { isOpen: state === 'open', tab };
 }
 
+function savedSidePanel(): SidePanelState {
+  try {
+    return readSidePanel(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return CLOSED;
+  }
+}
+
+/** Whether the app was closed with the panel open. */
+export const wasSidePanelOpen = (): boolean => savedSidePanel().isOpen;
+
 /**
  * The panel on the right: whether it is open, and what it shows. Next to the page (`hasRoom`) that is
  * remembered on this computer. Over the page, or over the fullscreen player that covers it, it opens
@@ -41,13 +52,7 @@ export function useSidePanel(
   isCovered: boolean,
   isPageFull: boolean,
 ): UseSidePanelResult {
-  const [panel, setPanel] = useState<SidePanelState>(() => {
-    try {
-      return readSidePanel(window.localStorage.getItem(STORAGE_KEY));
-    } catch {
-      return CLOSED;
-    }
-  });
+  const [panel, setPanel] = useState<SidePanelState>(savedSidePanel);
   const place = isCovered ? 'over player' : hasRoom ? 'beside page' : 'over page';
   const goesBeside = place === 'beside page';
   const [isOver, setIsOver] = useState(false);

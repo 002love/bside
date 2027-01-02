@@ -4,6 +4,7 @@
 *.db-shm
 .DS_Store
 web/node_modules
+web/.bside-assets
 web/dist/*
 !web/dist/.gitkeep
 *.tsbuildinfo

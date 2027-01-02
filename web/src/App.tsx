@@ -32,11 +32,12 @@ import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LIBRARY_FOLDER_PATH_KEY, LibrarySort } from '@/components/library/LibrarySort';
 import { startAnew } from '@/components/library/LibraryVisit';
 import { NowPlayingSide, SIDE_BESIDE_COVER } from '@/components/side/NowPlayingSide';
-import { SidePanel } from '@/components/side/SidePanel';
+import { LaterSidePanel } from '@/components/side/LaterSidePanel';
 import { CommandPalette } from '@/components/shell/CommandPalette';
 import { GoneStrip } from '@/components/shell/GoneStrip';
 import { KeptTab } from '@/components/shell/KeptTab';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
+import { loadLaterParts, sidePanel as sidePanelFile } from '@/components/shell/laterParts';
 import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { PagePlace } from '@/components/shell/PagePlace';
@@ -79,7 +80,7 @@ import { useLookQuestion } from '@/hooks/useLookQuestion';
 import { useAutoWhatsNew } from '@/hooks/useAutoWhatsNew';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { SoloistProvider } from '@/hooks/useSoloist';
-import { useSidePanel } from '@/hooks/useSidePanel';
+import { useSidePanel, wasSidePanelOpen } from '@/hooks/useSidePanel';
 import { useStableOrder } from '@/hooks/useStableOrder';
 import { useSteady } from '@/hooks/useSteady';
 import { UpdatesProvider, useUpdates } from '@/hooks/useUpdates';
@@ -95,6 +96,7 @@ import {
   jamButtons,
   preferredJamProtocol,
 } from '@/lib/jamApi';
+import { whenIdle } from '@/lib/idle';
 import { isJamLink } from '@/lib/jamLink';
 import { libraryUri } from '@/lib/libraryApi';
 import { canOpenMini, isMini, openMini } from '@/lib/miniPlayer';
@@ -279,6 +281,9 @@ function useMountedOnce(open: boolean): boolean {
   if (open && !mounted) setMounted(true);
   return mounted;
 }
+
+// A panel that was left open is in the first picture, so its file does not wait for the rest to be over.
+if (wasSidePanelOpen()) sidePanelFile.preload();
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 const LIBRARY_KEYS: readonly NavKey[] = [
@@ -572,23 +577,10 @@ function AppShell() {
   useEffect(() => {
     if (!startSettled) return;
     const initialRoutes: readonly NavKey[] = ['profiles', 'library', 'playlist'];
-    let cancelled = false;
-    let idleId: number | undefined;
-    let timerId: number | undefined;
-    const schedule = () => {
-      if (cancelled) return;
+    return whenIdle(() => {
       for (const route of initialRoutes) preloadRoute(route);
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-      idleId = window.requestIdleCallback(schedule, { timeout: 2500 });
-    } else {
-      timerId = window.setTimeout(schedule, 2000);
-    }
-    return () => {
-      cancelled = true;
-      if (timerId !== undefined) window.clearTimeout(timerId);
-      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
-    };
+      loadLaterParts();
+    });
   }, [startSettled]);
 
   useAutoWhatsNew(canAskOnStart && !lookQuestionOpen, openWhatsNew);
@@ -1340,7 +1332,7 @@ function AppShell() {
   const runningParty = partyActive ? partyHost.state : null;
   const rightSide = useMemo(
     () => (
-      <SidePanel
+      <LaterSidePanel
         tab={sidePanel.tab}
         onTabChange={sidePanel.open}
         onClose={sidePanel.close}
@@ -2181,6 +2173,7 @@ export function App() {
   return (
     <PasswordGate>
       <PlaybackProvider>
+        {/* Only for a desktop app from before the page `/mini`, which opens `/` in this window too. */}
         {isMini() ? (
           <Suspense fallback={null}>
             <MiniPlayer />
