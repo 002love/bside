@@ -8,7 +8,6 @@ import {
 } from 'react';
 import {
   MoodStageContext,
-  type MoodPart,
   type MoodParts,
   type MoodStageHandle,
 } from '@/hooks/useMoodStage';
@@ -16,14 +15,24 @@ import { usePlayerState } from '@/headless';
 import { useReportedPosition, useSongClock } from '@/hooks/useSongClock';
 import { useTrackMood } from '@/hooks/useTrackMood';
 import { useLyricsPrefs, useSongMoves } from '@/lib/lyricsPrefs';
-import { STILL, hasMood, readMood, type MoodFrame } from '@/lib/mood';
-import { drawLamps, type Room } from '@/lib/moodLamps';
+import {
+  STILL,
+  createMoodFrameBuffer,
+  hasMood,
+  readMoodInto,
+  type MoodFrame,
+} from '@/lib/mood';
+import {
+  createLampBuffer,
+  drawLampsFrom,
+  lampsOfInto,
+  type Lamp,
+  type Room,
+} from '@/lib/moodLamps';
 import type { TrackMood } from '@/types/player';
 
 /** Below this the cover is only a small picture in a corner, and no light should come from there. */
 const MIN_COVER_PX = 120;
-/** The cover can move without a change of its size, so its place is looked up again now and then. */
-const MEASURE_MS = 1_500;
 /** The size of `.mood-ring`. */
 const RING_BASE_PX = 256;
 /** Below this opacity a ring is invisible, so hide it to skip full-screen compositing. */
@@ -133,10 +142,22 @@ function sameElements(a: Set<HTMLElement>, b: Set<HTMLElement>): boolean {
   return true;
 }
 
+function sameRoom(a: Room, b: Room): boolean {
+  if (a.width !== b.width || a.height !== b.height) return false;
+  if (a.cover === b.cover) return true;
+  if (!a.cover || !b.cover) return false;
+  return (
+    a.cover.x === b.cover.x &&
+    a.cover.y === b.cover.y &&
+    a.cover.size === b.cover.size
+  );
+}
+
 /**
  * Caches layout geometry (`root` size, cover base center/width, disc width, and ring element
- * children) outside the rAF loop, refreshed via `ResizeObserver`, `window` resize, and part
- * changes so 60fps frames perform zero synchronous layout reads.
+ * children) outside the rAF loop, refreshed via `ResizeObserver` on the stage root and targets,
+ * `window` resize, explicit layout-key changes, and part mount/unmount so 60fps frames perform
+ * zero periodic synchronous layout reads.
  */
 class StageGeometryCache {
   readonly grooves = new Map<HTMLElement, GroovesEntry>();
@@ -145,7 +166,6 @@ class StageGeometryCache {
   dirty = true;
   private observer: ResizeObserver | null = null;
   private observed = new Set<HTMLElement>();
-  private lastParts: MoodParts | null = null;
 
   markDirty() {
     this.dirty = true;
@@ -175,7 +195,6 @@ class StageGeometryCache {
   }
 
   sync(parts: MoodParts) {
-    this.lastParts = parts;
     this.dirty = false;
 
     const groovesSet = parts.get('grooves');
@@ -188,7 +207,16 @@ class StageGeometryCache {
     }
 
     const nextObserved = new Set<HTMLElement>();
-    if (cover) nextObserved.add(cover);
+    if (cover) {
+      nextObserved.add(cover);
+      // Observe the cover wrapper and enclosing layout regions (e.g. host chip / side panel /
+      // strip changes) that can shift the cover without resizing the cover element itself.
+      if (cover.parentElement) nextObserved.add(cover.parentElement);
+      const layoutBox = cover.closest?.<HTMLElement>('main, section, .lyrics-fullscreen, .lyrics-page');
+      if (layoutBox) nextObserved.add(layoutBox);
+      const stageRoot = cover.closest?.<HTMLElement>('.lyrics-fullscreen, .lyrics-page');
+      if (stageRoot) nextObserved.add(stageRoot);
+    }
 
     this.lamps.clear();
     const lampsSet = parts.get('lamps');
@@ -240,8 +268,7 @@ class StageGeometryCache {
       this.observed = nextObserved;
       if (nextObserved.size > 0) {
         this.observer = new ResizeObserver(() => {
-          if (this.lastParts) this.sync(this.lastParts);
-          else this.dirty = true;
+          this.dirty = true;
         });
         for (const target of nextObserved) this.observer.observe(target);
       } else {
@@ -254,41 +281,90 @@ class StageGeometryCache {
     this.observer?.disconnect();
     this.observer = null;
     this.observed.clear();
-    this.lastParts = null;
     this.dirty = true;
   }
 }
 
 /** `hold` is how much of the frame counts, from 0 to 1. */
-function apply(parts: MoodParts, frame: MoodFrame, hold: number, cache: StageGeometryCache) {
+function apply(
+  parts: MoodParts,
+  frame: MoodFrame,
+  hold: number,
+  cache: StageGeometryCache,
+  lampsBuffer: Lamp[],
+) {
   if (cache.needsSync(parts)) cache.sync(parts);
 
-  const each = (name: MoodPart, change: (el: HTMLElement) => void) =>
-    parts.get(name)?.forEach(change);
-  const [x, y] = frame.shake;
+  const x = frame.shake[0];
+  const y = frame.shake[1];
   const kick = frame.kick * hold;
 
-  each('grooves', (el) => {
-    const entry = cache.grooves.get(el);
-    if (!entry) return;
-    drawRings(entry.children, frame.rings, entry.reach, hold);
-  });
-  each('lamps', (el) => {
-    const entry = cache.lamps.get(el);
-    if (entry) drawLamps(entry.children, frame, entry, hold * entry.share);
-  });
-  each('light', (el) => {
+  const grooves = parts.get('grooves');
+  if (grooves) {
+    for (const el of grooves) {
+      const entry = cache.grooves.get(el);
+      if (entry) drawRings(entry.children, frame.rings, entry.reach, hold);
+    }
+  }
+
+  const lamps = parts.get('lamps');
+  if (lamps && lamps.size > 0) {
+    // Share one `lampsOfInto` computation per frame across co-located `MoodLamps` containers
+    // (e.g. Record mode mounts both `CoverBackdrop` and `RecordLyrics` lamps over the same room).
+    let computedRoom: Room | null = null;
+    for (const el of lamps) {
+      const entry = cache.lamps.get(el);
+      if (!entry || entry.width === 0 || entry.height === 0) continue;
+      if (!computedRoom || !sameRoom(computedRoom, entry)) {
+        lampsOfInto(frame, entry, lampsBuffer);
+        computedRoom = entry;
+      }
+      drawLampsFrom(entry.children, lampsBuffer, entry, hold * entry.share);
+    }
+  }
+
+  const lights = parts.get('light');
+  if (lights) {
     const left = (frame.swing * 1.8 + x * 0.7) * hold;
-    el.style.transform = `translate3d(${left.toFixed(3)}%, ${(y * 0.7 * hold).toFixed(3)}%, 0) scale(${(1 + frame.zoom * hold).toFixed(4)})`;
-  });
-  each('flare', (el) => (el.style.opacity = (frame.flare * hold).toFixed(3)));
-  each('shade', (el) => (el.style.opacity = (frame.shade * hold).toFixed(3)));
-  each('cover', (el) => {
-    el.style.transform = `translate3d(${(x * 5 * hold).toFixed(2)}px, ${(y * 5 * hold).toFixed(2)}px, 0) scale(${(1 + kick * 0.03).toFixed(4)})`;
-  });
-  each('disc', (el) => (el.style.transform = `scale(${(1 + kick * 0.014).toFixed(4)})`));
-  each('drift', (el) => setSpeed(el, 1 + (frame.speed - 1) * hold));
-  each('spin', (el) => setSpeed(el, 1 + (frame.spin - 1) * hold));
+    const transform = `translate3d(${left.toFixed(3)}%, ${(y * 0.7 * hold).toFixed(3)}%, 0) scale(${(1 + frame.zoom * hold).toFixed(4)})`;
+    for (const el of lights) el.style.transform = transform;
+  }
+
+  const flares = parts.get('flare');
+  if (flares) {
+    const opacity = (frame.flare * hold).toFixed(3);
+    for (const el of flares) el.style.opacity = opacity;
+  }
+
+  const shades = parts.get('shade');
+  if (shades) {
+    const opacity = (frame.shade * hold).toFixed(3);
+    for (const el of shades) el.style.opacity = opacity;
+  }
+
+  const covers = parts.get('cover');
+  if (covers) {
+    const transform = `translate3d(${(x * 5 * hold).toFixed(2)}px, ${(y * 5 * hold).toFixed(2)}px, 0) scale(${(1 + kick * 0.03).toFixed(4)})`;
+    for (const el of covers) el.style.transform = transform;
+  }
+
+  const discs = parts.get('disc');
+  if (discs) {
+    const transform = `scale(${(1 + kick * 0.014).toFixed(4)})`;
+    for (const el of discs) el.style.transform = transform;
+  }
+
+  const drifts = parts.get('drift');
+  if (drifts) {
+    const speed = 1 + (frame.speed - 1) * hold;
+    for (const el of drifts) setSpeed(el, speed);
+  }
+
+  const spins = parts.get('spin');
+  if (spins) {
+    const spin = 1 + (frame.spin - 1) * hold;
+    for (const el of spins) setSpeed(el, spin);
+  }
 }
 
 /**
@@ -298,18 +374,22 @@ function apply(parts: MoodParts, frame: MoodFrame, hold: number, cache: StageGeo
 export function MoodStage({
   example,
   paused = false,
+  layoutKey,
   children,
 }: {
   /** A song that does not exist, instead of the one that plays. */
   example?: { mood: TrackMood; positionMs: number };
   /** Stops the animation loop while another view covers this stage. */
   paused?: boolean;
+  /** Explicit layout-invalidation key (e.g. side panel, lyrics pane, or preview scale changes). */
+  layoutKey?: string | number | boolean;
   children: ReactNode;
 }) {
   const player = usePlayerState();
   const reportedPosition = useReportedPosition();
   const amount = useSongMoves();
-  const isChosen = useLyricsPrefs().moves !== null;
+  const prefs = useLyricsPrefs();
+  const isChosen = prefs.moves !== null;
   const pageHidden = useSyncExternalStore(watchVisibility, isPageHidden, () => false);
   const isOn = amount !== 'off';
   const loaded = useTrackMood(player.track?.uri, player.queueNext[0]?.uri, isOn && !example);
@@ -320,33 +400,37 @@ export function MoodStage({
     isRunning,
     example?.mood.track_uri ?? player.track?.uri,
     example ? undefined : reportedPosition.positionAt,
+    example ? 1 : reportedPosition.playbackSpeed,
+    example ? null : reportedPosition.clockSnapshot,
   );
   const holdRef = useRef(0);
-  const frameRef = useRef(STILL);
+  const frameRef = useRef<MoodFrame>(STILL);
   const parts = useMemo<MoodParts>(() => new Map(), []);
   const cache = useMemo(() => new StageGeometryCache(), []);
+  const frameBuffer = useMemo(() => createMoodFrameBuffer(), []);
+  const lampsBuffer = useMemo(() => createLampBuffer(), []);
 
-  const read = useMemo(() => {
+  const readInto = useMemo(() => {
     if (!mood || !hasMood(mood)) return null;
-    return readMood(mood, amount === 'calm');
+    return readMoodInto(mood, amount === 'calm');
   }, [mood, amount]);
 
-  const isMoving = read != null && isRunning;
+  const isMoving = readInto != null && isRunning;
   const isEffectivelyPaused = paused || pageHidden;
-  const hasRings = read != null && amount === 'full' && mood?.kind !== 'soft';
+  const hasRings = readInto != null && amount === 'full' && mood?.kind !== 'soft';
   const stage = useMemo<MoodStageHandle>(
     () => ({ parts, isMoving, hasRings, movesAnyway: isOn && isChosen }),
     [parts, isMoving, hasRings, isOn, isChosen],
   );
 
-  // Refresh cached geometry when children/mode change (e.g. preview scale or cover layout change).
+  // Refresh cached geometry only on explicit layout/mode changes (never on unrelated child re-renders).
   useLayoutEffect(() => {
     if (!isEffectivelyPaused && (isMoving || holdRef.current > 0)) {
       cache.sync(parts);
     } else {
       cache.markDirty();
     }
-  }, [children, hasRings, isMoving, isEffectivelyPaused, parts, cache]);
+  }, [layoutKey, prefs.layout, prefs.look, hasRings, isMoving, isEffectivelyPaused, parts, cache]);
 
   useEffect(() => {
     if (isEffectivelyPaused) return;
@@ -357,19 +441,14 @@ export function MoodStage({
     window.addEventListener('resize', onResize, { passive: true });
 
     let lastAt = performance.now();
-    let measuredAt = lastAt;
     let request = 0;
     const draw = (now: number) => {
-      if (now - measuredAt >= MEASURE_MS) {
-        measuredAt = now;
-        cache.markDirty();
-      }
       const passed = Math.max(0, now - lastAt) / FADE_MS;
       lastAt = now;
       holdRef.current = Math.min(1, Math.max(0, holdRef.current + (isMoving ? passed : -passed)));
       // Paused, or between two songs: what was last there goes away.
-      if (isMoving) frameRef.current = read(getPositionMs() + LEAD_MS);
-      apply(parts, frameRef.current, holdRef.current, cache);
+      if (isMoving) frameRef.current = readInto(getPositionMs() + LEAD_MS, frameBuffer);
+      apply(parts, frameRef.current, holdRef.current, cache, lampsBuffer);
       if (isMoving || holdRef.current > 0) request = requestAnimationFrame(draw);
     };
     request = requestAnimationFrame(draw);
@@ -378,7 +457,7 @@ export function MoodStage({
       window.removeEventListener('resize', onResize);
       cache.disconnect();
     };
-  }, [read, isMoving, isEffectivelyPaused, getPositionMs, parts, cache]);
+  }, [readInto, isMoving, isEffectivelyPaused, getPositionMs, parts, cache, frameBuffer, lampsBuffer]);
 
   return <MoodStageContext value={stage}>{children}</MoodStageContext>;
 }

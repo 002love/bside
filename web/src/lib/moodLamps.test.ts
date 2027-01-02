@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { CHORD_COUNT, NOTE_COUNT, STILL, type MoodFrame } from '@/lib/mood';
-import { drawLamps, lampsOf } from '@/lib/moodLamps';
+import { createLampBuffer, drawLamps, lampsOf, lampsOfInto } from '@/lib/moodLamps';
 
 const COUNT = 3 + CHORD_COUNT + NOTE_COUNT;
 const ROOM = { width: 1_600, height: 900, cover: { x: 400, y: 400, size: 300 } };
@@ -75,5 +75,18 @@ describe('the lamps of the room', () => {
     const lamps = lampElements();
     drawLamps(lamps, { ...STILL, floor: 1 }, { width: 0, height: 0, cover: null }, 1);
     expect(lamps[0].style.transform).toBe('');
+  });
+
+  it('lampsOfInto matches lampsOf identically while reusing its buffer', () => {
+    const buf = createLampBuffer();
+    const frameA = { ...withNote(4, 'cover'), floor: 0.7, left: 0.4, right: 0.6, close: 0.5, chords: [0.2, 0.5, 0, 0.3] };
+    const first = lampsOfInto(frameA, ROOM, buf);
+    expect(first).toBe(buf);
+    expect(first).toEqual(lampsOf(frameA, ROOM));
+
+    const frameB = { ...withNote(9, 'below'), floor: 0.1, left: 0.8, right: 0.2, close: 0.9, chords: [0, 0.1, 0.9, 0] };
+    const second = lampsOfInto(frameB, { ...ROOM, cover: null }, buf);
+    expect(second).toBe(buf);
+    expect(second).toEqual(lampsOf(frameB, { ...ROOM, cover: null }));
   });
 });

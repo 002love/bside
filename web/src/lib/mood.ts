@@ -228,12 +228,6 @@ function lightOf(beats: readonly Beat[], envelope: Envelope): (ms: number) => nu
   };
 }
 
-/** Always the same direction for the same beat. */
-function directionOf(index: number): readonly [number, number] {
-  const angle = (index * 2.4) % (2 * Math.PI);
-  return [Math.cos(angle), Math.sin(angle)];
-}
-
 /** Reads a curve with a value from 0 to 100 every so many milliseconds. */
 function curveOf(values: readonly number[], stepMs: number, unknown: number) {
   return (ms: number): number => {
@@ -256,6 +250,71 @@ function smoothed(values: readonly number[], around: number): number[] {
   });
 }
 
+export interface MutableMoodRing {
+  size: number;
+  opacity: number;
+}
+
+export interface MutableMoodFrame {
+  shade: number;
+  flare: number;
+  zoom: number;
+  swing: number;
+  kick: number;
+  shake: [number, number];
+  speed: number;
+  spin: number;
+  rings: MutableMoodRing[];
+  floor: number;
+  left: number;
+  right: number;
+  close: number;
+  chords: number[];
+  notes: (NoteLight | null)[];
+  notesFrom: NotesFrom;
+}
+
+/** Pre-allocated scratch buffers so 60fps `MoodStage` frames perform zero heap allocations. */
+export interface MoodFrameBuffer {
+  frame: MutableMoodFrame;
+  ringPool: MutableMoodRing[];
+  notePool: NoteLight[];
+}
+
+export function createMoodFrameBuffer(): MoodFrameBuffer {
+  const ringPool: MutableMoodRing[] = Array.from({ length: RING_COUNT }, () => ({
+    size: 0,
+    opacity: 0,
+  }));
+  const notePool: NoteLight[] = Array.from({ length: NOTE_COUNT }, () => ({
+    name: 0,
+    light: 0,
+    age: 0,
+  }));
+  return {
+    frame: {
+      shade: 0,
+      flare: 0,
+      zoom: 0,
+      swing: 0,
+      kick: 0,
+      shake: [0, 0],
+      speed: 1,
+      spin: 1,
+      rings: [],
+      floor: 0,
+      left: 0,
+      right: 0,
+      close: 0,
+      chords: Array.from({ length: CHORD_COUNT }, () => 0),
+      notes: Array.from({ length: NOTE_COUNT }, () => null),
+      notesFrom: 'below',
+    },
+    ringPool,
+    notePool,
+  };
+}
+
 /** Whether anything is known about a song that could move the page. */
 export function hasMood(mood: TrackMood): boolean {
   return [mood.beats_ms, mood.energy, mood.drops, mood.kicks, mood.notes, mood.chords].some(
@@ -263,8 +322,14 @@ export function hasMood(mood: TrackMood): boolean {
   );
 }
 
-/** Reads what happens at a moment of the song. */
-export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodFrame {
+/**
+ * Reads what happens at a moment of the song into a caller-owned `MoodFrameBuffer`,
+ * reusing all nested objects and arrays for zero per-frame allocations in rAF loops.
+ */
+export function readMoodInto(
+  mood: TrackMood,
+  isCalm = false,
+): (ms: number, out: MoodFrameBuffer) => MoodFrame {
   if (!hasMood(mood)) return () => STILL;
   const { drops, chords, energy, energy_step_ms: stepMs } = mood;
   const style = STYLES[mood.kind] ?? STYLES.warm;
@@ -335,22 +400,26 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
     waves.sort((a, b) => a.at - b.at);
   }
 
-  const chordsAt = (ms: number, light: number): number[] => {
-    const lamps = Array.from({ length: CHORD_COUNT }, () => 0);
+  const writeChords = (ms: number, light: number, lamps: number[]): void => {
+    for (let i = 0; i < CHORD_COUNT; i += 1) lamps[i] = 0;
     const index = lastBefore(chords.length, (i) => chords[i][0], ms);
-    if (index < 0) return lamps;
+    if (index < 0) return;
     const [at, chord] = chords[index];
     const until = chords[index + 1]?.[0] ?? Infinity;
     // It is there in full before the next one comes, so nothing ever jumps.
     const moved = smoothstep(0, Math.min(style.chord.moveMs, until - at), ms - at);
     if (index > 0) lamps[chords[index - 1][1] % CHORD_COUNT] += (1 - moved) * light;
     lamps[chord % CHORD_COUNT] += moved * light;
-    return lamps;
   };
 
   const noteLifeMs = style.note.attackMs + style.note.fadeMs * 3.2;
-  const notesAt = (ms: number, light: number): (NoteLight | null)[] => {
-    const lights: (NoteLight | null)[] = [...NO_NOTES];
+  const writeNotes = (
+    ms: number,
+    light: number,
+    lights: (NoteLight | null)[],
+    notePool: NoteLight[],
+  ): void => {
+    for (let i = 0; i < NOTE_COUNT; i += 1) lights[i] = null;
     const { notes } = voices;
     const last = lastBefore(notes.length, (index) => notes[index].at, ms);
     for (let i = last; i >= 0 && i > last - NOTE_COUNT; i--) {
@@ -359,16 +428,16 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
       const age = since / noteLifeMs;
       // To nothing at the end, not only to a third.
       const left = strike(style.note, since) * (1 - age ** 4);
-      lights[i % NOTE_COUNT] = {
-        name: notes[i].name,
-        light: Math.min(1, notes[i].light) * left * light,
-        age,
-      };
+      const slotIndex = i % NOTE_COUNT;
+      const slot = notePool[slotIndex];
+      slot.name = notes[i].name;
+      slot.light = Math.min(1, notes[i].light) * left * light;
+      slot.age = age;
+      lights[slotIndex] = slot;
     }
-    return lights;
   };
 
-  return (ms) => {
+  return (ms, out) => {
     const dropIndex = lastBefore(drops.length, (index) => drops[index].at_ms, ms);
     const last = drops[dropIndex];
     const next = drops[dropIndex + 1];
@@ -427,40 +496,48 @@ export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodF
 
     const kick = Math.max(punch * style.punch.kick, drop * style.drop.kick);
     const punches = lastBefore(voices.punches.length, (index) => voices.punches[index].at, ms);
-    const [x, y] = directionOf(punches);
+    const angle = (punches * 2.4) % (2 * Math.PI);
     const shake = isCalm ? 0 : kick * style.shake;
 
-    const rings: { size: number; opacity: number }[] = [];
+    const { frame, ringPool, notePool } = out;
+    const rings = frame.rings;
+    rings.length = 0;
     const latest = lastBefore(waves.length, (index) => waves[index].at, ms);
     for (let i = latest; i >= 0 && rings.length < RING_COUNT; i--) {
       const wave = waves[i];
       const age = (ms - wave.at) / RING_LIFE_MS;
       if (age >= 1) break;
-      rings.push({
-        size: 0.06 + 0.94 * (1 - (1 - age) ** 1.7),
-        opacity: (1 - age) ** 1.6 * wave.light,
-      });
+      const slot = ringPool[rings.length];
+      slot.size = 0.06 + 0.94 * (1 - (1 - age) ** 1.7);
+      slot.opacity = (1 - age) ** 1.6 * wave.light;
+      rings.push(slot);
     }
 
     const chordLight = style.chord.light * (0.45 + 0.55 * level) * (1 + 0.6 * heat) * (1 - 0.8 * tight);
-    return {
-      shade: amount * Math.max(leftOver, shade * (1 - drop) * (1 - 0.35 * Math.max(wall, heat))),
-      flare: amount * Math.min(1, Math.max(flare * style.drop.flare, heat * 0.2, wall * 0.3)),
-      zoom: amount * Math.max(thump * style.kick.zoom, flare * style.drop.zoom),
-      swing: amount * swing,
-      kick: amount * kick,
-      shake: [x * shake, y * shake],
-      speed: Math.max(0.1, 1 + amount * (level * 1.6 - build * 1.4 + drop * 4)),
-      // Held back like a DJ would, and let go.
-      spin: Math.max(0.1, 1 + amount * (drop * 3 - gathered * 0.9 - stop * 0.9)),
-      rings,
-      floor: lamps * Math.min(1, Math.max(hum, gather * 0.6) + thump * style.kick.light * (1 - hum)),
-      left: isCalm ? lamps * held * 0.75 : sideOf(leftLight(ms)),
-      right: isCalm ? lamps * held * 0.75 : sideOf(rightLight(ms)),
-      close: Math.max(wall, gather),
-      chords: chordsAt(ms, lamps * Math.min(1, chordLight)),
-      notes: notesAt(ms, lamps * style.note.light),
-      notesFrom: style.note.from,
-    };
+    frame.shade = amount * Math.max(leftOver, shade * (1 - drop) * (1 - 0.35 * Math.max(wall, heat)));
+    frame.flare = amount * Math.min(1, Math.max(flare * style.drop.flare, heat * 0.2, wall * 0.3));
+    frame.zoom = amount * Math.max(thump * style.kick.zoom, flare * style.drop.zoom);
+    frame.swing = amount * swing;
+    frame.kick = amount * kick;
+    frame.shake[0] = Math.cos(angle) * shake;
+    frame.shake[1] = Math.sin(angle) * shake;
+    frame.speed = Math.max(0.1, 1 + amount * (level * 1.6 - build * 1.4 + drop * 4));
+    // Held back like a DJ would, and let go.
+    frame.spin = Math.max(0.1, 1 + amount * (drop * 3 - gathered * 0.9 - stop * 0.9));
+    frame.floor = lamps * Math.min(1, Math.max(hum, gather * 0.6) + thump * style.kick.light * (1 - hum));
+    frame.left = isCalm ? lamps * held * 0.75 : sideOf(leftLight(ms));
+    frame.right = isCalm ? lamps * held * 0.75 : sideOf(rightLight(ms));
+    frame.close = Math.max(wall, gather);
+    writeChords(ms, lamps * Math.min(1, chordLight), frame.chords);
+    writeNotes(ms, lamps * style.note.light, frame.notes, notePool);
+    frame.notesFrom = style.note.from;
+    return frame;
   };
+}
+
+/** Reads what happens at a moment of the song, returning a fresh independent snapshot. */
+export function readMood(mood: TrackMood, isCalm = false): (ms: number) => MoodFrame {
+  if (!hasMood(mood)) return () => STILL;
+  const into = readMoodInto(mood, isCalm);
+  return (ms) => into(ms, createMoodFrameBuffer());
 }

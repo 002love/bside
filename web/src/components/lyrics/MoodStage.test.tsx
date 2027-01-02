@@ -418,6 +418,96 @@ describe('MoodStage', () => {
       expect(rings[0].style.willChange).toBe('transform, opacity');
       expect(rings[0].style.transform).toContain('translate(-50%, -50%) scale(');
       expect(rings[4].style.visibility).toBe('hidden');
+
+      // Continuing well past the old 1.5s MEASURE_MS interval performs ZERO periodic layout reads.
+      draw(3_000);
+      expect(rectSpy).not.toHaveBeenCalled();
+      expect(offsetWidthSpy).not.toHaveBeenCalled();
+      expect(offsetHeightSpy).not.toHaveBeenCalled();
+    } finally {
+      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+    }
+  });
+
+  it('skips layout sync on unrelated child re-renders and updates immediately on layoutKey change', async () => {
+    getTrackMood.mockResolvedValue({ ...moodOf(player.track.uri), notes: [[1_600, 0, 100]] });
+    let coverLeft = 100;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute('data-cover')) {
+          return {
+            left: coverLeft,
+            top: 200,
+            width: 300,
+            height: 300,
+            right: coverLeft + 300,
+            bottom: 500,
+            x: coverLeft,
+            y: 200,
+            toJSON: () => {},
+          };
+        }
+        return { left: 0, top: 0, width: 1280, height: 800, right: 1280, bottom: 800, x: 0, y: 0, toJSON: () => {} };
+      });
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 1280 });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 800 });
+
+    function Stage({ tick }: { tick: number }) {
+      const coverRef = useMoodPart('cover');
+      return (
+        <div data-tick={tick}>
+          <div ref={coverRef} data-cover />
+          <MoodLamps color="rgb(200 40 40)" share={1} />
+          <MoodLamps color="rgb(200 40 40)" share={0.45} />
+        </div>
+      );
+    }
+
+    try {
+      root ??= createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () =>
+        root!.render(
+          <MoodStage layoutKey="cover">
+            <Stage tick={1} />
+          </MoodStage>,
+        ),
+      );
+      draw(750);
+      rectSpy.mockClear();
+
+      // Re-rendering with new child props (same layoutKey) must NOT force cache.sync().
+      await act(async () =>
+        root!.render(
+          <MoodStage layoutKey="cover">
+            <Stage tick={2} />
+          </MoodStage>,
+        ),
+      );
+      expect(rectSpy).not.toHaveBeenCalled();
+
+      // Changing layoutKey (e.g. NowPlayingSide opening) refreshes cover position immediately.
+      coverLeft = 320;
+      await act(async () =>
+        root!.render(
+          <MoodStage layoutKey="beside">
+            <Stage tick={2} />
+          </MoodStage>,
+        ),
+      );
+      expect(rectSpy).toHaveBeenCalled();
+      draw(750);
+      // Both MoodLamps containers render the updated cover center (320 + 300 / 2 = 470).
+      const containers = [...document.querySelectorAll<HTMLElement>('[data-share]')];
+      expect(containers).toHaveLength(2);
+      for (const lampBox of containers) {
+        const noteLamp = lampBox.querySelectorAll<HTMLElement>('.mood-lamp')[7];
+        expect(noteLamp.style.visibility).toBe('visible');
+        expect(noteLamp.style.transform).toContain('translate3d(470px, 242px, 0');
+      }
     } finally {
       if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
