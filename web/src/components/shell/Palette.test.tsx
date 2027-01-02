@@ -4,26 +4,21 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { whatIsOnTop } from '@/lib/onTop';
+import { createPart, type Part } from '@/lib/part';
 import { clearResourceCache } from '@/lib/resourceCache';
+import { CommandPalette, type CommandPaletteProps } from './CommandPalette';
 import { Palette } from './Palette';
-// Read before the tests, which then only wait for what they hold back.
-import './paletteCommands';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** The file of the palette, which is on its way until the test lets it arrive. */
-const file = vi.hoisted(() => {
-  let arrive!: () => void;
-  const arrives = new Promise<void>((resolve) => {
-    arrive = resolve;
-  });
-  return { arrives, arrive };
-});
-vi.mock('./CommandPalette', async (importOriginal) => {
-  const real = await importOriginal<object>();
-  await file.arrives;
-  return real;
-});
+// Each test controls its own download, even when another test has already opened the palette.
+let part: Part<CommandPaletteProps>;
+let arrive: () => void;
+vi.mock('./laterParts', () => ({
+  get commandPalette() {
+    return part;
+  },
+}));
 vi.mock('@/headless', () => ({
   usePlayerState: () => ({ devices: [] }),
   useListenAlongState: () => ({ toggle: () => {} }),
@@ -77,7 +72,11 @@ const open = () =>
     ),
   );
 
-beforeEach(async () => {
+beforeEach(() => {
+  const file = new Promise<typeof CommandPalette>((resolve) => {
+    arrive = () => resolve(CommandPalette);
+  });
+  part = createPart(() => file);
   onClose.mockClear();
   vi.stubGlobal('fetch', async () => Response.json({}, { status: 503 }));
   box = document.createElement('div');
@@ -85,16 +84,17 @@ beforeEach(async () => {
   document.body.append(button, box);
   button.focus();
   root = createRoot(box);
-  await open();
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   box.remove();
   button.remove();
   clearResourceCache();
+  vi.unstubAllGlobals();
 });
 
 it('closes with Escape while its file is on the way, and gives the focus back', async () => {
+  await open();
   expect(document.activeElement).toBe(input());
   await press('Escape');
   expect(onClose).toHaveBeenCalledOnce();
@@ -102,16 +102,14 @@ it('closes with Escape while its file is on the way, and gives the focus back', 
 });
 
 it('takes every letter from the first press on, and goes on with them once its file is there', async () => {
+  await open();
   expect(whatIsOnTop()).not.toBeNull();
   expect(document.activeElement).toBe(input());
   await type('set');
   expect(document.querySelector('[role="option"]')).toBeNull();
 
-  await act(async () => file.arrive());
-  await vi.waitFor(
-    () => act(async () => expect(document.querySelector('[role="option"]')).not.toBeNull()),
-    4000,
-  );
+  await act(async () => arrive());
+  expect(document.querySelector('[role="option"]')).not.toBeNull();
   expect(input().value).toBe('set');
   expect(document.activeElement).toBe(input());
   await type('tings');
@@ -122,7 +120,10 @@ it('takes every letter from the first press on, and goes on with them once its f
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it('is whole in its first picture from then on, and remembers where the focus was', async () => {
+it('is whole in its first picture after preloading, and remembers where the focus was', async () => {
+  part.preload();
+  await act(async () => arrive());
+  await open();
   expect(document.querySelector('[role="option"]')).not.toBeNull();
   expect(document.activeElement).toBe(input());
   await act(async () => root.render(null));
