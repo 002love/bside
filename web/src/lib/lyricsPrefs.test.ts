@@ -73,6 +73,16 @@ describe('updateLyricsPrefs', () => {
     expect(getLyricsPrefs()).toEqual({ ...DEFAULT_LYRICS_PREFS, layout: 'text', align: 'center' });
     expect(parseLyricsPrefs(window.localStorage.getItem('bside:lyrics'))).toEqual(getLyricsPrefs());
   });
+
+  it('ignores no-op patches without notifying listeners', () => {
+    const heard = vi.fn();
+    const stop = subscribeLyricsPrefs(heard);
+    updateLyricsPrefs({ look: 'record' });
+    updateLyricsPrefs({ look: 'record' });
+    stop();
+
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('steps', () => {

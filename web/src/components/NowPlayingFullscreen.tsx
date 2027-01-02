@@ -556,6 +556,7 @@ function NowPlayingView({
           <motion.section
             key="record"
             aria-label="Song lyrics"
+            animate={{ opacity: 1, transition: { duration: 0.16 } }}
             exit={{ opacity: 0, transition: { duration: 0.16 } }}
             className="absolute inset-0 [--lyrics-clear:env(safe-area-inset-left)]"
           >

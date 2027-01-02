@@ -112,6 +112,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   updateLyricsPrefs(DEFAULT_LYRICS_PREFS);
+  act(() => void vi.advanceTimersByTime(32));
   vi.useRealTimers();
 });
 
@@ -158,6 +159,59 @@ describe('NowPlayingFullscreen lyrics', () => {
     });
     // 26 seconds into the song, at once and not only at the next tick.
     expect(sungLine()).toBe('Line two');
+  });
+
+  it('restores record opacity when re-entering record mode after exit finishes during cover handoff', async () => {
+    const advance = async (ms: number) => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 16) {
+        await act(async () => {
+          const raf = new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+          vi.advanceTimersByTime(16);
+          await raf;
+        });
+      }
+    };
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const box = this.closest('.lyrics-record')
+          ? { x: 48, y: 180, left: 48, top: 180, width: 260, height: 260, right: 308, bottom: 440 }
+          : { x: 120, y: 220, left: 120, top: 220, width: 320, height: 320, right: 440, bottom: 540 };
+        return { ...box, toJSON: () => box } as DOMRect;
+      });
+    try {
+      updateLyricsPrefs({ look: 'lines', layout: 'cover' });
+      await show({ lyricsOpen: true });
+      await advance(64);
+      await act(async () => updateLyricsPrefs({ look: 'record' }));
+      await advance(600);
+
+      // Leave record mode long enough for the 160ms section exit to complete, while the
+      // 450ms shared-cover transition still holds the record section mounted.
+      await act(async () => updateLyricsPrefs({ look: 'lines' }));
+      await advance(240);
+
+      // Verify the record section is still mounted after its 160ms exit finished (opacity 0).
+      const exitingRecord = [...document.querySelectorAll<HTMLElement>('section[aria-label="Song lyrics"]')].find(
+        (el) => el.querySelector('.lyrics-record'),
+      );
+      expect(exitingRecord).toBeDefined();
+      expect(exitingRecord!.style.opacity).toBe('0');
+
+      // Switch back to record mode (and repeat clicks) inside that window.
+      await act(async () => updateLyricsPrefs({ look: 'record' }));
+      await act(async () => updateLyricsPrefs({ look: 'record' }));
+      await advance(350);
+
+      const recordSection = [...document.querySelectorAll<HTMLElement>('section[aria-label="Song lyrics"]')].find(
+        (el) => el.querySelector('.lyrics-record'),
+      );
+      expect(recordSection).toBeDefined();
+      expect(recordSection!.style.opacity).not.toBe('0');
+      expect(Number(getComputedStyle(recordSection!).opacity)).toBe(1);
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });
 
