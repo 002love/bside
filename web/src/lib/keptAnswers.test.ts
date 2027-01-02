@@ -110,6 +110,24 @@ it('writes only what is different, and takes away what is gone', async () => {
   expect(kept.size).toBe(0);
 });
 
+it('makes text only of what has changed, also if it is too long to be kept', async () => {
+  const album = { name: 'Discovery', toJSON: vi.fn(() => ({ name: 'Discovery' })) };
+  const long = { name: 'long', toJSON: vi.fn(() => 'x'.repeat(700_000)) };
+  putResource(ALBUM, album);
+  putResource('/api/overview', long);
+  await wait();
+  for (const name of ['one', 'two']) {
+    putResource('/api/artist?uri=a', { name });
+    await wait();
+  }
+  expect(album.toJSON).toHaveBeenCalledTimes(1);
+  expect(long.toJSON).toHaveBeenCalledTimes(1);
+  expect([...kept.keys()].sort()).toEqual([ALBUM, '/api/artist?uri=a']);
+  putResource(ALBUM, { name: 'Homework' });
+  await wait();
+  expect(kept.get(ALBUM)?.text).toContain('Homework');
+});
+
 it('does not put an old answer over a newer one', async () => {
   putResource(ALBUM, { name: 'old' });
   await wait();

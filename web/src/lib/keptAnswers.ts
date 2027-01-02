@@ -60,32 +60,72 @@ const STORE = 'answers';
 /** Not an address, so no answer is called that. */
 const OWNER = 'owner';
 
+/**
+ * Opening takes longer than writing, so the disk stays open between two writes. Null after anything
+ * went wrong with it, and then the next one opens it anew.
+ */
+let connection: Promise<IDBDatabase> | null = null;
+
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  const own = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 1);
+    let isLate = false;
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => {
-      // Another tab may want to delete it.
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
+      const database = request.result;
+      if (isLate) {
+        database.close();
+        return;
+      }
+      // Another window wants to delete it or to change it, and waits until nobody has it open.
+      database.onversionchange = () => {
+        forgetConnection(own);
+        database.close();
+      };
+      // The browser closed it, e.g. because somebody cleared the data of this page.
+      database.onclose = () => forgetConnection(own);
+      resolve(database);
     };
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error('blocked'));
+    request.onblocked = () => {
+      isLate = true;
+      reject(new Error('blocked'));
+    };
   });
+  return own;
+}
+
+function forgetConnection(own: Promise<IDBDatabase>): void {
+  if (connection === own) connection = null;
+}
+
+/** Nobody waits for this one any more. What still runs on it comes to its end. */
+function dropConnection(own: Promise<IDBDatabase>): void {
+  forgetConnection(own);
+  own.then((database) => database.close()).catch(() => undefined);
 }
 
 /** Runs `work` as a whole or not at all, and answers with what it returned once that is done. */
-async function onStore<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => T): Promise<T> {
-  const database = await openDatabase();
+async function onStore<T>(
+  mode: IDBTransactionMode,
+  work: (store: IDBObjectStore) => T,
+  isAgain = false,
+): Promise<T> {
+  const wasOpen = connection !== null;
+  const own = (connection ??= openDatabase());
   try {
+    const database = await own;
     return await new Promise<T>((resolve, reject) => {
       const transaction = database.transaction(STORE, mode);
       const result = work(transaction.objectStore(STORE));
       transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(transaction.error);
     });
-  } finally {
-    database.close();
+  } catch (err) {
+    dropConnection(own);
+    // One that was open for long can be dead without a word, e.g. in WebKit after the computer slept.
+    if (!wasOpen || isAgain) throw err;
+    return onStore(mode, work, true);
   }
 }
 
@@ -123,8 +163,17 @@ let shelf: Shelf = disk;
 let reading: Promise<void> | null = null;
 /** What was read and not given back yet. */
 let found: { owner: string | null; answers: ShelfAnswer[] } | null = null;
-/** What is on the disk now, as {@link knownAnswers} tells answers apart. */
-let written = new Map<string, unknown>();
+
+interface Seen {
+  /** As {@link knownAnswers} tells answers apart. */
+  data: unknown;
+  length: number;
+  /** Not if it is too long, or if there was no room for it. */
+  isOnDisk: boolean;
+}
+
+/** What was there with the last write. Nothing that is still the same is made into text again. */
+let written = new Map<string, Seen>();
 /** Until what has changed is written. */
 let timer: number | undefined;
 /** One change after the other. */
@@ -166,23 +215,30 @@ export function restoreKept(account: string): void {
     .filter(({ url, at }) => at > oldest && canKeep(url))
     .sort((a, b) => a.at - b.at);
   // Also those that are too old: they are gone from the disk with the next change.
-  written = new Map(answers.map(({ url, text }) => [url, text]));
+  written = new Map(
+    answers.map(({ url, text }) => [url, { data: text, length: text.length, isOnDisk: true }]),
+  );
   restoreAnswers(own);
 }
 
 function writeKnown(account: string): void {
   const put: ShelfAnswer[] = [];
-  const next = new Map<string, unknown>();
+  const next = new Map<string, Seen>();
   let room = MOST;
   for (const { url, data, text } of knownAnswers()) {
     if (!canKeep(url)) continue;
-    const words = text();
-    if (words.length > LONGEST || words.length > room) continue;
-    room -= words.length;
-    next.set(url, data);
-    if (written.get(url) !== data) put.push({ url, text: words, at: Date.now() });
+    const last = written.get(url);
+    const same = last?.data === data ? last : null;
+    const words = same ? '' : text();
+    const { length } = same ?? words;
+    const isOnDisk = length <= LONGEST && length <= room;
+    next.set(url, { data, length, isOnDisk });
+    if (!isOnDisk) continue;
+    room -= length;
+    if (!same?.isOnDisk) put.push({ url, text: words || text(), at: Date.now() });
   }
-  const gone = [...written.keys()].filter((url) => !next.has(url));
+  const wasOnDisk = [...written.keys()].filter((url) => written.get(url)!.isOnDisk);
+  const gone = wasOnDisk.filter((url) => !next.get(url)?.isOnDisk);
   written = next;
   if (put.length === 0 && gone.length === 0) return;
   void inTurn(() => shelf.write(ownerOf(account), put, gone));
@@ -238,4 +294,5 @@ export function setShelf(other: Shelf | null): void {
   reading = null;
   found = null;
   written = new Map();
+  if (connection) dropConnection(connection);
 }
