@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -11,8 +11,28 @@ const { version: APP_VERSION } = JSON.parse(
   readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
 ) as { version: string };
 
+/**
+ * Every build gives its files other names, and the ones of before would stay and get into the binary
+ * as well. `emptyOutDir` is no way out: Git keeps `dist/.gitkeep`, without which Cargo finds no
+ * folder. The guest page inherits this and only clears its own folder.
+ */
+function clearOldAssets(): Plugin {
+  let assets = '';
+  return {
+    name: 'bside:clear-old-assets',
+    apply: 'build',
+    configResolved({ root, build }) {
+      assets = path.resolve(root, build.outDir, build.assetsDir);
+    },
+    // Not earlier, so that a build with a mistake in the code leaves the last one as it is.
+    renderStart() {
+      rmSync(assets, { recursive: true, force: true });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), clearOldAssets()],
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
   },
