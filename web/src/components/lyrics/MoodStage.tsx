@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -418,9 +419,12 @@ export function MoodStage({
   const isMoving = readInto != null && isRunning;
   const isEffectivelyPaused = paused || pageHidden;
   const hasRings = readInto != null && amount === 'full' && mood?.kind !== 'soft';
+  const invalidateLayout = useCallback(() => {
+    cache.markDirty();
+  }, [cache]);
   const stage = useMemo<MoodStageHandle>(
-    () => ({ parts, isMoving, hasRings, movesAnyway: isOn && isChosen }),
-    [parts, isMoving, hasRings, isOn, isChosen],
+    () => ({ parts, isMoving, hasRings, movesAnyway: isOn && isChosen, invalidateLayout }),
+    [parts, isMoving, hasRings, isOn, isChosen, invalidateLayout],
   );
 
   // Refresh cached geometry only on explicit layout/mode changes (never on unrelated child re-renders).

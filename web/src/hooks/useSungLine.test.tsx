@@ -202,6 +202,48 @@ describe('useSungLine cue-driven scheduling', () => {
       get: () => 'visible',
     });
   });
+
+  it('invalidates stale ticked index synchronously on resume (false -> true) without snapping back on pause', async () => {
+    const seenOnRender: number[] = [];
+    function Probe({
+      positionMs,
+      positionAt,
+      isRunning,
+    }: {
+      positionMs: number;
+      positionAt: number;
+      isRunning: boolean;
+    }) {
+      const { activeIndex } = useSungLine(LYRICS, positionMs, isRunning, undefined, positionAt);
+      seenOnRender.push(activeIndex);
+      return <span data-index={activeIndex} />;
+    }
+
+    const anchorAt = performance.now();
+    // Start at Line zero (6s).
+    await act(async () => root.render(<Probe positionMs={6_000} positionAt={anchorAt} isRunning />));
+    expect(seenOnRender.at(-1)).toBe(1);
+
+    // Advance +10s so cue timer fires and populates `ticked` with Line one (index 2).
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(seenOnRender.at(-1)).toBe(2);
+
+    // Pause/cover (`isRunning: true -> false`) with same server report: must NOT snap back to Line zero!
+    seenOnRender.length = 0;
+    await act(async () =>
+      root.render(<Probe positionMs={6_000} positionAt={anchorAt} isRunning={false} />),
+    );
+    expect(seenOnRender).toEqual([2]);
+
+    // Advance another +10s (song is now at 26s -> Line two, index 3) with NO new server report.
+    await act(async () => vi.advanceTimersByTime(10_000));
+
+    // Resume (`isRunning: false -> true`) with same server report: FIRST render must already be
+    // Line two (index 3), never flashing stale Line one (index 2) for a frame before useEffect runs.
+    seenOnRender.length = 0;
+    await act(async () => root.render(<Probe positionMs={6_000} positionAt={anchorAt} isRunning />));
+    expect(seenOnRender).toEqual([3]);
+  });
 });
 
 describe('SungText & LyricsBreak scheduling', () => {
@@ -242,6 +284,112 @@ describe('SungText & LyricsBreak scheduling', () => {
     const countAfterAll = setTimeoutSpy.mock.calls.length;
     await act(async () => vi.advanceTimersByTime(5_000));
     expect(setTimeoutSpy.mock.calls.length).toBe(countAfterAll);
+  });
+
+  it('SungText schedules zero rAFs and keeps partial syllable fills frozen while paused or hidden', async () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    const syllables = [
+      { start_time_ms: 1_000, end_time_ms: 1_500, text: 'Hel' },
+      { start_time_ms: 1_500, end_time_ms: 2_000, text: 'lo ' },
+      { start_time_ms: 2_000, end_time_ms: 2_600, text: 'world' },
+    ];
+    // WORD_LEAD_MS is 110ms: pos=1590 => 1700ms => 200ms/500ms = 40% through syllable 1 ("lo ").
+    let currentPos = 1_590;
+    const getPos = () => currentPos;
+
+    // 1. Mounted paused mid-syllable: zero rAFs, zero timeouts, exact 40% fill (60% posX LTR), no transition.
+    await act(async () =>
+      root.render(
+        <SungText
+          syllables={syllables}
+          getPositionMs={getPos}
+          isRtl={false}
+          isRunning={false}
+          clockKey="paused-1"
+        />,
+      ),
+    );
+    expect(rafSpy).not.toHaveBeenCalled();
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    const readState = () =>
+      [...container.querySelectorAll('span')].map((s) => ({
+        posX: s.style.backgroundPositionX,
+        transition: s.style.transition,
+      }));
+    expect(readState()).toEqual([
+      { posX: '0%', transition: '' },
+      { posX: '60%', transition: '' },
+      { posX: '100%', transition: '' },
+    ]);
+
+    // 2. Advancing timers and firing visibilitychange while paused must NOT schedule rAF or fill to 100%.
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(rafSpy).not.toHaveBeenCalled();
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
+    expect(readState()[1]).toEqual({ posX: '60%', transition: '' });
+
+    // 3. Seeking while paused (`clockKey` changes) updates frozen partial fill synchronously without transition.
+    // pos=2190 => 2300ms => 300ms/600ms = 50% through syllable 2 ("world").
+    currentPos = 2_190;
+    await act(async () =>
+      root.render(
+        <SungText
+          syllables={syllables}
+          getPositionMs={getPos}
+          isRtl={false}
+          isRunning={false}
+          clockKey="paused-2"
+        />,
+      ),
+    );
+    expect(rafSpy).not.toHaveBeenCalled();
+    expect(readState()).toEqual([
+      { posX: '0%', transition: '' },
+      { posX: '0%', transition: '' },
+      { posX: '50%', transition: '' },
+    ]);
+
+    // 4. Resuming schedules rAF and transitions syllable 2 to 100%, then pausing again cancels and freezes cleanly.
+    await act(async () =>
+      root.render(
+        <SungText
+          syllables={syllables}
+          getPositionMs={getPos}
+          isRtl={false}
+          isRunning
+          clockKey="playing-1"
+        />,
+      ),
+    );
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTime(20));
+    expect(readState()[2].posX).toBe('0%');
+    expect(readState()[2].transition).toContain('background-position-x');
+
+    // Pause again mid-syllable: zero new rAFs, syllable freezes immediately without transition.
+    rafSpy.mockClear();
+    currentPos = 1_590;
+    await act(async () =>
+      root.render(
+        <SungText
+          syllables={syllables}
+          getPositionMs={getPos}
+          isRtl={false}
+          isRunning={false}
+          clockKey="paused-3"
+        />,
+      ),
+    );
+    expect(rafSpy).not.toHaveBeenCalled();
+    expect(readState()).toEqual([
+      { posX: '0%', transition: '' },
+      { posX: '60%', transition: '' },
+      { posX: '100%', transition: '' },
+    ]);
   });
 
   it('LyricsBreak pauses interval when not running or hidden', async () => {

@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MoodLamps } from '@/components/lyrics/MoodLamps';
 import { MoodRings } from '@/components/lyrics/MoodRings';
 import { MoodStage } from '@/components/lyrics/MoodStage';
-import { useMoodPart } from '@/hooks/useMoodStage';
+import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { DEFAULT_LYRICS_PREFS, updateLyricsPrefs } from '@/lib/lyricsPrefs';
+import * as moodLampsLib from '@/lib/moodLamps';
 import type { TrackMood } from '@/types/player';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -508,6 +509,106 @@ describe('MoodStage', () => {
         expect(noteLamp.style.visibility).toBe('visible');
         expect(noteLamp.style.transform).toContain('translate3d(470px, 242px, 0');
       }
+    } finally {
+      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+    }
+  });
+
+  it('re-syncs vinyl MoodLamps and restores lampsOfInto deduplication after entrance transform calls invalidateLayout', async () => {
+    getTrackMood.mockResolvedValue({ ...moodOf(player.track.uri), notes: [[1_600, 0, 100]] });
+    // Simulate RecordLyrics's motion.div starting shifted +154px right (12% of 1280px) before settling to 0.
+    let vinylRoomLeft = 154;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.hasAttribute('data-cover')) {
+        return {
+          left: 100,
+          top: 200,
+          width: 300,
+          height: 300,
+          right: 400,
+          bottom: 500,
+          x: 100,
+          y: 200,
+          toJSON: () => {},
+        };
+      }
+      if (this.dataset.share === '0.45') {
+        return {
+          left: vinylRoomLeft,
+          top: 0,
+          width: 1280,
+          height: 800,
+          right: vinylRoomLeft + 1280,
+          bottom: 800,
+          x: vinylRoomLeft,
+          y: 0,
+          toJSON: () => {},
+        };
+      }
+      return {
+        left: 0,
+        top: 0,
+        width: 1280,
+        height: 800,
+        right: 1280,
+        bottom: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      };
+    });
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 1280 });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 800 });
+
+    const lampsOfIntoSpy = vi.spyOn(moodLampsLib, 'lampsOfInto');
+    function RecordLikeStage() {
+      const stage = useMoodStage();
+      const coverRef = useMoodPart('cover');
+      return (
+        <div>
+          <button type="button" data-invalidate onClick={() => stage?.invalidateLayout()} />
+          <div ref={coverRef} data-cover />
+          <MoodLamps color="rgb(200 40 40)" share={1} />
+          <MoodLamps color="rgb(200 40 40)" share={0.45} />
+        </div>
+      );
+    }
+
+    try {
+      root ??= createRoot(document.body.appendChild(document.createElement('div')));
+      await act(async () =>
+        root!.render(
+          <MoodStage>
+            <RecordLikeStage />
+          </MoodStage>,
+        ),
+      );
+
+      // While shifted +154px, vinyl lamp box has a different cover.x (96px instead of 250px) so lampsOfInto runs twice/frame.
+      draw(750);
+      const vinylBox = document.querySelector<HTMLElement>('[data-share="0.45"]')!;
+      expect(vinylBox.querySelectorAll<HTMLElement>('.mood-lamp')[7].style.transform).toContain(
+        'translate3d(96px, 242px, 0',
+      );
+
+      // Entrance animation finishes (x -> 0) and invokes stage.invalidateLayout().
+      vinylRoomLeft = 0;
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-invalidate]')!.click();
+      });
+      lampsOfIntoSpy.mockClear();
+      draw(50);
+
+      // Vinyl lamps align identically with backdrop lamps (250px) and lampsOfInto runs ONCE for both containers!
+      expect(vinylBox.querySelectorAll<HTMLElement>('.mood-lamp')[7].style.transform).toContain(
+        'translate3d(250px, 242px, 0',
+      );
+      expect(lampsOfIntoSpy).toHaveBeenCalledTimes(1);
     } finally {
       if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);

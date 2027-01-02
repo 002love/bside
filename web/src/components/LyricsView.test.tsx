@@ -320,8 +320,9 @@ describe('LyricsView', () => {
       ],
     };
     const nextFrames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, 'now').mockReturnValue(1_000);
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => nextFrames.push(frame));
-    await renderView(defaultProps({ lyrics, positionMs: 1_300 }));
+    await renderView(defaultProps({ lyrics, positionMs: 1_300, isActivelyPlaying: true }));
     const line = container.querySelector('[aria-current]')!;
     expect(line.textContent).toBe('Midnight sun');
     // 1.3 s and the lead of 0.11 s: the second syllable has just begun, the third has not.

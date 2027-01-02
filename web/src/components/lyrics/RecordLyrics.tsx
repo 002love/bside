@@ -118,11 +118,14 @@ export function RecordLyrics({
   const isRtl = Boolean(lyrics?.is_rtl);
   const clockKey = `${view.positionMs}:${view.positionAt ?? ''}:${view.playbackSpeed ?? 1}:${offsetMs}`;
 
+  const stage = useMoodStage();
   const coverPart = useMoodPart('cover');
 
   // The words get another place and size at once, which looks better if it is not seen.
+  const roomBoxRef = useRef<HTMLDivElement>(null);
   const wordsRef = useRef<HTMLDivElement>(null);
   const fitCacheRef = useRef<Map<string, number>>(new Map());
+  const lastMeasuredRef = useRef({ wordsW: 0, wordsH: 0, roomW: 0, roomH: 0 });
   const [roomResizeTick, setRoomResizeTick] = useState(0);
   const room = `${isTextOnly} ${place}`;
   const lastRoomRef = useRef(room);
@@ -132,23 +135,33 @@ export function RecordLyrics({
     if (wordsRef.current) fadeIn(wordsRef.current);
   }, [room]);
 
-  // Single lifted `ResizeObserver` on the stable words container instead of creating/destroying
-  // an observer inside every remounting `<Hero key={...}>`.
-  useEffect(() => {
+  // Single lifted `ResizeObserver` installed in `useLayoutEffect` on both the words box and the
+  // enclosing `.lyrics-record-room` container (which defines `--u`/`--hero`). Compares against
+  // `lastMeasuredRef` so `0 -> non-zero` layout completion before observer creation is never lost.
+  useLayoutEffect(() => {
     if (showsText) return;
-    const roomEl = wordsRef.current;
-    if (!roomEl || typeof ResizeObserver === 'undefined') return;
-    let lastW = roomEl.clientWidth;
-    let lastH = roomEl.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const nextW = roomEl.clientWidth;
-      const nextH = roomEl.clientHeight;
-      if (nextW === lastW && nextH === lastH) return;
-      lastW = nextW;
-      lastH = nextH;
+    const wordsEl = wordsRef.current;
+    const roomEl = roomBoxRef.current ?? wordsEl?.parentElement ?? null;
+    if (!wordsEl || typeof ResizeObserver === 'undefined') return;
+    const checkSize = () => {
+      const nextWordsW = wordsEl.clientWidth;
+      const nextWordsH = wordsEl.clientHeight;
+      const nextRoomW = roomEl?.clientWidth ?? 0;
+      const nextRoomH = roomEl?.clientHeight ?? 0;
+      const prev = lastMeasuredRef.current;
+      if (
+        nextWordsW === prev.wordsW &&
+        nextWordsH === prev.wordsH &&
+        nextRoomW === prev.roomW &&
+        nextRoomH === prev.roomH
+      ) {
+        return;
+      }
       setRoomResizeTick((tick) => tick + 1);
-    });
-    observer.observe(roomEl);
+    };
+    const observer = new ResizeObserver(checkSize);
+    observer.observe(wordsEl);
+    if (roomEl && roomEl !== wordsEl) observer.observe(roomEl);
     return () => observer.disconnect();
   }, [showsText]);
 
@@ -167,6 +180,7 @@ export function RecordLyrics({
   return (
     <div className="lyrics-record absolute inset-0 overflow-hidden">
       <div
+        ref={roomBoxRef}
         className="lyrics-record-room absolute inset-0"
         data-text-only={isTextOnly || undefined}
         data-break={(isBreak && !showsText) || undefined}
@@ -178,6 +192,7 @@ export function RecordLyrics({
           initial={{ opacity: 0, x: '12%' }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.8, ease: EASE_OUT_EXPO }}
+          onAnimationComplete={() => stage?.invalidateLayout()}
           className="pointer-events-none absolute inset-0"
         >
           <Disc
@@ -270,9 +285,12 @@ export function RecordLyrics({
                     playbackSpeed={view.playbackSpeed}
                     clockKey={clockKey}
                     isTextOnly={isTextOnly}
+                    place={place ?? ''}
                     roomRef={wordsRef}
+                    enclosingRoomRef={roomBoxRef}
                     roomResizeTick={roomResizeTick}
                     fitCacheRef={fitCacheRef}
+                    lastMeasuredRef={lastMeasuredRef}
                   />
                 </AnimatePresence>
                 <p
@@ -312,9 +330,12 @@ function Hero({
   playbackSpeed = 1,
   clockKey,
   isTextOnly,
+  place,
   roomRef,
+  enclosingRoomRef,
   roomResizeTick,
   fitCacheRef,
+  lastMeasuredRef,
 }: {
   line: LyricLine | undefined;
   startMs: number;
@@ -325,9 +346,12 @@ function Hero({
   playbackSpeed?: number;
   clockKey: string;
   isTextOnly: boolean;
+  place: string;
   roomRef: RefObject<HTMLDivElement | null>;
+  enclosingRoomRef: RefObject<HTMLDivElement | null>;
   roomResizeTick: number;
   fitCacheRef: RefObject<Map<string, number>>;
+  lastMeasuredRef: RefObject<{ wordsW: number; wordsH: number; roomW: number; roomH: number }>;
 }) {
   const { size } = useLyricsPrefs();
   const text = line?.text ?? '';
@@ -338,23 +362,30 @@ function Hero({
 
   useLayoutEffect(() => {
     const el = textRef.current;
-    const room = roomRef.current ?? el?.closest<HTMLElement>('.lyrics-record-words');
-    if (!el || !room) return;
+    const wordsEl = roomRef.current ?? el?.closest<HTMLElement>('.lyrics-record-words');
+    if (!el || !wordsEl) return;
+    const enclosing = enclosingRoomRef.current ?? wordsEl.parentElement;
     const baseScale = heroScale(text);
-    const roomWidth = room.clientWidth;
-    const roomHeight = room.clientHeight;
-    const cacheKey =
-      roomHeight > 0
-        ? `${text}\0${hasSyllables ? 1 : 0}\0${isRtl ? 1 : 0}\0${isTextOnly ? 1 : 0}\0${size}\0${roomWidth}x${roomHeight}`
-        : null;
+    const wordsW = wordsEl.clientWidth;
+    const wordsH = wordsEl.clientHeight;
+    const roomW = enclosing?.clientWidth ?? 0;
+    const roomH = enclosing?.clientHeight ?? 0;
+    lastMeasuredRef.current = { wordsW, wordsH, roomW, roomH };
+
+    if (wordsW <= 0 || wordsH <= 0) {
+      el.style.fontSize = `${baseScale}em`;
+      return;
+    }
+
+    const cacheKey = `${text}\0${hasSyllables ? 1 : 0}\0${isRtl ? 1 : 0}\0${isTextOnly ? 1 : 0}\0${place}\0${size}\0${wordsW}x${wordsH}\0${roomW}x${roomH}`;
     const cache = fitCacheRef.current;
-    const cachedStep = cacheKey != null ? cache.get(cacheKey) : undefined;
+    const cachedStep = cache.get(cacheKey);
     if (cachedStep !== undefined) {
       el.style.fontSize = `${baseScale * SHRINK_STEP ** cachedStep}em`;
       return;
     }
 
-    const maxHeight = roomHeight * HERO_SHARE;
+    const maxHeight = wordsH * HERO_SHARE;
     let lastStep = -1;
     const fitsAt = (step: number) => {
       lastStep = step;
@@ -379,15 +410,25 @@ function Hero({
         el.style.fontSize = `${baseScale * SHRINK_STEP ** best}em`;
       }
     }
-    if (cacheKey != null) {
-      cache.delete(cacheKey);
-      cache.set(cacheKey, best);
-      if (cache.size > FIT_CACHE_LIMIT) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
-      }
+    cache.delete(cacheKey);
+    cache.set(cacheKey, best);
+    if (cache.size > FIT_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
     }
-  }, [text, hasSyllables, isRtl, isTextOnly, size, roomResizeTick, roomRef, fitCacheRef]);
+  }, [
+    text,
+    hasSyllables,
+    isRtl,
+    isTextOnly,
+    place,
+    size,
+    roomResizeTick,
+    roomRef,
+    enclosingRoomRef,
+    fitCacheRef,
+    lastMeasuredRef,
+  ]);
 
   return (
     <LeaveInPlace isLeaving={!isPresent} elRef={boxRef}>

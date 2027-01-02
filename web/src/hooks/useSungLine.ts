@@ -36,6 +36,27 @@ function nextCueTimeMs(
   return earliest;
 }
 
+/**
+ * Tracks `isRunning: false -> true` transitions purely during render (committed in `useLayoutEffect`)
+ * so resuming after a pause/cover/browse invalidates stale `ticked` state synchronously without
+ * snapping backwards when pausing (`true -> false`).
+ */
+class ResumeEpoch {
+  private committedRunning: boolean | null = null;
+  private epoch = 0;
+
+  peek(isRunning: boolean): number {
+    return isRunning && this.committedRunning === false ? this.epoch + 1 : this.epoch;
+  }
+
+  commit(isRunning: boolean): void {
+    if (isRunning && this.committedRunning === false) {
+      this.epoch += 1;
+    }
+    this.committedRunning = isRunning;
+  }
+}
+
 /** Follows the song through its lyrics. The player tells the position only now and then. */
 export function useSungLine(
   lyrics: TrackLyrics | null,
@@ -68,6 +89,12 @@ export function useSungLine(
     clockSnapshot,
   );
 
+  const resumeTracker = useMemo(() => new ResumeEpoch(), []);
+  const resumeEpoch = resumeTracker.peek(isRunning);
+  useLayoutEffect(() => {
+    resumeTracker.commit(isRunning);
+  }, [resumeTracker, isRunning]);
+
   // The line at once, also for words that open long after the report.
   const reported = useMemo(
     () =>
@@ -76,7 +103,8 @@ export function useSungLine(
         positionNow(positionMs, isRunning, positionAt, speed),
         offsetMs,
       ),
-    [cues, positionMs, isRunning, positionAt, speed, offsetMs],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `resumeEpoch` forces a fresh `positionNow` read on resume
+    [cues, positionMs, isRunning, positionAt, speed, offsetMs, resumeEpoch],
   );
   // Between two reports. It only counts for the report it was reckoned from.
   const [ticked, setTicked] = useState<{
@@ -85,6 +113,7 @@ export function useSungLine(
     positionAt: number | undefined;
     playbackSpeed: number;
     offsetMs: number;
+    resumeEpoch: number;
     index: number;
   } | null>(null);
   const activeIndex =
@@ -93,7 +122,8 @@ export function useSungLine(
     ticked.baseMs === positionMs &&
     ticked.positionAt === positionAt &&
     ticked.playbackSpeed === speed &&
-    ticked.offsetMs === offsetMs
+    ticked.offsetMs === offsetMs &&
+    ticked.resumeEpoch === resumeEpoch
       ? ticked.index
       : reported;
 
@@ -124,6 +154,7 @@ export function useSungLine(
           positionAt,
           playbackSpeed: speed,
           offsetMs,
+          resumeEpoch,
           index,
         });
       }
@@ -147,7 +178,17 @@ export function useSungLine(
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [isRunning, cues, positionMs, positionAt, speed, offsetMs, clockSnapshot, getPositionMs]);
+  }, [
+    isRunning,
+    cues,
+    positionMs,
+    positionAt,
+    speed,
+    offsetMs,
+    resumeEpoch,
+    clockSnapshot,
+    getPositionMs,
+  ]);
 
   const onLineRef = useRef(onLine);
   useEffect(() => {

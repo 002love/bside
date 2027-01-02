@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => {
   return {
     state: {} as Record<string, unknown>,
     clock: {} as Record<string, unknown>,
+    lyrics: null as TrackLyrics | null,
     progressCalls: 0,
     useLyricsCalls: 0,
     listeners,
@@ -60,7 +61,7 @@ vi.mock('@/headless', async (importOriginal) => {
 vi.mock('@/hooks/useLyrics', () => ({
   useLyrics: () => {
     mocks.useLyricsCalls += 1;
-    return { lyrics: LYRICS, loading: false, error: null, retry: () => {} };
+    return { lyrics: mocks.lyrics, loading: false, error: null, retry: () => {} };
   },
 }));
 
@@ -81,6 +82,7 @@ beforeEach(() => {
   Element.prototype.scrollTo = () => {};
   mocks.progressCalls = 0;
   mocks.useLyricsCalls = 0;
+  mocks.lyrics = LYRICS;
   mocks.listeners.clear();
 
   releaseLock = vi.fn(() => Promise.resolve());
@@ -218,5 +220,133 @@ describe('LyricsPage covered freeze', () => {
     // LiveLyricsView updates immediately to Second line while LyricsPageView did NOT re-render!
     expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Second line');
     expect(mocks.useLyricsCalls).toBe(rootRendersBefore);
+  });
+
+  it('snaps directly to the live line on uncover after crossing cues before and during cover with no new SSE report', async () => {
+    await show(false);
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('First line');
+
+    // Cross first cue boundary via local cue timer (populating `ticked` -> Second line).
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Second line');
+
+    // Cover under fullscreen: stays frozen on Second line (never snaps back to First line).
+    await show(true);
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Second line');
+
+    // Advance another 10s (song reaches Third line at 26s) with NO new SSE report while covered.
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Second line');
+
+    // Uncover: must snap straight to Third line synchronously on the resume render.
+    await show(false);
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Third line');
+  });
+
+  it('resets FreezeSlot and FrozenProgressSlot when the track changes while covered', async () => {
+    const trackB = {
+      uri: 'spotify:track:page-2',
+      name: 'Second Track',
+      artists: [{ uri: 'spotify:artist:2', name: 'Other Artist' }],
+      all_artists: 'Other Artist',
+      duration_ms: 180_000,
+      cover_url: null,
+      album: { uri: 'spotify:album:2', name: 'Album 2' },
+    };
+    const lyricsB: TrackLyrics = {
+      track_uri: 'spotify:track:page-2',
+      sync_type: 'synced',
+      cached: true,
+      lines: [
+        { start_time_ms: 2_000, text: 'Track B opening' },
+        { start_time_ms: 90_000, text: 'Track B chorus' },
+      ],
+    };
+
+    // Start Track A near 2:00 (120_000ms) and cover LyricsPage.
+    mocks.clock = {
+      ...mocks.clock,
+      position_ms: 120_000,
+      position_timestamp_ms: Date.now(),
+      updated_at_ms: Date.now(),
+    };
+    await show(false);
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Third line');
+    await show(true);
+
+    // Track changes to Track B at 3s while STILL covered: FreezeSlot must refresh so Track B's
+    // lyrics are NEVER paired with Track A's 120_000ms timestamp.
+    mocks.state = {
+      ...mocks.state,
+      track: trackB,
+      durationMs: trackB.duration_ms,
+    };
+    mocks.lyrics = lyricsB;
+    mocks.clock = {
+      ...mocks.clock,
+      track: trackB,
+      duration_ms: trackB.duration_ms,
+      position_ms: 3_000,
+      position_timestamp_ms: Date.now(),
+      updated_at_ms: Date.now(),
+    };
+    await show(true);
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Track B opening');
+
+    // Same-track heartbeat while still covered stays frozen.
+    await act(async () => {
+      mocks.emitClock({
+        ...mocks.clock,
+        position_ms: 95_000,
+        position_timestamp_ms: Date.now(),
+        updated_at_ms: Date.now(),
+      });
+    });
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Track B opening');
+
+    // Uncover: reflects Track B's live position immediately.
+    await show(false);
+    expect(container.querySelector('[aria-current="true"]')?.textContent).toBe('Track B chorus');
+
+    // Verify FrozenProgressSlot in record mode resets progress on track change and respects is_buffering.
+    act(() => updateLyricsPrefs({ look: 'record', moves: 'off', background: 'gradient' }));
+    mocks.clock = {
+      ...mocks.clock,
+      track: trackB,
+      duration_ms: 100_000,
+      position_ms: 80_000,
+      is_buffering: true,
+      position_timestamp_ms: Date.now(),
+      updated_at_ms: Date.now(),
+    };
+    mocks.state = { ...mocks.state, durationMs: 100_000, isBuffering: true };
+    await show(false);
+    await act(async () => vi.advanceTimersByTime(10_000));
+    await show(true);
+    const ringDash = () =>
+      container
+        .querySelector('.lyrics-record-face svg circle:last-of-type')
+        ?.getAttribute('stroke-dasharray');
+    // Because is_buffering=true, progress must NOT extrapolate +10s past 80_000ms (stays 0.8, not 0.9).
+    expect(ringDash()).toBe('0.8 1');
+
+    // Switch to Track C at 5_000ms / 100_000ms while covered: ring resets to 0.05 (not stuck at 0.8).
+    const trackC = { ...trackB, uri: 'spotify:track:page-3', name: 'Third Track' };
+    mocks.state = { ...mocks.state, track: trackC, durationMs: 100_000, isBuffering: false };
+    mocks.lyrics = { ...lyricsB, track_uri: trackC.uri };
+    mocks.clock = {
+      ...mocks.clock,
+      track: trackC,
+      position_ms: 5_000,
+      is_buffering: false,
+      position_timestamp_ms: Date.now(),
+      updated_at_ms: Date.now(),
+    };
+    await show(true);
+    expect(ringDash()).toBe('0.05 1');
   });
 });

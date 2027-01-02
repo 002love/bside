@@ -29,7 +29,7 @@ import {
   usePlayerState,
 } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
-import { useMoodPart } from '@/hooks/useMoodStage';
+import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useRecentActivity } from '@/hooks/useRecentActivity';
 import { useRecordFace } from '@/hooks/useRecordFace';
 import { useSoloist } from '@/hooks/useSoloist';
@@ -451,6 +451,7 @@ function NowPlayingView({
     : null;
 
   const face = useRecordFace(profile, avatarMap);
+  const stage = useMoodStage();
   const coverPart = useMoodPart('cover');
   const recordSong = useMemo(
     () =>
@@ -534,6 +535,7 @@ function NowPlayingView({
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.16, ease: 'easeOut' } }}
       transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+      onAnimationComplete={() => stage?.invalidateLayout()}
       className="group/fullscreen lyrics-fullscreen edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none data-[chrome-hidden]:cursor-none"
     >
       <ChromeActivityWatcher
