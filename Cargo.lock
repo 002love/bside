@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "bside"
-version = "0.65.1"
+version = "0.65.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "bside-desktop"
-version = "0.65.1"
+version = "0.65.2"
 dependencies = [
  "anyhow",
  "block2",
