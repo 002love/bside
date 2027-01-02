@@ -5,7 +5,9 @@ import {
   imageCacheSize,
   imageStatus,
   isImageReady,
+  loadCorsImage,
   loadImage,
+  markImageReady,
   preloadImages,
 } from './imageCache';
 
@@ -84,6 +86,87 @@ describe('loadImage', () => {
 
     await expect(loadImage('/broken.jpg')).rejects.toThrow();
     expect(requestsFor('/broken.jpg')).toHaveLength(1);
+  });
+});
+
+describe('a picture that failed', () => {
+  const MINUTE = 60_000;
+  const failLast = async (url: string) => {
+    requestsFor(url).at(-1)!.fail();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('loads later, when the network is there again', async () => {
+    preloadImages(['/a.jpg']);
+    await failLast('/a.jpg');
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    // Whoever looks whether it was asked for sees that it is worth another try.
+    expect(imageStatus('/a.jpg')).toBeUndefined();
+    const again = loadImage('/a.jpg');
+    expect(requestsFor('/a.jpg')).toHaveLength(2);
+    requestsFor('/a.jpg')[1].load();
+    await expect(again).resolves.toBe(requestsFor('/a.jpg')[1]);
+    expect(isImageReady('/a.jpg')).toBe(true);
+  });
+
+  it('is asked for less and less often if it is really gone', async () => {
+    // Somebody wants it every second for an hour.
+    for (let second = 0; second < 3600; second += 1) {
+      preloadImages(['/gone.jpg']);
+      if (imageStatus('/gone.jpg') === 'loading') await failLast('/gone.jpg');
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(requestsFor('/gone.jpg').length).toBeGreaterThan(3);
+    expect(requestsFor('/gone.jpg').length).toBeLessThan(10);
+  });
+
+  it('is asked for by nobody if nobody wants it', async () => {
+    preloadImages(['/gone.jpg']);
+    await failLast('/gone.jpg');
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(requestsFor('/gone.jpg')).toHaveLength(1);
+  });
+
+  it('can be read for its colors later as well', async () => {
+    void loadCorsImage('/a.jpg');
+    await failLast('/a.jpg');
+    await expect(loadCorsImage('/a.jpg')).rejects.toThrow('/a.jpg');
+    expect(requestsFor('/a.jpg')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    void loadCorsImage('/a.jpg');
+    expect(requestsFor('/a.jpg')).toHaveLength(2);
+  });
+});
+
+describe('markImageReady', () => {
+  const shown = (src: string) => ({ src }) as HTMLImageElement;
+
+  it('holds a picture of its own, not the one on the page with everything around it', async () => {
+    const onPage = shown('http://localhost/api/picture?url=a');
+    markImageReady('/a.jpg', onPage);
+    expect(isImageReady('/a.jpg')).toBe(true);
+    // The same address, so the browser has it already.
+    const [own] = requestsFor(onPage.src);
+    own.load();
+    expect(await loadImage('/a.jpg')).toBe(own);
+    expect(FakeImage.requests).toHaveLength(1);
+  });
+
+  it('stays ready and asks for nothing more when it is shown and wanted again', () => {
+    markImageReady('/a.jpg', shown('/a.jpg'));
+    markImageReady('/a.jpg', shown('/a.jpg'));
+    preloadImages(['/a.jpg']);
+    expect(isImageReady('/a.jpg')).toBe(true);
+    expect(FakeImage.requests).toHaveLength(1);
+  });
+
+  it('counts again after an earlier failure', async () => {
+    preloadImages(['/a.jpg']);
+    requestsFor('/a.jpg')[0].fail();
+    markImageReady('/a.jpg', shown('/a.jpg'));
+    expect(isImageReady('/a.jpg')).toBe(true);
   });
 });
 

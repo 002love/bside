@@ -22,32 +22,41 @@ export type ImageStatus = 'loading' | 'ready' | 'error';
 interface Entry {
   status: ImageStatus;
   promise: Promise<HTMLImageElement>;
+  /** How often it failed in a row. */
+  failures: number;
+  /** When it may be asked for once more after that. */
+  againAt: number;
 }
 
 /** Enough for every friend's current cover plus the player's and avatars. */
 export const IMAGE_CACHE_LIMIT = 96;
 
-const entries = new Map<string, Entry>();
-const corsEntries = new Map<string, Promise<HTMLImageElement>>();
+/**
+ * An `<img>` does not say whether the network was gone or the picture is. So a failed one may be
+ * asked for again after this, and every further failure doubles it, up to 16 minutes. Nothing asks
+ * by itself: only the next one who wants the picture does.
+ */
+const AGAIN_AFTER_MS = 30_000;
+const MOST_DOUBLINGS = 5;
 
-function touch(url: string, entry: Entry): void {
-  entries.delete(url);
-  entries.set(url, entry);
+type Cache = Map<string, Entry>;
+const entries: Cache = new Map();
+const corsEntries: Cache = new Map();
+
+/** What is known of `url`. A failure that is long enough ago does not count any more. */
+function lookUp(cache: Cache, url: string): Entry | undefined {
+  const entry = cache.get(url);
+  return entry?.status === 'error' && Date.now() >= entry.againAt ? undefined : entry;
 }
 
-function trim(): void {
-  while (entries.size > IMAGE_CACHE_LIMIT) {
-    const oldest = entries.keys().next().value;
+/** Puts `entry` to the end, where it stays the longest. */
+function touch(cache: Cache, url: string, entry: Entry): void {
+  cache.delete(url);
+  cache.set(url, entry);
+  while (cache.size > IMAGE_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
-    entries.delete(oldest);
-  }
-}
-
-function trimCors(): void {
-  while (corsEntries.size > IMAGE_CACHE_LIMIT) {
-    const oldest = corsEntries.keys().next().value;
-    if (oldest === undefined) break;
-    corsEntries.delete(oldest);
+    cache.delete(oldest);
   }
 }
 
@@ -61,45 +70,67 @@ export function decodeImage(img: HTMLImageElement): Promise<void> {
   return img.decode().catch(() => undefined);
 }
 
-/**
- * Loads and decodes `url` once and returns the shared promise for it. Repeat
- * calls (while loading or after) reuse the same request. The promise rejects if
- * the image can't be loaded; the failure is remembered so a broken URL isn't
- * re-requested on every snapshot.
- */
-export function loadImage(url: string): Promise<HTMLImageElement> {
-  const hit = entries.get(url);
-  if (hit) {
-    touch(url, hit);
-    return hit.promise;
-  }
-
-  if (typeof Image === 'undefined') {
-    return Promise.reject(new Error('images are not available in this environment'));
-  }
-
+function request(
+  cache: Cache,
+  url: string,
+  src: string,
+  { status = 'loading', isForPixels = false }: { status?: ImageStatus; isForPixels?: boolean } = {},
+): Entry {
   const img = new Image();
+  if (isForPixels) img.crossOrigin = 'anonymous';
   img.decoding = 'async';
-  const entry: Entry = { status: 'loading', promise: Promise.resolve(img) };
+  const entry: Entry = {
+    status,
+    promise: Promise.resolve(img),
+    failures: cache.get(url)?.failures ?? 0,
+    againAt: 0,
+  };
   entry.promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    const finish = () => {
+      entry.status = 'ready';
+      entry.failures = 0;
+      resolve(img);
+    };
     img.onload = () => {
-      void decodeImage(img).then(() => {
-        entry.status = 'ready';
-        resolve(img);
-      });
+      if (isForPixels || entry.status === 'ready') finish();
+      else void decodeImage(img).then(finish);
     };
     img.onerror = () => {
       entry.status = 'error';
+      entry.againAt = Date.now() + AGAIN_AFTER_MS * 2 ** Math.min(entry.failures, MOST_DOUBLINGS);
+      entry.failures += 1;
       reject(new Error(`failed to load image: ${url}`));
     };
   });
   // Preloads are fire-and-forget; a failed one must not surface as an unhandled rejection.
   entry.promise.catch(() => undefined);
 
-  entries.set(url, entry);
-  trim();
-  img.src = pictureUrl(url);
-  return entry.promise;
+  touch(cache, url, entry);
+  img.src = src;
+  return entry;
+}
+
+function load(cache: Cache, url: string, isForPixels: boolean): Promise<HTMLImageElement> {
+  const hit = lookUp(cache, url);
+  if (hit) {
+    touch(cache, url, hit);
+    return hit.promise;
+  }
+
+  if (typeof Image === 'undefined') {
+    return Promise.reject(new Error('images are not available in this environment'));
+  }
+  return request(cache, url, pictureUrl(url), { isForPixels }).promise;
+}
+
+/**
+ * Loads and decodes `url` once and returns the shared promise for it. Repeat
+ * calls (while loading or after) reuse the same request. The promise rejects if
+ * the image can't be loaded; the failure is remembered for a while so a broken
+ * URL isn't re-requested on every snapshot.
+ */
+export function loadImage(url: string): Promise<HTMLImageElement> {
+  return load(entries, url, false);
 }
 
 /**
@@ -107,45 +138,19 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
  * extraction), sharing the in-flight/completed promise across callers in a bounded LRU.
  */
 export function loadCorsImage(url: string): Promise<HTMLImageElement> {
-  const hit = corsEntries.get(url);
-  if (hit) {
-    corsEntries.delete(url);
-    corsEntries.set(url, hit);
-    return hit;
-  }
-
-  if (typeof Image === 'undefined') {
-    return Promise.reject(new Error('images are not available in this environment'));
-  }
-
-  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`failed to load image: ${url}`));
-    img.src = pictureUrl(url);
-  });
-  promise.catch(() => undefined);
-
-  corsEntries.set(url, promise);
-  trimCors();
-  return promise;
+  return load(corsEntries, url, true);
 }
 
 /**
- * Registers an already-loaded and decoded `<img>` element under `url` so a
- * subsequent mount finds it ready on its first frame without creating a duplicate
- * `new Image()` request and decode.
+ * Registers that the `<img>` on the page has loaded and decoded `url`, so a
+ * subsequent mount finds it ready on its first frame. What is kept is another
+ * element with the same picture, which the browser takes from its memory without
+ * a request: the one on the page would keep everything around it alive after it left.
  */
 export function markImageReady(url: string, img: HTMLImageElement): void {
   const hit = entries.get(url);
-  if (hit?.status === 'ready') {
-    touch(url, hit);
-    return;
-  }
-  entries.set(url, { status: 'ready', promise: Promise.resolve(img) });
-  trim();
+  if (hit?.status === 'ready') touch(entries, url, hit);
+  else request(entries, url, img.src, { status: 'ready' });
 }
 
 /** Starts loading every distinct, non-empty URL. Already cached ones are not requested again. */
@@ -160,9 +165,12 @@ export function isImageReady(url: string | null | undefined): boolean {
   return Boolean(url && entries.get(url)?.status === 'ready');
 }
 
-/** Cache state for `url`, or `undefined` if it has never been requested (or was evicted). */
+/**
+ * Cache state for `url`, or `undefined` if it has never been requested, was evicted, or failed long
+ * enough ago to be worth another try.
+ */
 export function imageStatus(url: string): ImageStatus | undefined {
-  return entries.get(url)?.status;
+  return lookUp(entries, url)?.status;
 }
 
 /** Number of cached entries (for tests and debugging). */
