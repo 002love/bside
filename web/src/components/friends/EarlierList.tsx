@@ -3,7 +3,7 @@ import { ListenAlongButton } from '@/components/PlaybackActions';
 import { LIST_ROW_CLASS, TEXT_BUTTON_CLASS } from '@/components/friend/parts';
 import type { QuietFriend } from '@/components/friends/quietFriends';
 import { Section } from '@/components/library/Section';
-import { VirtualGrid } from '@/components/ui/VirtualGrid';
+import { VirtualGrid, type PlaceInList } from '@/components/ui/VirtualGrid';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import type { LiveFriendItem } from '@/types/api';
@@ -21,10 +21,12 @@ export const EarlierRow = memo(function EarlierRow({
   friend,
   onOpenFriend,
   onMenu,
-}: { friend: QuietFriend } & Pick<EarlierListProps, 'onOpenFriend' | 'onMenu'>) {
+  ...place
+}: { friend: QuietFriend } & PlaceInList & Pick<EarlierListProps, 'onOpenFriend' | 'onMenu'>) {
   const { uri, name, imageUrl, isSelf, song, atMs, live } = friend;
   return (
     <li
+      {...place}
       onContextMenu={live && !isSelf ? (event) => onMenu(event, live) : undefined}
       className={cn(LIST_ROW_CLASS, 'relative min-h-[60px] py-2')}
     >
@@ -88,7 +90,7 @@ export const EarlierList = memo(function EarlierList({
         items={visible}
         allUpTo={INITIAL_EARLIER_FRIENDS}
         getKey={uriOf}
-        renderItem={(friend) => <EarlierRow friend={friend} {...actions} />}
+        renderItem={(friend, place) => <EarlierRow friend={friend} {...actions} {...place} />}
       />
       {canCollapse && (
         <div className="mt-2">

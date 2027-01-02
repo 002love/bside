@@ -46,8 +46,8 @@ export function PublicConnections({ uri, initial }: { uri: string; initial: List
           allUpTo={ALL_PEOPLE}
           className="grid gap-3 @2xl/page:grid-cols-2"
           getKey={uriOf}
-          renderItem={({ uri, name, image_url }) => (
-            <li className="min-w-0">
+          renderItem={({ uri, name, image_url }, place) => (
+            <li {...place} className="min-w-0">
               <PageLink uri={uri} onOpen={open} known={{ name, imageUrl: image_url }}>
                 <span className="flex items-center gap-3">
                   <UserAvatar name={name} imageUrl={image_url} size="lg" disableCrossfade />

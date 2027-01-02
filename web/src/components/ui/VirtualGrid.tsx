@@ -4,6 +4,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type AriaAttributes,
+  type FocusEvent,
   type Key,
   type ReactNode,
 } from 'react';
@@ -56,6 +58,20 @@ function withKnown(prev: Grid | null, next: Grid): Grid {
   return all.tall === prev.tall && all.low === prev.low ? prev : all;
 }
 
+/** For the `<li>`, as a reader cannot count what is not there. Empty while all of them are. */
+export type PlaceInList = Pick<AriaAttributes, 'aria-posinset' | 'aria-setsize'>;
+const ALL_THERE: PlaceInList = {};
+
+/** Rows next to each other, from the first to before the last. */
+type Run = [start: number, end: number];
+
+/** The rows of the window and those of `keep`, which may be before it, in it or after it. */
+function joinRuns(window: Run, keep: Run | null): Run[] {
+  if (!keep) return [window];
+  const [first, second] = keep[0] < window[0] ? [keep, window] : [window, keep];
+  return second[0] > first[1] ? [first, second] : [[first[0], Math.max(first[1], second[1])]];
+}
+
 export interface VirtualGridProps<T> {
   items: readonly T[];
   /** A list that is no longer than this has all its items, and nothing is measured. */
@@ -66,15 +82,16 @@ export interface VirtualGridProps<T> {
   getKey: (item: T) => Key;
   /** Items can have two heights, as some have a line more. A row is as high as its highest. */
   isTall?: (item: T) => boolean;
-  /** Has to give an `<li>`. */
-  renderItem: (item: T) => ReactNode;
+  /** Has to give an `<li>` with the `place`. */
+  renderItem: (item: T, place: PlaceInList) => ReactNode;
 }
 
 /**
  * A list that CSS lays out, in one column or in as many as its class has for the width of the page.
  * When it is long, only the rows near the page are there. They are laid out as ever, and room is
- * left above and below for the others, so each is exactly where it would be anyway. For rows with a
- * height that is known beforehand there is `VirtualList`.
+ * left for the others, so each is exactly where it would be anyway. The row with the focus stays,
+ * however far the page is scrolled. For rows with a height that is known beforehand there is
+ * `VirtualList`.
  */
 export function VirtualGrid<T>({
   items,
@@ -105,15 +122,34 @@ export function VirtualGrid<T>({
 
   const range = useVirtualWindow(listRef, offsets, overscanPx);
   const rows = offsets.length - 1;
+
+  // Without its item the focus would be gone, and with it the keys that scroll the page.
+  const [focusedKey, setFocusedKey] = useState<Key | null>(null);
+  const focused = useMemo(
+    () => (focusedKey === null ? -1 : items.findIndex((item) => getKey(item) === focusedKey)),
+    [items, getKey, focusedKey],
+  );
+
   // A few are enough to measure. If that says nothing, all are there.
-  let [from, to, above, below] = [0, isLong && !measured ? allUpTo : items.length, 0, 0];
+  let runs: Run[] = [[0, isLong && !measured ? allUpTo : items.length]];
   if (grid) {
-    from = range.start * grid.columns;
-    to = range.end * grid.columns;
-    if (range.start > 0) above = offsets[range.start] - grid.gap;
-    if (range.end < rows) below = offsets[rows] - grid.gap - offsets[range.end];
+    const row = Math.floor(focused / grid.columns);
+    // With the rows next to it, as Tab goes there.
+    const keep: Run | null = focused < 0 ? null : [Math.max(0, row - 1), Math.min(rows, row + 2)];
+    runs = joinRuns([range.start, range.end], keep).map(([start, end]) => [
+      start * grid.columns,
+      Math.min(items.length, end * grid.columns),
+    ]);
   }
-  const shown = items.slice(from, to);
+  const places = runs.flatMap(([from, to]) => Array.from({ length: to - from }, (_, i) => from + i));
+  const shown = places.map((index) => items[index]);
+  const shownRuns = runs.join(' ');
+
+  const handleFocus = (event: FocusEvent<HTMLElement>) => {
+    const cells = [...event.currentTarget.children].filter((cell) => !cell.hasAttribute(ROOM));
+    const item = shown[cells.findIndex((cell) => cell.contains(event.target))];
+    setFocusedKey(item === undefined ? null : getKey(item));
+  };
 
   const measure = () => {
     if (!listRef.current) return;
@@ -130,7 +166,7 @@ export function VirtualGrid<T>({
   // Before the first picture, and again until a row of each height was there.
   useLayoutEffect(() => {
     if (isGuess) latest.current();
-  }, [isGuess, from, to]);
+  }, [isGuess, shownRuns]);
   useLayoutEffect(() => {
     if (!isLong || !listRef.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => latest.current());
@@ -138,17 +174,35 @@ export function VirtualGrid<T>({
     return () => observer.disconnect();
   }, [isLong]);
 
-  const room = (height: number) =>
-    height > 0 && (
-      <li {...{ [ROOM]: '' }} aria-hidden="true" style={{ gridColumn: '1 / -1', height }} />
+  const cells: ReactNode[] = [];
+  let next = 0;
+  const leaveRoom = (until: number) => {
+    if (!grid || until <= next) return;
+    const [start, end] = [next, until].map((index) => offsets[Math.ceil(index / grid.columns)]);
+    cells.push(
+      <li
+        // Named after the first that it stands for, so nothing has to change places with it.
+        key={`room ${next}`}
+        {...{ [ROOM]: '' }}
+        aria-hidden="true"
+        style={{ gridColumn: '1 / -1', height: end - start - grid.gap }}
+      />,
     );
+  };
+  for (const index of places) {
+    leaveRoom(index);
+    const place = isLong
+      ? { 'aria-posinset': index + 1, 'aria-setsize': items.length }
+      : ALL_THERE;
+    cells.push(
+      <Fragment key={getKey(items[index])}>{renderItem(items[index], place)}</Fragment>,
+    );
+    next = index + 1;
+  }
+  leaveRoom(items.length);
   return (
-    <ul ref={listRef} className={className}>
-      {room(above)}
-      {shown.map((item) => (
-        <Fragment key={getKey(item)}>{renderItem(item)}</Fragment>
-      ))}
-      {room(below)}
+    <ul ref={listRef} className={className} onFocus={handleFocus}>
+      {cells}
     </ul>
   );
 }

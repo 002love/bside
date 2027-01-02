@@ -11,7 +11,7 @@ import {
 import { sameUser, type FriendPerson } from '@/components/friend/people';
 import type { ResourceView } from '@/components/friend/useScopedResource';
 import { PlaylistCover } from '@/components/PlaylistCover';
-import { VirtualGrid } from '@/components/ui/VirtualGrid';
+import { VirtualGrid, type PlaceInList } from '@/components/ui/VirtualGrid';
 import { cn, formatContextLabel, isPersonalPrivateContext } from '@/lib/utils';
 import type { ContextSummary, PublicPlaylist } from '@/types/api';
 
@@ -69,8 +69,8 @@ export function FriendPlaylists({ person, contexts, onSelectPlaylist }: FriendPl
             allUpTo={COLLAPSED_COVERS}
             className={COVER_GRID_CLASS}
             getKey={contextKey}
-            renderItem={(context) => (
-              <ContextCard context={context} onSelectPlaylist={onSelectPlaylist} />
+            renderItem={(context, place) => (
+              <ContextCard context={context} onSelectPlaylist={onSelectPlaylist} {...place} />
             )}
           />
         )}
@@ -109,8 +109,9 @@ export function PublicPlaylists({
         className={cn(COVER_GRID_CLASS, 'mt-4')}
         getKey={playlistKey}
         isTall={hasFollowers}
-        renderItem={(playlist) => (
+        renderItem={(playlist, place) => (
           <CoverCard
+            {...place}
             uri={playlist.uri}
             name={playlist.name}
             imageUrl={playlist.image_url}
@@ -131,7 +132,8 @@ export function PublicPlaylists({
 function ContextCard({
   context,
   onSelectPlaylist,
-}: {
+  ...place
+}: PlaceInList & {
   context: ContextSummary;
   onSelectPlaylist?: (contextUri: string) => void;
 }) {
@@ -140,6 +142,7 @@ function ContextCard({
   const plays = `${context.total_plays.toLocaleString()} ${context.total_plays === 1 ? 'play' : 'plays'}`;
   return (
     <CoverCard
+      {...place}
       uri={uri}
       name={
         playedFrom({ type, uri, name: context.context_name, isPrivate: context.is_private }) ??
@@ -163,7 +166,8 @@ function CoverCard({
   detail,
   locked = false,
   onSelectPlaylist,
-}: {
+  ...place
+}: PlaceInList & {
   uri: string;
   name: string;
   imageUrl: string | null;
@@ -196,7 +200,7 @@ function CoverCard({
   );
 
   return (
-    <li className="min-w-0">
+    <li {...place} className="min-w-0">
       {uri && onSelectPlaylist ? (
         <button
           type="button"

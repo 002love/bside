@@ -67,11 +67,16 @@ const render = (all: Item[], allUpTo = 12) =>
         className="grid"
         getKey={(item) => item.id}
         isTall={(item) => item.isTall}
-        renderItem={(item) => <li data-id={item.id} data-tall={item.isTall} />}
+        renderItem={(item, place) => (
+          <li data-id={item.id} data-tall={item.isTall} {...place}>
+            <button type="button" />
+          </li>
+        )}
       />,
     ),
   );
 const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+const buttonOf = (id: number) => list().querySelector<HTMLElement>(`[data-id="${id}"] button`);
 const scrollTo = async (top: number) => {
   scroller.scrollTop = top;
   scroller.dispatchEvent(new Event('scroll'));
@@ -239,5 +244,66 @@ describe('VirtualGrid', () => {
     isHidden = true;
     act(() => observers.forEach((run) => run()));
     expect(ids()).toEqual(before);
+  });
+
+  it('keeps the one that has the focus, wherever the page goes', async () => {
+    const all = items(301);
+    render(all);
+    const button = buttonOf(4)!;
+    act(() => button.focus());
+    for (const top of [2_008, 7_000, 14_000, 3_000, 0]) {
+      await scrollTo(top);
+      expect(document.activeElement).toBe(button);
+      expect(ids().length).toBeLessThan(40);
+      expectSamePlaces(all);
+      expectPageFull(all);
+    }
+  });
+
+  it('keeps the focus when the page goes up and away from it', async () => {
+    const all = items(301);
+    render(all);
+    await scrollTo(7_000);
+    const button = buttonOf(Math.max(...ids()))!;
+    act(() => button.focus());
+    for (const top of [6_879.5, 6_759, 6_518, 5_000, 0]) {
+      await scrollTo(top);
+      expect(document.activeElement).toBe(button);
+      expectSamePlaces(all);
+      expectPageFull(all);
+    }
+  });
+
+  it('has those next to the one with the focus too, as Tab goes there', async () => {
+    const all = items(301);
+    render(all);
+    act(() => buttonOf(5)!.focus());
+    await scrollTo(7_000);
+    expect(ids().slice(0, 9)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(ids()[9]).toBeGreaterThan(100);
+  });
+
+  it('keeps the focus when it grows out of a small grid', () => {
+    const all = items(200);
+    render(all.slice(0, 60), 60);
+    const button = buttonOf(1)!;
+    act(() => button.focus());
+    scroller.scrollTop = 1_500;
+    render(all, 60);
+    expect(ids()).not.toContain(10);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('says which one of how many each is, unless all of them are there', async () => {
+    const all = items(100);
+    render(all.slice(0, 12));
+    expect(list().querySelector('[aria-setsize], [aria-posinset]')).toBeNull();
+    render(all);
+    await scrollTo(2_000);
+    expect(ids()[0]).toBeGreaterThan(0);
+    for (const cell of cells()) {
+      expect(cell.getAttribute('aria-posinset')).toBe(String(Number(cell.dataset.id) + 1));
+      expect(cell.getAttribute('aria-setsize')).toBe('100');
+    }
   });
 });
