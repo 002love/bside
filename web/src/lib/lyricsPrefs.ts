@@ -102,7 +102,12 @@ export function getLyricsPrefs(): LyricsPrefs {
 }
 
 export function updateLyricsPrefs(patch: Partial<LyricsPrefs>) {
-  prefs = { ...getLyricsPrefs(), ...patch };
+  const current = getLyricsPrefs();
+  const next = { ...current, ...patch };
+  if ((Object.keys(patch) as (keyof LyricsPrefs)[]).every((key) => next[key] === current[key])) {
+    return;
+  }
+  prefs = next;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
