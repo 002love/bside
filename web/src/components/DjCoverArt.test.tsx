@@ -68,6 +68,88 @@ describe('DjCoverArt', () => {
     expect(svg.querySelector('circle')).toBeNull();
     expect(svg.querySelectorAll('path')).toHaveLength(2);
   });
+
+  it('pauses the 60fps wave rAF loop when hidden, offscreen, or paused and resumes when visible', async () => {
+    let now = 100;
+    let frames: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    const origIo = globalThis.IntersectionObserver;
+    let ioCallback: ((entries: Partial<IntersectionObserverEntry>[]) => void) | null = null;
+    let visibility: DocumentVisibilityState = 'visible';
+
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frames = [];
+    });
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: (entries: Partial<IntersectionObserverEntry>[]) => void) {
+          ioCallback = cb;
+        }
+        observe() {}
+        disconnect() {
+          ioCallback = null;
+        }
+      },
+    );
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    });
+
+    const tick = () => {
+      now += 16;
+      const batch = frames;
+      frames = [];
+      act(() => batch.forEach((cb) => cb(now)));
+    };
+
+    try {
+      await render(<DjCoverArt speaking />);
+      expect(frames).toHaveLength(1);
+      const beforePath = host.querySelector('.dj-wave-front')?.getAttribute('d');
+      tick();
+      expect(host.querySelector('.dj-wave-front')?.getAttribute('d')).not.toBe(beforePath);
+      expect(frames).toHaveLength(1);
+
+      // Tab hidden -> cancels rAF immediately.
+      visibility = 'hidden';
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      expect(frames).toHaveLength(0);
+
+      // Tab visible -> resumes rAF.
+      visibility = 'visible';
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      expect(frames).toHaveLength(1);
+
+      // Scrolled offscreen -> cancels rAF immediately.
+      await act(async () => ioCallback?.([{ isIntersecting: false }]));
+      expect(frames).toHaveLength(0);
+
+      // Scrolled back into view -> resumes rAF.
+      await act(async () => ioCallback?.([{ isIntersecting: true }]));
+      expect(frames).toHaveLength(1);
+
+      // Explicit paused prop -> cancels rAF.
+      await render(<DjCoverArt speaking paused />);
+      expect(frames).toHaveLength(0);
+    } finally {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'visible',
+      });
+      vi.stubGlobal('requestAnimationFrame', origRaf);
+      vi.stubGlobal('cancelAnimationFrame', origCancel);
+      if (origIo) vi.stubGlobal('IntersectionObserver', origIo);
+      else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+    }
+  });
 });
 
 describe('LikedCoverArt', () => {

@@ -1,16 +1,18 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore, type CSSProperties } from 'react';
 import {
-  blurCoverOklab,
-  fieldFromPixels,
-  lampColors,
+  blurCoverFromOklab,
+  fieldFromOklab,
+  lampColorsFromOklab,
+  pixelsToOklab,
   renderGlowFromBlur,
   rgbToOklab,
   toField,
   type BlurredCoverOklab,
+  type OklabPixels,
   type Rgb,
 } from '@/lib/coverColors';
 import { isSpotifyCorsImage, spotifyCoverUrl } from '@/lib/coverUrl';
-import { loadCorsImage, loadImage } from '@/lib/imageCache';
+import { imageStatus, loadCorsImage, loadImage } from '@/lib/imageCache';
 import { isDjVoiceClip } from '@/lib/utils';
 
 export interface AccentPalette {
@@ -40,10 +42,100 @@ const DEFAULT_PALETTE: AccentPalette = {
 
 const FALLBACK_HUES = [18, 345, 212, 152, 268, 36, 188, 326] as const;
 
-/** Extracted palettes by image URL; `null` means the image had no usable pixels or failed. */
+/** Extracted palettes by image URL; `null` means the image had no usable pixels. */
 const PALETTE_CACHE_LIMIT = 256;
 const paletteCache = new Map<string, AccentPalette | null>();
 const inflight = new Map<string, Promise<AccentPalette | null>>();
+const paletteListeners = new Map<string, Set<() => void>>();
+/**
+ * Covers that could not be loaded the last time. Nothing else is kept of them, so whoever wants
+ * their colors asks `imageCache` again, and that alone decides when there is another request.
+ */
+const unloaded = new Set<string>();
+
+function noteLoaded(url: string, isLoaded: boolean): void {
+  unloaded.delete(url);
+  if (isLoaded) return;
+  unloaded.add(url);
+  if (unloaded.size > PALETTE_CACHE_LIMIT) unloaded.delete(unloaded.values().next().value!);
+}
+
+/**
+ * What `cache` has for the cover at `url`. Until one that could not be loaded is there it is `null`,
+ * so the cover has no colors, and not those of the one before it.
+ */
+function peek<T>(cache: ReadonlyMap<string, T>, key: string, url: string): T | null | undefined {
+  const known = cache.get(key);
+  return known === undefined && unloaded.has(url) ? null : known;
+}
+
+function subscribeKey(
+  registry: Map<string, Set<() => void>>,
+  key: string | null,
+  listener: () => void,
+): () => void {
+  if (!key) return () => {};
+  let set = registry.get(key);
+  if (!set) {
+    set = new Set();
+    registry.set(key, set);
+  }
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) registry.delete(key);
+  };
+}
+
+function notifyKey(registry: Map<string, Set<() => void>>, key: string): void {
+  const set = registry.get(key);
+  if (!set) return;
+  for (const listener of [...set]) listener();
+}
+
+class StickyCache<T> {
+  private initialized = false;
+  private value: T | undefined = undefined;
+
+  read(
+    getResolved: () => T | undefined,
+    getInitialFallback: () => T,
+    isEqual: (a: T, b: T) => boolean,
+  ): T {
+    const next = getResolved();
+    if (next !== undefined) {
+      if (this.initialized && isEqual(this.value as T, next)) {
+        return this.value as T;
+      }
+      this.initialized = true;
+      this.value = next;
+      return next;
+    }
+    if (this.initialized) {
+      return this.value as T;
+    }
+    const fallback = getInitialFallback();
+    this.initialized = true;
+    this.value = fallback;
+    return fallback;
+  }
+}
+
+/**
+ * External-store hook with sticky fallback: returns synchronous cache hits on the first render
+ * (zero render-time `setState` cascades) while holding the previously displayed value whenever
+ * the current key is still loading.
+ */
+function useStickyExternalValue<T>(
+  subscribe: (onStoreChange: () => void) => () => void,
+  getResolved: () => T | undefined,
+  getInitialFallback: () => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const cache = useMemo(() => new StickyCache<T>(), []);
+  const getSnapshot = () => cache.read(getResolved, getInitialFallback, isEqual);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 function hashString(input: string): number {
   let hash = 0;
@@ -187,6 +279,7 @@ function rememberPalette(url: string, palette: AccentPalette | null): void {
     if (oldest === undefined) break;
     paletteCache.delete(oldest);
   }
+  notifyKey(paletteListeners, url);
 }
 
 /**
@@ -194,7 +287,7 @@ function rememberPalette(url: string, palette: AccentPalette | null): void {
  * or `undefined` if it hasn't been extracted yet.
  */
 export function peekPalette(url: string): AccentPalette | null | undefined {
-  return paletteCache.get(url);
+  return peek(paletteCache, url, url);
 }
 
 /** Covers are read this small: enough to tell their colors, and quick. */
@@ -232,9 +325,15 @@ function readPixels(img: CanvasImageSource): Uint8ClampedArray | null {
   }
 }
 
-/** Extracts the signature color from already-sampled `24x24` RGBA pixels. */
-function paletteFromPixels(data: Uint8ClampedArray): AccentPalette | null {
-  const field = fieldFromPixels(data) ?? undefined;
+interface SampledCover {
+  rgba: Uint8ClampedArray;
+  oklab: OklabPixels;
+}
+
+/** Extracts the signature color from already-sampled `24x24` pixels and their shared OKLab buffer. */
+function paletteFromSample(sample: SampledCover): AccentPalette | null {
+  const { rgba: data, oklab } = sample;
+  const field = fieldFromOklab(oklab) ?? undefined;
 
   // Bucket hues into 24 sectors weighted by vibrancy so the true signature cover color wins
   const buckets = Array.from({ length: 24 }, () => ({
@@ -303,17 +402,20 @@ function paletteFromPixels(data: Uint8ClampedArray): AccentPalette | null {
  */
 export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
   const data = readPixels(img);
-  return data ? paletteFromPixels(data) : null;
+  return data ? paletteFromSample({ rgba: data, oklab: pixelsToOklab(data) }) : null;
 }
 
-/** Shared sampled-pixel LRU so palette, dark/bright glow, and lamps read each cover once. */
+/**
+ * Shared sampled-pixel + OKLab LRU so palette, dark/bright glow, and lamps read each cover
+ * and convert its 24x24 buffer to OKLab exactly once.
+ */
 const PIXEL_CACHE_LIMIT = 16;
-const pixelCache = new Map<string, Uint8ClampedArray | null>();
-const pixelInflight = new Map<string, Promise<Uint8ClampedArray | null>>();
+const pixelCache = new Map<string, SampledCover | null>();
+const pixelInflight = new Map<string, Promise<SampledCover | null | undefined>>();
 
-function rememberPixels(url: string, pixels: Uint8ClampedArray | null): void {
+function rememberSample(url: string, sample: SampledCover | null): void {
   pixelCache.delete(url);
-  pixelCache.set(url, pixels);
+  pixelCache.set(url, sample);
   while (pixelCache.size > PIXEL_CACHE_LIMIT) {
     const oldest = pixelCache.keys().next().value;
     if (oldest === undefined) break;
@@ -321,7 +423,8 @@ function rememberPixels(url: string, pixels: Uint8ClampedArray | null): void {
   }
 }
 
-function loadCoverPixels(url: string): Promise<Uint8ClampedArray | null> {
+/** `null` if the cover has no usable pixels, `undefined` if it could not be loaded for now. */
+function loadCoverSample(url: string): Promise<SampledCover | null | undefined> {
   const cached = pixelCache.get(url);
   if (cached !== undefined) {
     pixelCache.delete(url);
@@ -332,12 +435,19 @@ function loadCoverPixels(url: string): Promise<Uint8ClampedArray | null> {
   if (existing) return existing;
   if (typeof document === 'undefined') return Promise.resolve(null);
 
-  const promise = readCover(url, readPixels)
+  const promise = readCover(url)
+    .then(
+      (rgba) => (rgba ? { rgba, oklab: pixelsToOklab(rgba) } : null),
+      () => undefined,
+    )
     .catch(() => null)
-    .then((pixels) => {
-      rememberPixels(url, pixels);
+    .then((sample) => {
+      const wasUnloaded = unloaded.has(url);
+      noteLoaded(url, sample !== undefined);
+      if (sample !== undefined) rememberSample(url, sample);
       pixelInflight.delete(url);
-      return pixels;
+      if (wasUnloaded && sample !== undefined) askForShown(url);
+      return sample;
     });
   pixelInflight.set(url, promise);
   return promise;
@@ -348,9 +458,16 @@ function loadCoverPixels(url: string): Promise<Uint8ClampedArray | null> {
  * variant directly with CORS (falling back to the original URL with CORS on error),
  * eliminating the guaranteed `SecurityError` double-fetch + 640x640 decode. Other
  * same-origin/unknown URLs still reuse `loadImage(url)` and fall back to CORS only
- * if the canvas is tainted.
+ * if the canvas is tainted. Rejects only if the cover can't be loaded; `null` means it can't be read.
  */
-function readCover<T>(url: string, read: (img: HTMLImageElement) => T): Promise<T> {
+function readCover(url: string): Promise<Uint8ClampedArray | null> {
+  const read = (img: HTMLImageElement) => {
+    try {
+      return readPixels(img);
+    } catch {
+      return null;
+    }
+  };
   const sampleUrl = spotifyCoverUrl(url, 'sample');
   if (sampleUrl !== url) {
     return loadCorsImage(sampleUrl)
@@ -362,19 +479,17 @@ function readCover<T>(url: string, read: (img: HTMLImageElement) => T): Promise<
   }
   return loadImage(url).then((img) => {
     try {
-      return read(img);
+      return readPixels(img);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'SecurityError') {
-        return loadCorsImage(url).then(read);
-      }
-      throw err;
+      const isTainted = err instanceof DOMException && err.name === 'SecurityError';
+      return isTainted ? loadCorsImage(url).then(read) : null;
     }
   });
 }
 
 /**
  * Extracts the palette of the image at `url` (once per URL). Resolves to `null` if the image
- * can't be loaded or read.
+ * can't be read, or can't be loaded for now.
  */
 export function extractPalette(url: string): Promise<AccentPalette | null> {
   const known = paletteCache.get(url);
@@ -385,13 +500,14 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
 
   if (typeof document === 'undefined') return Promise.resolve(null);
 
-  const promise = loadCoverPixels(url)
-    .then((pixels) => (pixels ? paletteFromPixels(pixels) : null))
+  const promise = loadCoverSample(url)
+    .then((sample) => sample && paletteFromSample(sample))
     .catch(() => null)
     .then((palette) => {
-      rememberPalette(url, palette);
       inflight.delete(url);
-      return palette;
+      if (palette !== undefined) rememberPalette(url, palette);
+      else notifyKey(paletteListeners, url);
+      return palette ?? null;
     });
 
   inflight.set(url, promise);
@@ -401,8 +517,15 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
 const PRELOAD_CONCURRENCY = 2;
 const preloadQueue: string[] = [];
 const preloadQueued = new Set<string>();
+const preloadDemand = new Map<string, number>();
 let preloadActive = 0;
 let preloadScheduled = false;
+
+function needsPreload(url: string): boolean {
+  const needsPalette = !paletteCache.has(url) && !inflight.has(url);
+  const needsDisplayImage = imageStatus(url) === undefined;
+  return needsPalette || needsDisplayImage;
+}
 
 function schedulePreloadPump(): void {
   if (preloadScheduled || preloadActive >= PRELOAD_CONCURRENCY || preloadQueue.length === 0) return;
@@ -412,9 +535,16 @@ function schedulePreloadPump(): void {
     while (preloadActive < PRELOAD_CONCURRENCY && preloadQueue.length > 0) {
       const next = preloadQueue.shift()!;
       preloadQueued.delete(next);
-      if (paletteCache.has(next) || inflight.has(next)) continue;
+      const tasks: Promise<unknown>[] = [];
+      if (!paletteCache.has(next) && !inflight.has(next)) {
+        tasks.push(extractPalette(next));
+      }
+      if (imageStatus(next) === undefined) {
+        tasks.push(loadImage(next).catch(() => undefined));
+      }
+      if (tasks.length === 0) continue;
       preloadActive += 1;
-      void extractPalette(next).finally(() => {
+      void Promise.allSettled(tasks).finally(() => {
         preloadActive = Math.max(0, preloadActive - 1);
         schedulePreloadPump();
       });
@@ -427,14 +557,37 @@ function schedulePreloadPump(): void {
   }
 }
 
-/** Loads covers and extracts their palettes in the background with low concurrency during idle time. */
-export function preloadCovers(urls: Iterable<string | null | undefined>): void {
+/**
+ * Loads display cover images (`loadImage`) and extracts their palettes in the background with
+ * low concurrency during idle time. Returns a cleanup function that cancels any still-queued
+ * entries no longer requested by another caller.
+ */
+export function preloadCovers(urls: Iterable<string | null | undefined>): () => void {
+  const claimed: string[] = [];
   for (const url of new Set(urls)) {
-    if (!url || paletteCache.has(url) || inflight.has(url) || preloadQueued.has(url)) continue;
-    preloadQueued.add(url);
-    preloadQueue.push(url);
+    if (!url || !needsPreload(url)) continue;
+    claimed.push(url);
+    preloadDemand.set(url, (preloadDemand.get(url) ?? 0) + 1);
+    if (!preloadQueued.has(url)) {
+      preloadQueued.add(url);
+      preloadQueue.push(url);
+    }
   }
   schedulePreloadPump();
+  return () => {
+    for (const url of claimed) {
+      const remaining = (preloadDemand.get(url) ?? 0) - 1;
+      if (remaining > 0) {
+        preloadDemand.set(url, remaining);
+      } else {
+        preloadDemand.delete(url);
+        if (preloadQueued.delete(url)) {
+          const idx = preloadQueue.indexOf(url);
+          if (idx !== -1) preloadQueue.splice(idx, 1);
+        }
+      }
+    }
+  };
 }
 
 /**
@@ -477,35 +630,27 @@ export function useCoverAccent(
 ): AccentPalette {
   const url = imageUrl || null;
   const fallbackSeed = seed ?? url;
-  const known = url ? peekPalette(url) : undefined;
-  // The palette that's right for the current props, or null while the image's is being extracted.
-  const resolved: AccentPalette | null = !url
-    ? staticPalette(seed, spotifyColorInt)
-    : known === undefined
-      ? null
-      : (known ?? staticPalette(fallbackSeed, spotifyColorInt));
-
-  // What's on screen. While a new image's palette is pending it keeps the previous
-  // one, so colors go straight from the old track to the new (no fallback in between).
-  const [shown, setShown] = useState<AccentPalette>(
-    () => resolved ?? staticPalette(fallbackSeed, spotifyColorInt),
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeKey(paletteListeners, url, listener),
+    [url],
   );
-  if (resolved && !samePalette(resolved, shown)) {
-    setShown(resolved);
-  }
+  const palette = useStickyExternalValue<AccentPalette>(
+    subscribe,
+    () => {
+      if (!url) return staticPalette(seed, spotifyColorInt);
+      const known = peekPalette(url);
+      if (known === undefined) return undefined;
+      return known ?? staticPalette(fallbackSeed, spotifyColorInt);
+    },
+    () => staticPalette(fallbackSeed, spotifyColorInt),
+    samePalette,
+  );
 
   useEffect(() => {
-    if (!url || peekPalette(url) !== undefined) return;
-    let active = true;
-    void extractPalette(url).then((palette) => {
-      if (active) setShown(palette ?? staticPalette(fallbackSeed, spotifyColorInt));
-    });
-    return () => {
-      active = false;
-    };
-  }, [url, fallbackSeed, spotifyColorInt]);
+    if (url && !paletteCache.has(url)) void extractPalette(url);
+  }, [url]);
 
-  return resolved && !samePalette(resolved, shown) ? resolved : shown;
+  return palette;
 }
 
 /** Pixels on each side. It is stretched over the screen, and there is nothing sharp in it. */
@@ -514,19 +659,8 @@ const GLOW_CACHE_LIMIT = 32;
 const BLUR_CACHE_LIMIT = 8;
 const glowCache = new Map<string, Promise<string | null>>();
 const glowResolved = new Map<string, string | null>();
-const blurCache = new Map<string, Promise<BlurredCoverOklab | null>>();
-
-let glowCanvas: HTMLCanvasElement | null = null;
-
-function getGlowCanvas(): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  if (!glowCanvas) {
-    glowCanvas = document.createElement('canvas');
-    glowCanvas.width = GLOW_SIZE;
-    glowCanvas.height = GLOW_SIZE;
-  }
-  return glowCanvas;
-}
+const glowListeners = new Map<string, Set<() => void>>();
+const blurCache = new Map<string, Promise<BlurredCoverOklab | null | undefined>>();
 
 function encodeCanvasUrl(canvas: HTMLCanvasElement): Promise<string | null> {
   if (
@@ -547,12 +681,37 @@ function encodeCanvasUrl(canvas: HTMLCanvasElement): Promise<string | null> {
   }
 }
 
-function loadBlurredCover(url: string): Promise<BlurredCoverOklab | null> {
+/**
+ * Encodes glow pixels on a dedicated single-use 64x64 canvas so concurrent dark and bright
+ * `toBlob()` calls for the same cover can never overwrite each other's pixels.
+ */
+function encodeGlowPixels(pixels: Uint8ClampedArray<ArrayBuffer>): Promise<string | null> {
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  const canvas = document.createElement('canvas');
+  canvas.width = GLOW_SIZE;
+  canvas.height = GLOW_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.resolve(null);
+  ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
+  return encodeCanvasUrl(canvas);
+}
+
+/** A cover that could not be loaded is not waited for any more: the next one who asks begins anew. */
+function forget<T>(cache: Map<string, Promise<T>>, key: string, own: Promise<T> | undefined): void {
+  if (cache.get(key) === own) cache.delete(key);
+}
+
+function loadBlurredCover(url: string): Promise<BlurredCoverOklab | null | undefined> {
   let cached = blurCache.get(url);
   if (!cached) {
-    cached = loadCoverPixels(url)
-      .then((data) => (data ? blurCoverOklab(data, SAMPLE_SIZE, GLOW_SIZE) : null))
-      .catch(() => null);
+    const own = loadCoverSample(url)
+      .then((sample) => sample && blurCoverFromOklab(sample.oklab, SAMPLE_SIZE, GLOW_SIZE))
+      .catch(() => null)
+      .then((blurred) => {
+        if (blurred === undefined) forget(blurCache, url, own);
+        return blurred;
+      });
+    cached = own;
   }
   blurCache.delete(url);
   blurCache.set(url, cached);
@@ -571,20 +730,16 @@ function loadGlow(url: string, isBright: boolean): Promise<string | null> {
   const key = glowKey(url, isBright);
   let glow = glowCache.get(key);
   if (!glow) {
-    glow = loadBlurredCover(url)
-      .then((blurred) => {
-        const canvas = getGlowCanvas();
-        const ctx = canvas?.getContext('2d');
-        if (!blurred || !canvas || !ctx) return null;
-        const pixels = renderGlowFromBlur(blurred, isBright);
-        ctx.putImageData(new ImageData(pixels, GLOW_SIZE, GLOW_SIZE), 0, 0);
-        return encodeCanvasUrl(canvas);
-      })
+    const own = loadBlurredCover(url)
+      .then((blurred) => blurred && encodeGlowPixels(renderGlowFromBlur(blurred, isBright)))
       .catch(() => null)
       .then((result) => {
-        glowResolved.set(key, result);
-        return result;
+        if (result === undefined) forget(glowCache, key, own);
+        else glowResolved.set(key, result);
+        notifyKey(glowListeners, key);
+        return result ?? null;
       });
+    glow = own;
   }
   glowCache.delete(key);
   glowCache.set(key, glow);
@@ -608,47 +763,46 @@ function loadGlow(url: string, isBright: boolean): Promise<string | null> {
  * song drops.
  */
 export function useCoverGlow(coverUrl?: string | null, isBright = false): string | null {
-  const known = coverUrl ? glowResolved.get(glowKey(coverUrl, isBright)) : null;
-  const [glow, setGlow] = useState<string | null>(() => known ?? null);
-  if (coverUrl && known !== undefined && known !== glow) {
-    setGlow(known);
-  } else if (!coverUrl && glow !== null) {
-    setGlow(null);
-  }
+  const key = coverUrl ? glowKey(coverUrl, isBright) : null;
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeKey(glowListeners, key, listener),
+    [key],
+  );
+  const glow = useStickyExternalValue<string | null>(
+    subscribe,
+    () => (coverUrl && key ? peek(glowResolved, key, coverUrl) : null),
+    () => null,
+  );
+
   useEffect(() => {
-    if (!coverUrl) {
-      setGlow(null);
-      return;
-    }
-    const cached = glowResolved.get(glowKey(coverUrl, isBright));
-    if (cached !== undefined) {
-      setGlow(cached);
-      return;
-    }
-    let isCurrent = true;
-    void loadGlow(coverUrl, isBright).then((next) => {
-      if (isCurrent) setGlow(next);
-    });
-    return () => {
-      isCurrent = false;
-    };
-  }, [coverUrl, isBright]);
+    if (!coverUrl || !key) return;
+    if (glowResolved.get(key) !== undefined) return;
+    void loadGlow(coverUrl, isBright);
+  }, [coverUrl, isBright, key]);
+
   return glow;
 }
 
 const lampCache = new Map<string, Promise<readonly string[] | null>>();
 const lampResolved = new Map<string, readonly string[] | null>();
+const lampListeners = new Map<string, Set<() => void>>();
 
 function loadLamps(url: string): Promise<readonly string[] | null> {
   let lamps = lampCache.get(url);
   if (!lamps) {
-    lamps = loadCoverPixels(url)
-      .then((data) => (data ? lampColors(data).map(([r, g, b]) => `rgb(${r} ${g} ${b})`) : null))
+    const own = loadCoverSample(url)
+      .then(
+        (sample) =>
+          sample && lampColorsFromOklab(sample.oklab).map(([r, g, b]) => `rgb(${r} ${g} ${b})`),
+      )
       .catch(() => null)
       .then((result) => {
-        lampResolved.set(url, result);
-        return result;
+        if (result === undefined) forget(lampCache, url, own);
+        else lampResolved.set(url, result);
+        notifyKey(lampListeners, url);
+        return result ?? null;
       });
+    lamps = own;
   }
   lampCache.delete(url);
   lampCache.set(url, lamps);
@@ -664,30 +818,35 @@ function loadLamps(url: string): Promise<readonly string[] | null> {
 
 /** The colors a song can light the room with, or null. The previous ones stay until they are there. */
 export function useCoverLamps(coverUrl?: string | null): readonly string[] | null {
-  const known = coverUrl ? lampResolved.get(coverUrl) : null;
-  const [lamps, setLamps] = useState<readonly string[] | null>(() => known ?? null);
-  if (coverUrl && known !== undefined && known !== lamps) {
-    setLamps(known);
-  } else if (!coverUrl && lamps !== null) {
-    setLamps(null);
-  }
+  const key = coverUrl || null;
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeKey(lampListeners, key, listener),
+    [key],
+  );
+  const lamps = useStickyExternalValue<readonly string[] | null>(
+    subscribe,
+    () => (key ? peek(lampResolved, key, key) : null),
+    () => null,
+  );
+
   useEffect(() => {
-    if (!coverUrl) {
-      setLamps(null);
-      return;
-    }
-    const cached = lampResolved.get(coverUrl);
-    if (cached !== undefined) {
-      setLamps(cached);
-      return;
-    }
-    let isCurrent = true;
-    void loadLamps(coverUrl).then((next) => {
-      if (isCurrent) setLamps(next);
-    });
-    return () => {
-      isCurrent = false;
-    };
-  }, [coverUrl]);
+    if (!key || lampResolved.get(key) !== undefined) return;
+    void loadLamps(key);
+  }, [key]);
+
   return lamps;
+}
+
+/** Whatever shows the cover at `url` gets the colors it has to do without so far. */
+function askForShown(url: string): void {
+  if (paletteListeners.has(url)) void extractPalette(url);
+  if (lampListeners.has(url)) void loadLamps(url);
+  for (const isBright of [false, true]) {
+    if (glowListeners.has(glowKey(url, isBright))) void loadGlow(url, isBright);
+  }
+}
+// Once the network is back, and after `imageCache`, which has forgotten by then what failed: it is
+// loaded before this module.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => [...unloaded].forEach(askForShown));
 }

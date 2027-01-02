@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import type { ProfileTab } from '@/hooks/useAppRouter';
 import { FriendPage } from '@/components/friend/FriendPage';
@@ -8,12 +8,14 @@ import {
   isPlaying,
   sameUser,
   unknownPerson,
+  type FriendPerson,
 } from '@/components/friend/people';
 import { LoadError } from '@/components/friend/parts';
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import { glimpseOf } from '@/components/library/glimpse';
 import { ThingPage, ThingTopSkeleton } from '@/components/library/ThingTop';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { useSteadyList } from '@/hooks/useSteady';
 import { useCoverAccent } from '@/lib/extractColor';
 import { buildApiUrl, isProfileList, PROFILES_URL } from '@/lib/pageRequests';
 import type { AvatarMap, LiveSnapshot, PublicProfile, StoredProfile } from '@/types/api';
@@ -38,6 +40,7 @@ export interface PersonTabProps {
 }
 
 const NO_PROFILES: StoredProfile[] = [];
+const personKey = (person: FriendPerson) => person.uri;
 
 const APPEAR = {
   initial: { opacity: 0, y: 8 },
@@ -59,7 +62,7 @@ function isPublicProfile(value: unknown): value is PublicProfile {
 }
 
 /** The page of one person. */
-export function PersonTab({
+export const PersonTab = memo(function PersonTab({
   uri,
   profileTab,
   onProfileTabChange,
@@ -76,7 +79,7 @@ export function PersonTab({
     refreshTick,
     isValid: isProfileList,
   });
-  const people = useMemo(
+  const everybody = useMemo(
     () =>
       buildPeople({
         profiles: profiles.data ?? NO_PROFILES,
@@ -86,7 +89,9 @@ export function PersonTab({
       }),
     [profiles.data, avatarMap, liveSnapshot, selfUri],
   );
-  const known = findPerson(people, uri);
+  // Somebody else's next song is no reason to draw this page again.
+  const people = useSteadyList(everybody, personKey);
+  const known = useMemo(() => findPerson(people, uri), [people, uri]);
   const remote = useScopedResource({
     owner: uri,
     url: buildApiUrl('/api/profiles/public', { uri }),
@@ -95,15 +100,15 @@ export function PersonTab({
     isValid: isPublicProfile,
   });
   const hint = !known && uri.startsWith('spotify:user:') ? glimpseOf(uri) : null;
-  const base = known ?? {
-    ...unknownPerson(uri),
-    ...hint,
-    isSelf: sameUser(uri, selfUri),
-    imageUrl: hint?.imageUrl ?? null,
-  };
   const profile = remote.data;
-  const person =
-    !base.profile && profile && sameUser(profile.user_uri, uri)
+  const person = useMemo<FriendPerson>(() => {
+    const base = known ?? {
+      ...unknownPerson(uri),
+      ...hint,
+      isSelf: sameUser(uri, selfUri),
+      imageUrl: hint?.imageUrl ?? null,
+    };
+    return !base.profile && profile && sameUser(profile.user_uri, uri)
       ? {
           ...base,
           profile,
@@ -113,6 +118,7 @@ export function PersonTab({
           color: profile.color ?? base.color,
         }
       : base;
+  }, [known, hint, profile, uri, selfUri]);
   const palette = useCoverAccent(
     (isPlaying(person) ? person.live?.cover_url : null) ?? person.imageUrl,
     person.uri,
@@ -163,4 +169,4 @@ export function PersonTab({
       </ThingPage>
     </motion.div>
   );
-}
+});

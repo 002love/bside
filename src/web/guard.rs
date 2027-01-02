@@ -53,15 +53,29 @@ impl ApiToken {
         let token = Self::from_cli(cli_token);
         if token.env_or_cli.is_none()
             && let Ok(db) = Database::open(db_path)
-            && let Ok(Some(Some(stored))) =
-                db.get_setting_json::<Option<String>>(API_TOKEN_SETTINGS_KEY)
+        {
+            token.load_settings_from_database(&db);
+        }
+        token
+    }
+
+    pub fn load_from_database(cli_token: Option<String>, db: &Database) -> Self {
+        let token = Self::from_cli(cli_token);
+        if token.env_or_cli.is_none() {
+            token.load_settings_from_database(db);
+        }
+        token
+    }
+
+    fn load_settings_from_database(&self, db: &Database) {
+        if let Ok(Some(Some(stored))) =
+            db.get_setting_json::<Option<String>>(API_TOKEN_SETTINGS_KEY)
         {
             let trimmed = stored.trim().to_string();
             if !trimmed.is_empty() {
-                *token.settings.write().unwrap() = Some(trimmed);
+                *self.settings.write().unwrap() = Some(trimmed);
             }
         }
-        token
     }
 
     pub fn is_configured(&self) -> bool {
@@ -947,7 +961,7 @@ mod tests {
         let app = build_router(db_path.clone(), Arc::new(LiveHub::new(15, true)));
 
         // Foreign Host is rejected on API, SSE and static routes.
-        for uri in ["/api/overview", "/api/live/stream", "/", "/index.html"] {
+        for uri in ["/api/overview", "/api/live/stream", "/", "/mini", "/index.html"] {
             let (status, code) =
                 guarded_send(&app, Method::GET, uri, &[("host", "evil.example:8787")]).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri}");

@@ -150,9 +150,8 @@ impl Database {
         missing: &[String],
         now_ms: i64,
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        {
-            let mut upsert = tx.prepare(
+        self.with_data_write_tx(|db| {
+            let mut upsert = db.conn.prepare(
                 "
                 INSERT INTO artist_genres (artist_uri, artist_name, genres_json, status, fetched_at_ms)
                 VALUES (?1, ?2, ?3, ?4, ?5)
@@ -181,7 +180,7 @@ impl Database {
             }
 
             // Keep previously known genres if a refresh transiently misses the artist.
-            let mut mark_missing = tx.prepare(
+            let mut mark_missing = db.conn.prepare(
                 "
                 INSERT INTO artist_genres (artist_uri, artist_name, genres_json, status, fetched_at_ms)
                 VALUES (?1, NULL, '[]', ?2, ?3)
@@ -193,9 +192,8 @@ impl Database {
             for uri in missing {
                 mark_missing.execute(params![uri, STATUS_MISSING, now_ms, STATUS_OK])?;
             }
-        }
-        tx.commit()?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Cached genre state for every artist with a track listen since `since_ms`.

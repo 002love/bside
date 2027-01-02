@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RESOURCE_CACHE_LIMIT,
+  RESOURCE_TEXT_LIMIT,
   cachedResource,
   clearResourceCache,
   invalidateResourceCache,
   isResourceFresh,
+  knownAnswers,
   loadResource,
   prefetchResource,
+  putResource,
+  restoreAnswers,
 } from './resourceCache';
 
 const isNumber = (value: unknown): value is number => typeof value === 'number';
@@ -154,6 +158,72 @@ describe('resourceCache', () => {
     for (let i = 0; i <= RESOURCE_CACHE_LIMIT; i += 1) await load(`/${i}`, i);
     expect(cachedResource('/0', isNumber)).toBeNull();
     expect(cachedResource('/1', isNumber)).toBe(1);
+  });
+
+  it('keeps the text only of the newest answers, and the answers themselves all the same', async () => {
+    const isText = (value: unknown): value is string => typeof value === 'string';
+    const long = (letter: string) => letter.repeat(RESOURCE_TEXT_LIMIT / 4);
+    const loadText = (url: string, value: string) => {
+      const result = loadResource(url, isText);
+      answers.at(-1)!(value);
+      return result;
+    };
+    // Nobody has looked at it yet, so the text is all there is of it.
+    const restored = restoreAnswers([{ url: '/unread', text: JSON.stringify('kept') }]);
+    const unreadId = restored.get('/unread');
+    expect(unreadId).toBeTypeOf('number');
+    await loadText('/a', long('a'));
+    const aId = knownAnswers().find(({ url }) => url === '/a')!.id;
+    for (const letter of 'bcdef') await loadText(`/${letter}`, long(letter));
+
+    const known = knownAnswers();
+    const stringify = vi.spyOn(JSON, 'stringify');
+    const withText = known.filter(({ text }) => {
+      const before = stringify.mock.calls.length;
+      text();
+      return stringify.mock.calls.length === before;
+    });
+    stringify.mockRestore();
+    expect(withText.map(({ url }) => url)).toEqual(['/f', '/e', '/d', '/unread']);
+    expect(known.find(({ url }) => url === '/a')!.id).toBe(aId);
+    expect(cachedResource('/a', isText)).toBe(long('a'));
+    expect(known.find(({ url }) => url === '/a')!.text()).toBe(JSON.stringify(long('a')));
+    expect(cachedResource('/unread', isText)).toBe('kept');
+    // Reading the restored entry lets trimTexts drop its raw text without changing its id.
+    await loadText('/g', long('g'));
+    expect(knownAnswers().find(({ url }) => url === '/unread')!.id).toBe(unreadId);
+  });
+
+  it('keeps the same answer id across unchanged refreshes and changes it on updates', async () => {
+    const isPayload = (value: unknown): value is { name: string } =>
+      typeof value === 'object' && value !== null && 'name' in value;
+
+    const restored = restoreAnswers([{ url: '/restored', text: JSON.stringify({ name: 'Discovery' }) }]);
+    const restoredId = restored.get('/restored');
+    const refreshRestored = loadResource('/restored', isPayload);
+    answers.at(-1)!({ name: 'Discovery' });
+    const restoredValue = await refreshRestored;
+    expect(knownAnswers().find(({ url }) => url === '/restored')!.id).toBe(restoredId);
+    expect(cachedResource('/restored', isPayload)).toBe(restoredValue);
+
+    const firstReq = loadResource('/live', isPayload);
+    answers.at(-1)!({ name: 'one' });
+    const first = await firstReq;
+    const liveId = knownAnswers().find(({ url }) => url === '/live')!.id;
+
+    const sameReq = loadResource('/live', isPayload);
+    answers.at(-1)!({ name: 'one' });
+    expect(await sameReq).toBe(first);
+    expect(knownAnswers().find(({ url }) => url === '/live')!.id).toBe(liveId);
+
+    const nextReq = loadResource('/live', isPayload);
+    answers.at(-1)!({ name: 'two' });
+    await nextReq;
+    const nextId = knownAnswers().find(({ url }) => url === '/live')!.id;
+    expect(nextId).not.toBe(liveId);
+
+    putResource('/live', { name: 'three' });
+    expect(knownAnswers().find(({ url }) => url === '/live')!.id).not.toBe(nextId);
   });
 
   it('preserves cached object identity and skips JSON.parse when refresh returns identical JSON text', async () => {

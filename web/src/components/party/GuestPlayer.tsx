@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { NextIcon, PauseIcon, PlayIcon, PreviousIcon } from '@/components/playerIcons';
 import type { GuestControl } from '@/hooks/useGuestControl';
 import { useLiveClock } from '@/hooks/useLiveFeed';
@@ -100,9 +100,9 @@ export function GuestProgress({
   const isHeld = (event: PointerEvent) =>
     dragMs !== null && event.currentTarget.hasPointerCapture(event.pointerId);
   const seekRef = useRef(onSeek);
-  useEffect(() => {
+  useLayoutEffect(() => {
     seekRef.current = onSeek;
-  });
+  }, [onSeek]);
   useEffect(() => {
     if (!drag?.byKeys) return;
     const timer = window.setTimeout(() => {

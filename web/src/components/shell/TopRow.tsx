@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useCallback, type ReactNode } from 'react';
 import { Settings } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { useMatches } from '@/components/jam/useMatches';
@@ -61,7 +61,7 @@ export const TopRow = memo(function TopRow({
 }: TopRowProps) {
   const isWide = useMatches(WIDE_ROW);
   const { open } = useLibraryNav();
-  const { liveFriends } = useLibraryPeople();
+  const openFriends = useCallback(() => onNavigate('profiles'), [onNavigate]);
   const running = useRunning({ activeTab, party, jamListeners, isShort: true });
   return (
     // The search is in the middle of the window as long as both sides leave it there.
@@ -74,7 +74,7 @@ export const TopRow = memo(function TopRow({
           aria-label="bside, go to Home"
           className={cn('flex h-10 cursor-pointer items-center gap-2.5 rounded-[8px]', FOCUS)}
         >
-          <BrandMark size={24} animated={liveFriends.length > 0} />
+          <LiveMark />
           {isWide && (
             <span className="font-display text-[17.5px] font-bold tracking-[-0.035em] text-white">
               bside
@@ -113,7 +113,7 @@ export const TopRow = memo(function TopRow({
         <SearchField {...search} className="w-full" />
       </div>
       <div className="flex items-center justify-end gap-1">
-        <PlayingFaces most={isWide ? 5 : 3} onOpenAll={() => onNavigate('profiles')} />
+        <PlayingFaces most={isWide ? 5 : 3} onOpenAll={openFriends} />
         {updateNotice}
         <Named name={`Settings (${settingsShortcut})`} side="bottom">
           <button
@@ -182,8 +182,23 @@ function Word({
   );
 }
 
-/** Friends who play right now, with a ring in the color of the cover. */
-function PlayingFaces({ most, onOpenAll }: { most: number; onOpenAll: () => void }) {
+/** The sign of the app, which moves while friends play something. */
+const LiveMark = memo(function LiveMark() {
+  const { liveFriends } = useLibraryPeople();
+  return <BrandMark size={24} animated={liveFriends.length > 0} />;
+});
+
+/**
+ * Friends who play right now, with a ring in the color of the cover. Asks for them on its own: they
+ * change with every song somebody starts, the row does not.
+ */
+const PlayingFaces = memo(function PlayingFaces({
+  most,
+  onOpenAll,
+}: {
+  most: number;
+  onOpenAll: () => void;
+}) {
   const { open } = useLibraryNav();
   const { liveFriends, avatarMap } = useLibraryPeople();
   if (liveFriends.length === 0) return null;
@@ -230,4 +245,4 @@ function PlayingFaces({ most, onOpenAll }: { most: number; onOpenAll: () => void
       <span aria-hidden="true" className="mx-2.5 h-6 w-px bg-white/10" />
     </div>
   );
-}
+});

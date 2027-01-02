@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Minus, PanelsTopLeft, Pin, Plus } from 'lucide-react';
 import { ChangeNotice } from '@/components/library/edit/ChangeNotice';
 import { question } from '@/components/library/edit/dialogs';
 import { tellTrouble } from '@/components/library/edit/notice';
-import { useOpenedPicker } from '@/components/library/edit/picker';
-import { PlaylistDialogs } from '@/components/library/edit/PlaylistDialogs';
+import { PendingEdit } from '@/components/library/edit/PendingEdit';
+import { closePicker, useOpenedPicker } from '@/components/library/edit/picker';
 import { SaveButton } from '@/components/library/edit/SaveButton';
-import { SongPicker } from '@/components/library/edit/SongPicker';
-import { LibraryProvider } from '@/components/library/LibraryNav';
+import { LibraryProvider, type LibraryNav, type LibraryPeople } from '@/components/library/LibraryNav';
 import {
   CloseIcon,
   ExpandIcon,
@@ -22,20 +28,32 @@ import {
 } from '@/components/playerIcons';
 import { useListenAlongState } from '@/headless';
 import { useJam } from '@/hooks/useJam';
-import { usePlaybackTransport } from '@/hooks/usePlaybackTransport';
+import {
+  usePlaybackTransport,
+  useSeekSlider,
+  useTransportPosition,
+  type Seeking,
+} from '@/hooks/usePlaybackTransport';
 import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
+import { whenIdle } from '@/lib/idle';
 import { jamButtons } from '@/lib/jamApi';
 import { chooseMini, miniAction, presets, presetKeys, scales, useMiniChoice } from '@/lib/miniPlayer';
 import { isMiniHotkey, isTypingTarget } from '@/lib/nowPlaying';
+import { createPart } from '@/lib/part';
 import { getNextRepeatMode, getNextShuffleMode } from '@/lib/playerApi';
 import { useServerGone } from '@/lib/serverReach';
 import { formatDuration } from '@/lib/utils';
 import { MiniArt } from './MiniLook';
 import { MiniLyrics } from './MiniLyrics';
 
+/** Most of the time the window only plays. Their file comes once the player is there. */
+const dialogs = createPart(() => import('./MiniDialogs').then((m) => m.MiniDialogs));
 const goBack = () => miniAction('main');
 const wayland = window.__bsideWayland;
+// The same ones every time, or the dialogs would be drawn with the player.
+const NAV: LibraryNav = { selfUri: null, refreshTick: 0, open: goBack, showRebuilt: goBack };
+const PEOPLE: LibraryPeople = { liveFriends: [], friends: [], avatarMap: {} };
 
 // Serialize native size changes. An older request must never win over the last click.
 let resizing = Promise.resolve();
@@ -59,10 +77,42 @@ function useWindowLayout(optionsOpen: boolean, pickerOpen: boolean) {
   return { preset, pinned, scale, width, height: shownHeight, sizes };
 }
 
+/**
+ * The seek bar. It alone carries `--played`: on the whole player it would style every element again
+ * each second.
+ */
+function MiniSlider({ seeking, circular }: { seeking: Seeking; circular: boolean }) {
+  const { position, seekHandlers } = useSeekSlider(seeking, circular);
+  const { positionMs, durationMs, progress } = position;
+  return (
+    <div
+      className="mini-slider"
+      style={{ '--played': progress * 100 + '%' } as CSSProperties}
+      role="slider"
+      aria-label="Seek position"
+      tabIndex={seeking.canSeek ? 0 : -1}
+      aria-disabled={!seeking.canSeek}
+      aria-valuemin={0}
+      aria-valuemax={durationMs}
+      aria-valuenow={Math.round(positionMs)}
+      aria-valuetext={formatDuration(positionMs)}
+      {...seekHandlers}
+    />
+  );
+}
+
+function MiniTime({ seeking, of }: { seeking: Seeking; of: 'position' | 'duration' }) {
+  const { positionMs, durationMs } = useTransportPosition(seeking);
+  return <span>{formatDuration(of === 'position' ? positionMs : durationMs)}</span>;
+}
+
 export default function MiniPlayer() {
   const [options, setOptions] = useState(false);
   const picker = useOpenedPicker();
   const dialog = question.use();
+  const cancel = (picker && closePicker) ?? (dialog && question.close);
+  const MiniDialogs = dialogs.use(!!cancel);
+  useEffect(() => whenIdle(dialogs.preload), []);
   const { preset, pinned, scale, width, height, sizes } = useWindowLayout(
     options,
     !!picker || !!dialog,
@@ -75,16 +125,13 @@ export default function MiniPlayer() {
   const along = useListenAlongState();
   const {
     player,
-    displayProgress,
-    displayPositionMs,
     canSeek,
-    seekHandlers,
-    seekTrackRef,
+    seeking,
     canPlayPause: canToggle,
     isActivelyPlaying,
     playToggleBusy,
     handlePrevious,
-  } = usePlaybackTransport({ canMove, circular: vinyl });
+  } = usePlaybackTransport({ canMove });
   const { track, activeDevice, restrictions } = player;
   const gone = useServerGone();
   const palette = useCoverAccent(track?.cover_url, track?.uri);
@@ -92,10 +139,15 @@ export default function MiniPlayer() {
   const play = () => void player.togglePlay();
   useSpaceKey(play, canPlayPause && !picker && !dialog);
   const optionsButton = useRef<HTMLButtonElement>(null);
-  const closeOptions = () => {
+  const focusFrame = useRef(0);
+  const closeOptions = useCallback(() => {
     setOptions(false);
-    requestAnimationFrame(() => optionsButton.current?.focus({ preventScroll: true }));
-  };
+    cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = requestAnimationFrame(() =>
+      optionsButton.current?.focus({ preventScroll: true }),
+    );
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(focusFrame.current), []);
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || picker || dialog) return;
@@ -109,7 +161,7 @@ export default function MiniPlayer() {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [picker, dialog, options]);
+  }, [picker, dialog, options, closeOptions]);
   useEffect(() => {
     if (player.error)
       tellTrouble(
@@ -149,21 +201,7 @@ export default function MiniPlayer() {
   const sizeIndex = scales.indexOf(scale);
   const resize = (step: number) =>
     chooseMini({ sizes: { ...sizes, [preset]: scales[sizeIndex + step] } });
-  const slider = (
-    <div
-      className="mini-slider"
-      role="slider"
-      aria-label="Seek position"
-      tabIndex={canSeek ? 0 : -1}
-      aria-disabled={!canSeek}
-      aria-valuemin={0}
-      aria-valuemax={player.durationMs}
-      aria-valuenow={Math.round(displayPositionMs)}
-      aria-valuetext={formatDuration(displayPositionMs)}
-      ref={seekTrackRef}
-      {...seekHandlers}
-    />
-  );
+  const slider = <MiniSlider seeking={seeking} circular={vinyl} />;
   const detail = gone ? 'bside is not responding' : track?.all_artists || 'Open bside to choose music';
   const activity = jam.isOn
     ? 'Jam'
@@ -184,7 +222,6 @@ export default function MiniPlayer() {
             '--mini-color': palette.accent,
             '--accent-ember': palette.accent,
             '--mini-field': palette.field,
-            '--played': displayProgress * 100 + '%',
           } as CSSProperties
         }
         onDragStart={(event) => event.preventDefault()}
@@ -213,7 +250,7 @@ export default function MiniPlayer() {
             preset={preset}
             track={track}
             playing={isActivelyPlaying && !player.isBuffering && !gone}
-            progress={displayProgress}
+            progress={seeking}
           />
           {vinyl && slider}
           <div className="mini-info">
@@ -271,9 +308,9 @@ export default function MiniPlayer() {
             </button>
           </div>
           <div className="mini-seek">
-            <span>{formatDuration(displayPositionMs)}</span>
+            <MiniTime seeking={seeking} of="position" />
             {!vinyl && slider}
-            <span>{formatDuration(player.durationMs)}</span>
+            <MiniTime seeking={seeking} of="duration" />
           </div>
           <div className="mini-tools">
             <button
@@ -388,12 +425,8 @@ export default function MiniPlayer() {
           </div>
         )}
       </main>
-      <LibraryProvider
-        nav={{ selfUri: null, refreshTick: 0, open: goBack, showRebuilt: goBack }}
-        people={{ liveFriends: [], friends: [], avatarMap: {} }}
-      >
-        <SongPicker />
-        <PlaylistDialogs />
+      <LibraryProvider nav={NAV} people={PEOPLE}>
+        {MiniDialogs ? createElement(MiniDialogs) : cancel && <PendingEdit onCancel={cancel} />}
         <ChangeNotice />
       </LibraryProvider>
     </>

@@ -1,3 +1,4 @@
+import { isOnThisComputer } from '@/lib/pictures';
 import type { PlayerSnapshot } from '@/types/player';
 
 /**
@@ -49,7 +50,9 @@ async function askServer(): Promise<ClockAnswer | null> {
 }
 
 /** Asks the server for its time, a few times in a row, and tells by how much it is ahead. */
-export async function measureClockAhead(): Promise<number | null> {
+export async function measureClockAhead(host?: string): Promise<number | null> {
+  // On loopback the browser and server share the OS clock, so the offset is 0 without any round trips.
+  if (isOnThisComputer(host)) return 0;
   const answers: ClockAnswer[] = [];
   for (let index = 0; index < TRIES; index += 1) {
     const answer = await askServer();

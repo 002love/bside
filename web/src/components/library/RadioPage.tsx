@@ -100,7 +100,6 @@ function RadioStation({ uri, data }: { uri: string; data: RadioDetails }) {
           <Radio aria-hidden="true" className="size-1/2" />
         </span>
       }
-      fans={[]}
       line={
         <>
           Based on{' '}

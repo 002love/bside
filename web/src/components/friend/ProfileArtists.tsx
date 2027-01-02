@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { artistUrl, isArtistDetails } from '@/lib/libraryApi';
 import { cachedResource } from '@/lib/resourceCache';
 import { glimpseOf } from '@/components/library/glimpse';
@@ -6,11 +6,13 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { PageLink } from '@/components/library/PageLink';
 import { UserAvatar } from '@/components/UserAvatar';
 import { thingKeyOf } from '@/hooks/useAppRouter';
-import type { StatsSummary } from '@/types/api';
+import type { PublicProfile, StatsSummary } from '@/types/api';
 import { COVER_GRID_CLASS, SectionHeading, TEXT_BUTTON_CLASS } from './parts';
 import type { FriendPerson } from './people';
 
-export function ProfileArtists({
+const NO_ARTISTS: PublicProfile['recently_played_artists'] = [];
+
+export const ProfileArtists = memo(function ProfileArtists({
   person,
   stats,
   days,
@@ -21,14 +23,18 @@ export function ProfileArtists({
 }) {
   const [expanded, setExpanded] = useState(false);
   const { open } = useLibraryNav();
-  const recent = person.profile?.recently_played_artists ?? [];
-  const top = stats?.top_artists.map(([name]) => {
-    const link = stats.artist_links?.[name];
-    const uri = link?.uri ?? recent.find((artist) => artist.name === name)?.uri;
-    return { name, uri, cover: link?.cover_url };
-  });
-  const ranked = !!top?.length;
-  const artists = ranked ? top : recent.map(({ name, uri }) => ({ name, uri, cover: null }));
+  const recent = person.profile?.recently_played_artists ?? NO_ARTISTS;
+  const ranked = !!stats?.top_artists.length;
+  const artists = useMemo(() => {
+    if (!stats?.top_artists.length) {
+      return recent.map(({ name, uri }) => ({ name, uri, cover: null }));
+    }
+    return stats.top_artists.map(([name]) => {
+      const link = stats.artist_links?.[name];
+      const uri = link?.uri ?? recent.find((artist) => artist.name === name)?.uri;
+      return { name, uri, cover: link?.cover_url };
+    });
+  }, [stats, recent]);
   if (!artists.length) return null;
   return (
     <section>
@@ -63,6 +69,7 @@ export function ProfileArtists({
                   name={name}
                   imageUrl={image}
                   size="2xl"
+                  disableCrossfade
                   className="aspect-square h-auto w-full"
                 />
                 <span className="mt-2 block truncate text-[14px] font-medium text-white">
@@ -75,4 +82,4 @@ export function ProfileArtists({
       </ul>
     </section>
   );
-}
+});

@@ -44,9 +44,15 @@ const MAX_COMMAND_BYTES: usize = 2 * 1024 * 1024;
 const EFFECT_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Loads the persisted default Jam protocol from SQLite `app_settings` (defaults to `Bside`).
+#[allow(dead_code)]
 pub(in crate::web) fn load_jam_protocol(db_path: &Path) -> JamProtocol {
     Database::open(db_path)
-        .and_then(|db| db.get_setting_json::<JamProtocol>(JAM_PROTOCOL_SETTINGS_KEY))
+        .map(|db| load_jam_protocol_from_db(&db))
+        .unwrap_or(JamProtocol::Bside)
+}
+
+pub(in crate::web) fn load_jam_protocol_from_db(db: &Database) -> JamProtocol {
+    db.get_setting_json::<JamProtocol>(JAM_PROTOCOL_SETTINGS_KEY)
         .ok()
         .flatten()
         .unwrap_or(JamProtocol::Bside)

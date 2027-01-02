@@ -11,10 +11,16 @@ import {
 import { sameUser, type FriendPerson } from '@/components/friend/people';
 import type { ResourceView } from '@/components/friend/useScopedResource';
 import { PlaylistCover } from '@/components/PlaylistCover';
+import { VirtualGrid, type PlaceInList } from '@/components/ui/VirtualGrid';
 import { cn, formatContextLabel, isPersonalPrivateContext } from '@/lib/utils';
-import type { ContextSummary } from '@/types/api';
+import type { ContextSummary, PublicPlaylist } from '@/types/api';
 
 const COLLAPSED_COVERS = 12;
+
+const contextKey = (context: ContextSummary) => context.context_uri || context.context_name;
+const playlistKey = (playlist: PublicPlaylist) => playlist.uri || playlist.name;
+/** Who follows it is a line of its own, and not known for all of them. */
+const hasFollowers = (playlist: PublicPlaylist) => playlist.followers_count != null;
 
 export interface FriendPlaylistsProps {
   person: FriendPerson;
@@ -58,15 +64,15 @@ export function FriendPlaylists({ person, contexts, onSelectPlaylist }: FriendPl
         ) : contexts.loading ? (
           <SkeletonCovers count={6} />
         ) : (
-          <ul className={COVER_GRID_CLASS}>
-            {visible.map((context) => (
-              <ContextCard
-                key={context.context_uri || context.context_name}
-                context={context}
-                onSelectPlaylist={onSelectPlaylist}
-              />
-            ))}
-          </ul>
+          <VirtualGrid
+            items={visible}
+            allUpTo={COLLAPSED_COVERS}
+            className={COVER_GRID_CLASS}
+            getKey={contextKey}
+            renderItem={(context, place) => (
+              <ContextCard context={context} onSelectPlaylist={onSelectPlaylist} {...place} />
+            )}
+          />
         )}
       </div>
     </section>
@@ -97,10 +103,15 @@ export function PublicPlaylists({
           )
         }
       />
-      <ul className={cn(COVER_GRID_CLASS, 'mt-4')}>
-        {(expanded ? playlists : playlists.slice(0, 5)).map((playlist) => (
+      <VirtualGrid
+        items={expanded ? playlists : playlists.slice(0, 5)}
+        allUpTo={COLLAPSED_COVERS}
+        className={cn(COVER_GRID_CLASS, 'mt-4')}
+        getKey={playlistKey}
+        isTall={hasFollowers}
+        renderItem={(playlist, place) => (
           <CoverCard
-            key={playlist.uri || playlist.name}
+            {...place}
             uri={playlist.uri}
             name={playlist.name}
             imageUrl={playlist.image_url}
@@ -112,8 +123,8 @@ export function PublicPlaylists({
             }
             onSelectPlaylist={onSelectPlaylist}
           />
-        ))}
-      </ul>
+        )}
+      />
     </section>
   );
 }
@@ -121,7 +132,8 @@ export function PublicPlaylists({
 function ContextCard({
   context,
   onSelectPlaylist,
-}: {
+  ...place
+}: PlaceInList & {
   context: ContextSummary;
   onSelectPlaylist?: (contextUri: string) => void;
 }) {
@@ -130,6 +142,7 @@ function ContextCard({
   const plays = `${context.total_plays.toLocaleString()} ${context.total_plays === 1 ? 'play' : 'plays'}`;
   return (
     <CoverCard
+      {...place}
       uri={uri}
       name={
         playedFrom({ type, uri, name: context.context_name, isPrivate: context.is_private }) ??
@@ -153,7 +166,8 @@ function CoverCard({
   detail,
   locked = false,
   onSelectPlaylist,
-}: {
+  ...place
+}: PlaceInList & {
   uri: string;
   name: string;
   imageUrl: string | null;
@@ -186,7 +200,7 @@ function CoverCard({
   );
 
   return (
-    <li className="min-w-0">
+    <li {...place} className="min-w-0">
       {uri && onSelectPlaylist ? (
         <button
           type="button"

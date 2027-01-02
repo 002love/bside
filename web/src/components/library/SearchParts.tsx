@@ -9,7 +9,7 @@ import { LiveFaces } from '@/components/library/LibraryTileParts';
 import type { Glimpse } from '@/components/library/glimpse';
 import type { FriendMatch } from '@/components/library/SearchFriends';
 import { ThingArt } from '@/components/library/ThingArt';
-import { usePlay } from '@/components/library/usePlay';
+import { usePlayActions, useSongStatus, useThingStatus } from '@/components/library/usePlay';
 import type { Thing } from '@/components/library/useThingEntries';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
@@ -106,8 +106,10 @@ export function SearchBest({ hit }: { hit: SearchHit }) {
 
 function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
   const { open } = useLibraryNav();
-  const { isPlaying, isFrom, isSong, playThing, playSong } = usePlay();
+  const { playThing, playSong } = usePlayActions();
   const isASong = hit.type === 'song';
+  const songStatus = useSongStatus(isASong ? hit.uri : null);
+  const thingStatus = useThingStatus(isASong ? null : hit.uri);
   const page = isASong ? (hit.album?.uri ?? '') : hit.uri;
   const imageUrl =
     hit.type === 'song' || hit.type === 'album' ? hit.cover_url : hit.image_url;
@@ -116,7 +118,7 @@ function Best({ hit, thing }: { hit: SearchHit; thing: Thing | null }) {
     imageUrl,
     artists: hit.type === 'album' ? hit.artists : undefined,
   };
-  const isPlayingThis = isPlaying && (isASong ? isSong(hit.uri) : isFrom(hit.uri));
+  const isPlayingThis = (isASong ? songStatus : thingStatus) === 'playing';
   const Icon = isPlayingThis ? PauseIcon : PlayIcon;
   const name = 'text-[22px] leading-7 font-bold tracking-[-0.03em] text-white @4xl:text-[28px] @4xl:leading-9';
   return (
@@ -198,6 +200,7 @@ export function SearchPeople({ people }: { people: readonly FriendMatch[] }) {
               size="lg"
               isLive={live?.playing}
               ringColor={live?.playing ? 'var(--accent-ember)' : undefined}
+              disableCrossfade
             />
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-2">

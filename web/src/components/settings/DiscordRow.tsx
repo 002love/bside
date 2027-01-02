@@ -78,8 +78,42 @@ export function useDiscordSettings(): UseDiscordSettingsResult {
 function TrackProgress({ start, end }: { start: number; end?: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      if (timer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      timer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        setNow(Date.now());
+      }, 1000);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stop();
+      } else {
+        setNow(Date.now());
+        startTimer();
+      }
+    };
+    startTimer();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, []);
   const duration = end && end > start ? (end - start) * 1000 : null;
   const elapsed = Math.min(duration ?? Infinity, Math.max(0, now - start * 1000));
@@ -114,24 +148,56 @@ export function DiscordStage({ settings }: { settings: DiscordSettings }) {
       return;
     }
     let current = true;
-    let timer: number;
+    let timer: number | undefined;
     let misses = 0;
+    let latestRunId = 0;
+
+    const clearTimer = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+    };
+
     async function refresh() {
+      if (!current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const runId = ++latestRunId;
+      clearTimer();
       const next = await requestPlaybackJson<Activity | null>('/api/discord/preview').catch(
         () => null,
       );
-      if (!current) return;
+      if (!current || runId !== latestRunId) return;
       setActivity(next);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const delay =
         next === null && expectingLive
           ? Math.min(250 * 2 ** misses++, 4000)
           : ((misses = 0), 4000);
+      clearTimer();
       timer = window.setTimeout(refresh, delay);
+    }
+
+    const onVisibility = () => {
+      if (!current) return;
+      if (document.visibilityState === 'hidden') {
+        latestRunId += 1;
+        clearTimer();
+      } else {
+        clearTimer();
+        void refresh();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
     }
     void refresh();
     return () => {
       current = false;
-      window.clearTimeout(timer);
+      latestRunId += 1;
+      clearTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
     };
   }, [
     settings,

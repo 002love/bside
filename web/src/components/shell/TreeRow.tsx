@@ -1,9 +1,20 @@
-import { memo, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import {
+  memo,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { MoodRecord } from '@/components/dj/MoodRecord';
 import { askAhead } from '@/components/library/askAhead';
 import { PinSign } from '@/components/library/LibraryTileParts';
 import { ThingArt } from '@/components/library/ThingArt';
+import { useIsDjSpeaking, useIsPlaying, useThingStatus } from '@/components/library/usePlay';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { PixelEq } from '@/components/PixelEq';
 import type { PanelRow } from '@/components/shell/leftPanel';
@@ -21,11 +32,11 @@ export interface TreeRowProps {
   /** The keys are on it. */
   isMarked: boolean;
   hasMenu: boolean;
-  /** The player plays from it. */
-  isSource: boolean;
-  isPlaying: boolean;
-  /** The DJ is actively speaking a voice break. */
-  isSpeaking?: boolean;
+  /**
+   * Whether the player plays from it: `ask` the player whether that is its `uri`, or known from the
+   * talk with the DJ, which has moods that share one place.
+   */
+  source: 'ask' | 'on' | 'off';
   /** Pressing its cover starts or pauses playback. */
   canPlay: boolean;
   /** It is in the hand, or in the folder that is. */
@@ -51,9 +62,7 @@ export const TreeRow = memo(function TreeRow({
   isOnScreen,
   isMarked,
   hasMenu,
-  isSource,
-  isPlaying,
-  isSpeaking = false,
+  source,
   canPlay,
   isHeld,
   takesIn,
@@ -63,7 +72,12 @@ export const TreeRow = memo(function TreeRow({
   onMenu,
 }: TreeRowProps) {
   const isMood = row.kind === 'mood';
-  const isOn = isSource && isPlaying;
+  // Asked for here and not by the tree, so that only the rows it is about are drawn again.
+  const status = useThingStatus(source === 'ask' ? row.uri : null);
+  const isMoodOn = useIsPlaying(source === 'on');
+  const isSpeaking = useIsDjSpeaking(row.kind === 'dj');
+  const isSource = source === 'on' || status !== 'none';
+  const isOn = isMoodOn || status === 'playing';
   const label = isMood ? `${isOn ? 'Pause' : 'Play'} ${row.name}` : isStrip ? row.name : null;
   const pinned = row.isPinned ? ', pinned' : '';
   const item = {
@@ -100,16 +114,11 @@ export const TreeRow = memo(function TreeRow({
 
   if (isStrip) {
     return (
-      <StripRow row={row} isMarked={isMarked}>
-        <div
-          {...item}
-          className="group/row relative flex h-full cursor-pointer items-center justify-center"
-        >
-          <span className={cn('rounded-[9px] p-1', plate)}>
-            <RowArt row={row} isSpeaking={isSpeaking} className="h-[42px] w-[42px]" />
-          </span>
-          {isSource && <PixelEq active={isPlaying} className="absolute right-[2px] h-2.5" />}
-        </div>
+      <StripRow row={row} item={item} isMarked={isMarked}>
+        <span className={cn('rounded-[9px] p-1', plate)}>
+          <RowArt row={row} isSpeaking={isSpeaking} className="h-[42px] w-[42px]" />
+        </span>
+        {isSource && <PixelEq active={isOn} className="absolute right-[2px] h-2.5" />}
       </StripRow>
     );
   }
@@ -137,7 +146,7 @@ export const TreeRow = memo(function TreeRow({
           <span className="block truncate text-[13px] text-[var(--ink-body)]">{row.detail}</span>
         )}
       </span>
-      {isSource && <PixelEq active={isPlaying} className="h-3 shrink-0" />}
+      {isSource && <PixelEq active={isOn} className="h-3 shrink-0" />}
       {isMood && <PlaySign isOn={isOn} />}
       {row.isPinned && <PinSign />}
       {row.folderId && <FolderSign isOpen={row.isOpen} />}
@@ -174,6 +183,7 @@ function RowArt({
       kind={row.kind}
       imageUrl={row.imageUrl}
       isSmall
+      isStill
       speaking={row.kind === 'dj' && isSpeaking}
       className={className}
     />
@@ -232,21 +242,93 @@ function FolderSign({ isOpen }: { isOpen: boolean }) {
   return <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--ink-body)]" />;
 }
 
-/** A cover with its name beside it, under the pointer and where the keys are. */
+/** Where the pointer came onto a row. */
+type Entry = Pick<PointerEventInit, 'clientX' | 'clientY' | 'pointerType'>;
+
+/** What comes from the name beside the row goes through React as if it were in the row. */
+const isInside = ({ currentTarget, target }: { currentTarget: Element; target: EventTarget }) =>
+  target instanceof Node && currentTarget.contains(target);
+
+/**
+ * A cover with its name beside it, under the pointer and where the keys are. Most rows are never
+ * pointed at, so the name is prepared when that happens for the first time. The row itself has to
+ * stay what it is then: another element in its place would start its colors anew.
+ */
 function StripRow({
   row,
+  item,
   isMarked,
   children,
 }: {
   row: PanelRow;
+  item: {
+    onPointerDown: (event: PointerEvent) => void;
+    onClick: () => void;
+    onDoubleClick?: (event: MouseEvent) => void;
+    onContextMenu: (event: MouseEvent) => void;
+  };
   isMarked: boolean;
   children: ReactNode;
 }) {
+  const nameId = useId();
+  const entry = useRef<Entry | null>(null);
+  const [hasName, setHasName] = useState(isMarked);
   const [isHovered, setIsHovered] = useState(false);
+  if (isMarked && !hasName) setHasName(true);
+  const isOpen = isHovered || isMarked;
   return (
-    <Tooltip open={isHovered || isMarked} onOpenChange={setIsHovered}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="right" sideOffset={0} className="text-[13px]">
+    <div
+      {...item}
+      aria-describedby={isOpen ? nameId : undefined}
+      onPointerEnter={({ clientX, clientY, pointerType }) => {
+        if (pointerType === 'touch') return;
+        entry.current = { clientX, clientY, pointerType };
+        setHasName(true);
+      }}
+      onPointerLeave={() => {
+        entry.current = null;
+      }}
+      onPointerDown={(event) => isInside(event) && item.onPointerDown(event)}
+      onClick={(event) => isInside(event) && item.onClick()}
+      onDoubleClick={(event) => isInside(event) && item.onDoubleClick?.(event)}
+      onContextMenu={(event) => isInside(event) && item.onContextMenu(event)}
+      className="group/row relative flex h-full cursor-pointer items-center justify-center"
+    >
+      {children}
+      {hasName && (
+        <StripName row={row} id={nameId} isOpen={isOpen} onOpenChange={setIsHovered} entry={entry} />
+      )}
+    </div>
+  );
+}
+
+function StripName({
+  row,
+  id,
+  isOpen,
+  onOpenChange,
+  entry,
+}: {
+  row: PanelRow;
+  id: string;
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+  entry: RefObject<Entry | null>;
+}) {
+  const place = useRef<HTMLButtonElement>(null);
+  // The pointer that brought this here may not move again, and the name waits for a move.
+  useLayoutEffect(() => {
+    if (!entry.current) return;
+    place.current?.dispatchEvent(
+      new window.PointerEvent('pointermove', { ...entry.current, bubbles: true }),
+    );
+  }, [entry]);
+  return (
+    <Tooltip open={isOpen} onOpenChange={onOpenChange}>
+      <TooltipTrigger asChild ref={place}>
+        <span aria-hidden="true" className="absolute inset-0" />
+      </TooltipTrigger>
+      <TooltipContent id={id} side="right" sideOffset={0} className="text-[13px]">
         {row.name}
         {row.detail && <span className="block text-[var(--ink-secondary)]">{row.detail}</span>}
       </TooltipContent>

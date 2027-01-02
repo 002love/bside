@@ -220,87 +220,76 @@ impl Database {
         let is_playing_seen = if is_playing { 1i64 } else { 0i64 };
         let inferred_repeat_val = if inferred_repeat { 1i64 } else { 0i64 };
 
-        let started_tx = self.conn.is_autocommit();
-        let tx = if started_tx {
-            Some(self.conn.unchecked_transaction()?)
-        } else {
-            None
-        };
-        let conn: &Connection = match tx.as_deref() {
-            Some(c) => c,
-            None => &self.conn,
-        };
-
-        let user_id = upsert_user_conn(conn, &activity.user.uri, &activity.user.name)?;
-        let track_id = upsert_track_conn(
-            conn,
-            &activity.track.uri,
-            &activity.track.name,
-            activity.artist_name(),
-            activity.artist_uri(),
-            activity.album_name(),
-            activity.album_uri(),
-            activity.item_type(),
-            Some(all_artists.as_str()),
-            activity.track.duration_ms,
-            explicit_val,
-            activity.track.track_number,
-            activity.track.disc_number,
-            activity.track.isrc.as_deref(),
-            activity.track.album_type.as_deref(),
-            activity.track.release_date.as_deref(),
-            activity.track.album_label.as_deref(),
-            cover_url,
-        )?;
-        let context_id = upsert_context_conn(
-            conn,
-            context_uri,
-            context_name,
-            context_type,
-            context_owner,
-            context_is_private,
-            context_image_url,
-        )?;
-
-        let rows = conn
-            .prepare_cached(
-                "
-                INSERT OR IGNORE INTO listen_events (
-                    played_at_ms, logged_at_ms,
-                    user_id, track_id, context_id,
-                    popularity, is_playing_seen, inferred_repeat
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                ",
-            )?
-            .execute(params![
-                played_at_ms,
-                now_ms,
-                user_id,
-                track_id,
-                context_id,
-                activity.track.popularity,
-                is_playing_seen,
-                inferred_repeat_val,
-            ])?;
-
-        if rows == 0 && is_playing {
-            conn.execute(
-                "
-                UPDATE listen_events
-                SET is_playing_seen = 1
-                WHERE user_id = ?1
-                  AND track_id = ?2
-                  AND played_at_ms = ?3
-                  AND is_playing_seen = 0
-                ",
-                params![user_id, track_id, played_at_ms],
+        self.with_data_write_tx(|db| {
+            let conn = &db.conn;
+            let user_id = upsert_user_conn(conn, &activity.user.uri, &activity.user.name)?;
+            let track_id = upsert_track_conn(
+                conn,
+                &activity.track.uri,
+                &activity.track.name,
+                activity.artist_name(),
+                activity.artist_uri(),
+                activity.album_name(),
+                activity.album_uri(),
+                activity.item_type(),
+                Some(all_artists.as_str()),
+                activity.track.duration_ms,
+                explicit_val,
+                activity.track.track_number,
+                activity.track.disc_number,
+                activity.track.isrc.as_deref(),
+                activity.track.album_type.as_deref(),
+                activity.track.release_date.as_deref(),
+                activity.track.album_label.as_deref(),
+                cover_url,
             )?;
-        }
+            let context_id = upsert_context_conn(
+                conn,
+                context_uri,
+                context_name,
+                context_type,
+                context_owner,
+                context_is_private,
+                context_image_url,
+            )?;
 
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
-        Ok(rows > 0)
+            let rows = conn
+                .prepare_cached(
+                    "
+                    INSERT OR IGNORE INTO listen_events (
+                        played_at_ms, logged_at_ms,
+                        user_id, track_id, context_id,
+                        popularity, is_playing_seen, inferred_repeat
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    ",
+                )?
+                .execute(params![
+                    played_at_ms,
+                    now_ms,
+                    user_id,
+                    track_id,
+                    context_id,
+                    activity.track.popularity,
+                    is_playing_seen,
+                    inferred_repeat_val,
+                ])?;
+
+            if rows == 0 && is_playing {
+                conn.execute(
+                    "
+                    UPDATE listen_events
+                    SET is_playing_seen = 1
+                    WHERE user_id = ?1
+                      AND track_id = ?2
+                      AND played_at_ms = ?3
+                      AND is_playing_seen = 0
+                    ",
+                    params![user_id, track_id, played_at_ms],
+                )?;
+            }
+
+            Ok(rows > 0)
+        })
     }
 
     #[allow(dead_code)]
@@ -310,18 +299,20 @@ impl Database {
         track_uri: &str,
         played_at_ms: i64,
     ) -> Result<()> {
-        self.conn.execute(
-            "
-            UPDATE listen_events
-            SET is_playing_seen = 1
-            WHERE user_id = (SELECT id FROM users WHERE user_uri = ?1)
-              AND track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
-              AND played_at_ms = ?3
-              AND is_playing_seen = 0
-            ",
-            params![user_uri, track_uri, played_at_ms],
-        )?;
-        Ok(())
+        self.with_data_write(|db| {
+            db.conn.execute(
+                "
+                UPDATE listen_events
+                SET is_playing_seen = 1
+                WHERE user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                  AND track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
+                  AND played_at_ms = ?3
+                  AND is_playing_seen = 0
+                ",
+                params![user_uri, track_uri, played_at_ms],
+            )?;
+            Ok(())
+        })
     }
 
     #[allow(dead_code)]
@@ -449,28 +440,29 @@ impl Database {
             }
         };
 
-        self.conn
-            .prepare_cached(
-                "
-                UPDATE listen_events
-                SET ended_at_ms = ?1,
-                    listened_ms = ?2,
-                    was_skipped = ?3
-                WHERE user_id = (SELECT id FROM users WHERE user_uri = ?4)
-                  AND track_id = (SELECT id FROM tracks WHERE track_uri = ?5)
-                  AND played_at_ms = ?6
-                ",
-            )?
-            .execute(params![
-                ended_at_ms,
-                listened_ms,
-                was_skipped,
-                user_uri,
-                track_uri,
-                played_at_ms
-            ])?;
-
-        Ok(())
+        self.with_data_write(|db| {
+            db.conn
+                .prepare_cached(
+                    "
+                    UPDATE listen_events
+                    SET ended_at_ms = ?1,
+                        listened_ms = ?2,
+                        was_skipped = ?3
+                    WHERE user_id = (SELECT id FROM users WHERE user_uri = ?4)
+                      AND track_id = (SELECT id FROM tracks WHERE track_uri = ?5)
+                      AND played_at_ms = ?6
+                    ",
+                )?
+                .execute(params![
+                    ended_at_ms,
+                    listened_ms,
+                    was_skipped,
+                    user_uri,
+                    track_uri,
+                    played_at_ms
+                ])?;
+            Ok(())
+        })
     }
 
     /// Judges the user's last play before `before_ms` if it was paused and never resumed.
@@ -478,42 +470,46 @@ impl Database {
     /// A pause leaves `was_skipped` open because the track may go on. Once another play starts
     /// it no longer can, so a track left before its halfway point was skipped after all.
     pub fn settle_play_before(&self, user_uri: &str, before_ms: i64) -> Result<()> {
-        self.conn
-            .prepare_cached(
-                "
-                UPDATE listen_events
-                SET was_skipped = listened_ms < MIN(t.duration_ms / 2, t.duration_ms - 15000)
-                FROM tracks t
-                WHERE t.id = listen_events.track_id
-                  AND t.duration_ms >= 30000
-                  AND listen_events.imported = 0
-                  AND listen_events.was_skipped IS NULL
-                  AND listen_events.listened_ms IS NOT NULL
-                  AND listen_events.id = (
-                      SELECT e.id
-                      FROM listen_events e
-                      WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
-                        AND e.played_at_ms < ?2
-                      ORDER BY e.played_at_ms DESC, e.id DESC
-                      LIMIT 1
-                  )
-                ",
-            )?
-            .execute(params![user_uri, before_ms])?;
-        Ok(())
+        self.with_data_write(|db| {
+            db.conn
+                .prepare_cached(
+                    "
+                    UPDATE listen_events
+                    SET was_skipped = listened_ms < MIN(t.duration_ms / 2, t.duration_ms - 15000)
+                    FROM tracks t
+                    WHERE t.id = listen_events.track_id
+                      AND t.duration_ms >= 30000
+                      AND listen_events.imported = 0
+                      AND listen_events.was_skipped IS NULL
+                      AND listen_events.listened_ms IS NOT NULL
+                      AND listen_events.id = (
+                          SELECT e.id
+                          FROM listen_events e
+                          WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                            AND e.played_at_ms < ?2
+                          ORDER BY e.played_at_ms DESC, e.id DESC
+                          LIMIT 1
+                      )
+                    ",
+                )?
+                .execute(params![user_uri, before_ms])?;
+            Ok(())
+        })
     }
 
     #[allow(dead_code)]
     pub fn start_session(&self, user_uri: &str, user_name: &str, started_at_ms: i64) -> Result<i64> {
-        self.conn.execute(
-            "
-            INSERT INTO presence_sessions (
-                user_uri, user_name, started_at_ms, last_seen_ms, tracks_played
-            ) VALUES (?1, ?2, ?3, ?3, 0)
-            ",
-            params![user_uri, user_name, started_at_ms],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        self.with_disjoint_write(super::cache_sync::DisjointTable::PresenceSessions, |conn| {
+            conn.execute(
+                "
+                INSERT INTO presence_sessions (
+                    user_uri, user_name, started_at_ms, last_seen_ms, tracks_played
+                ) VALUES (?1, ?2, ?3, ?3, 0)
+                ",
+                params![user_uri, user_name, started_at_ms],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
     }
 
     /// Every write here makes the dashboard count everything again, so a session that merely goes on
@@ -526,31 +522,35 @@ impl Database {
         increment_tracks: bool,
     ) -> Result<()> {
         let inc = if increment_tracks { 1i64 } else { 0i64 };
-        self.conn.execute(
-            "
-            UPDATE presence_sessions
-            SET last_seen_ms = MAX(last_seen_ms, ?1),
-                tracks_played = tracks_played + ?2
-            WHERE id = ?3
-              AND (?2 > 0 OR last_seen_ms <= ?1 - ?4)
-            ",
-            params![last_seen_ms, inc, session_id, SESSION_TOUCH_MS],
-        )?;
-        Ok(())
+        self.with_disjoint_write(super::cache_sync::DisjointTable::PresenceSessions, |conn| {
+            conn.execute(
+                "
+                UPDATE presence_sessions
+                SET last_seen_ms = MAX(last_seen_ms, ?1),
+                    tracks_played = tracks_played + ?2
+                WHERE id = ?3
+                  AND (?2 > 0 OR last_seen_ms <= ?1 - ?4)
+                ",
+                params![last_seen_ms, inc, session_id, SESSION_TOUCH_MS],
+            )?;
+            Ok(())
+        })
     }
 
     #[allow(dead_code)]
     pub fn end_session(&self, session_id: i64, ended_at_ms: i64) -> Result<()> {
-        self.conn.execute(
-            "
-            UPDATE presence_sessions
-            SET ended_at_ms = ?1,
-                last_seen_ms = MAX(last_seen_ms, ?1)
-            WHERE id = ?2
-            ",
-            params![ended_at_ms, session_id],
-        )?;
-        Ok(())
+        self.with_disjoint_write(super::cache_sync::DisjointTable::PresenceSessions, |conn| {
+            conn.execute(
+                "
+                UPDATE presence_sessions
+                SET ended_at_ms = ?1,
+                    last_seen_ms = MAX(last_seen_ms, ?1)
+                WHERE id = ?2
+                ",
+                params![ended_at_ms, session_id],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn query_history(
@@ -691,6 +691,22 @@ impl Database {
         limit: usize,
         offset: usize,
     ) -> Result<PaginatedHistory> {
+        self.query_history_paginated_with_known_total(users, days, search, kind, limit, offset, None)
+    }
+
+    /// Like [`query_history_paginated`], skipping `SELECT COUNT(*)` when a valid `known_total` for
+    /// the same filter and database snapshot is supplied by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub fn query_history_paginated_with_known_total(
+        &self,
+        users: &[String],
+        days: Option<i64>,
+        search: Option<&str>,
+        kind: ListenKind,
+        limit: usize,
+        offset: usize,
+        known_total: Option<i64>,
+    ) -> Result<PaginatedHistory> {
         let since_ms = days
             .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
             .unwrap_or(0);
@@ -716,16 +732,34 @@ impl Database {
         } else {
             format!("e.played_at_ms >= ? AND {user_clause} AND {kind}")
         };
-        let count_sql = format!("SELECT COUNT(*) FROM listen_events e WHERE {select_where}");
 
-        let total: i64 = self.conn.query_row(
-            &count_sql,
-            rusqlite::params_from_iter(bind_values.iter()),
-            |row| row.get(0),
-        )?;
+        let items = self.history_items(&select_where, bind_values.clone(), limit, offset)?;
+        let end_offset = offset as i64 + items.len() as i64;
+        let total = if items.len() < limit && !items.is_empty() {
+            // Reached the last non-empty page, so offset + items.len() is the exact total without
+            // running COUNT(*) and guarantees `has_more == false` even under a rolling `days` window.
+            end_offset
+        } else {
+            match known_total {
+                Some(cached)
+                    if (items.len() == limit && end_offset <= cached)
+                        || (items.is_empty() && offset as i64 >= cached) =>
+                {
+                    cached
+                }
+                _ => {
+                    let count_sql =
+                        format!("SELECT COUNT(*) FROM listen_events e WHERE {select_where}");
+                    self.conn.query_row(
+                        &count_sql,
+                        rusqlite::params_from_iter(bind_values.iter()),
+                        |row| row.get(0),
+                    )?
+                }
+            }
+        };
 
-        let items = self.history_items(&select_where, bind_values, limit, offset)?;
-        let has_more = (offset as i64 + items.len() as i64) < total;
+        let has_more = end_offset < total;
         Ok(PaginatedHistory {
             items,
             total,
@@ -803,21 +837,23 @@ impl Database {
     }
 
     pub fn repair_duplicate_listens_and_skips(&self) -> Result<RepairReport> {
-        repair_voice_clips_and_verdicts_conn(&self.conn)?;
-        let report = repair_duplicate_listens_and_skips_conn(&self.conn)?;
-        let _ = self.conn.execute(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v1_skip_dedupe', '1')",
-            [],
-        );
-        let _ = self.conn.execute(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v2_end_of_track_dedupe', '1')",
-            [],
-        );
-        let _ = self.conn.execute(
-            "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v5_stuck_and_pause_resume', '1')",
-            [],
-        );
-        Ok(report)
+        self.with_data_write(|db| {
+            repair_voice_clips_and_verdicts_conn(&db.conn)?;
+            let report = repair_duplicate_listens_and_skips_conn(&db.conn)?;
+            let _ = db.conn.execute(
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v1_skip_dedupe', '1')",
+                [],
+            );
+            let _ = db.conn.execute(
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v2_end_of_track_dedupe', '1')",
+                [],
+            );
+            let _ = db.conn.execute(
+                "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('repair_v5_stuck_and_pause_resume', '1')",
+                [],
+            );
+            Ok(report)
+        })
     }
 
     pub fn query_friends_summary(&self) -> Result<Vec<FriendSummary>> {

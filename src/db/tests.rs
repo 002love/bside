@@ -3835,3 +3835,273 @@ fn writes_that_change_nothing_leave_the_data_version_alone() {
     drop((db, observer));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn query_profiles_batches_public_playlists_preserving_order() {
+    let (dir, path) = temp_db_path("profiles_batch_playlists");
+    let db = Database::open(&path).unwrap();
+
+    // Empty database returns empty list without error.
+    assert!(db.query_profiles_for_users(&[]).unwrap().is_empty());
+
+    let p_alice = UserProfileSnapshot {
+        user_uri: "spotify:user:alice".to_string(),
+        user_name: "Alice".to_string(),
+        public_playlists: vec![
+            PublicPlaylist {
+                uri: "spotify:playlist:a1".to_string(),
+                name: "B-Playlist".to_string(),
+                owner_name: Some("Alice".to_string()),
+                owner_uri: Some("spotify:user:alice".to_string()),
+                followers_count: Some(10),
+                image_url: None,
+            },
+            PublicPlaylist {
+                uri: "spotify:playlist:a2".to_string(),
+                name: "A-Playlist".to_string(),
+                owner_name: Some("Alice".to_string()),
+                owner_uri: Some("spotify:user:alice".to_string()),
+                followers_count: Some(5),
+                image_url: None,
+            },
+        ],
+        ..Default::default()
+    };
+    let p_bob = UserProfileSnapshot {
+        user_uri: "spotify:user:bob".to_string(),
+        user_name: "Bob".to_string(),
+        public_playlists: vec![PublicPlaylist {
+            uri: "spotify:playlist:b1".to_string(),
+            name: "Bob Mix".to_string(),
+            owner_name: Some("Bob".to_string()),
+            owner_uri: Some("spotify:user:bob".to_string()),
+            followers_count: Some(2),
+            image_url: None,
+        }],
+        ..Default::default()
+    };
+    let p_carol = UserProfileSnapshot {
+        user_uri: "spotify:user:carol".to_string(),
+        user_name: "Carol".to_string(),
+        public_playlists: Vec::new(),
+        ..Default::default()
+    };
+
+    db.upsert_profile(&p_alice).unwrap();
+    db.upsert_profile(&p_bob).unwrap();
+    db.upsert_profile(&p_carol).unwrap();
+    // Bump a1's last_seen_ms so ordering by (last_seen_ms DESC, name ASC) puts a1 before a2.
+    db.conn
+        .execute(
+            "UPDATE friend_public_playlists SET last_seen_ms = last_seen_ms + 10000 WHERE playlist_uri = 'spotify:playlist:a1'",
+            [],
+        )
+        .unwrap();
+
+    let profiles = db.query_profiles_for_users(&[]).unwrap();
+    assert_eq!(profiles.len(), 3);
+    assert_eq!(profiles[0].user_name, "Alice");
+    assert_eq!(
+        profiles[0]
+            .public_playlists
+            .iter()
+            .map(|p| p.uri.as_str())
+            .collect::<Vec<_>>(),
+        vec!["spotify:playlist:a1", "spotify:playlist:a2"]
+    );
+    assert_eq!(profiles[1].user_name, "Bob");
+    assert_eq!(profiles[1].public_playlists.len(), 1);
+    assert_eq!(profiles[1].public_playlists[0].uri, "spotify:playlist:b1");
+    assert_eq!(profiles[2].user_name, "Carol");
+    assert!(profiles[2].public_playlists.is_empty());
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn feed_new_artists_batched_sql_preserves_semantics_and_tie_breaking() {
+    let (dir, path) = temp_db_path("feed_new_artists_batched");
+    let db = Database::open(&path).unwrap();
+    let now = 1_700_000_000_000i64;
+    let day = 86_400_000i64;
+
+    let make_play = |user: &str, name: &str, track: &str, artist_uri: &str, artist_name: &str, ts: i64| {
+        FriendActivity {
+            timestamp: ts,
+            playing: true,
+            user: FriendUser {
+                uri: user.to_string(),
+                name: name.to_string(),
+                image_url: None,
+            },
+            track: FriendTrack {
+                uri: track.to_string(),
+                name: format!("Track {track}"),
+                artist: Some(NamedUri {
+                    uri: artist_uri.to_string(),
+                    name: artist_name.to_string(),
+                }),
+                artists: vec![NamedUri {
+                    uri: artist_uri.to_string(),
+                    name: artist_name.to_string(),
+                }],
+                item_type: "track".to_string(),
+                ..Default::default()
+            },
+        }
+    };
+
+    // Alice has 20 days of history.
+    db.insert_listen(&make_play(
+        "spotify:user:alice",
+        "Alice",
+        "spotify:track:old",
+        "spotify:artist:old",
+        "Old Band",
+        now - 20 * day,
+    ))
+    .unwrap();
+    // Alice encountered "skipped_band" 10 days ago (even skipped -> NOT a new artist!).
+    db.insert_listen(&make_play(
+        "spotify:user:alice",
+        "Alice",
+        "spotify:track:sk0",
+        "spotify:artist:skipped",
+        "Skipped Band",
+        now - 10 * day,
+    ))
+    .unwrap();
+    db.conn
+        .execute(
+            "UPDATE listen_events SET was_skipped = 1 WHERE played_at_ms = ?1",
+            [now - 10 * day],
+        )
+        .unwrap();
+    for i in 0..5 {
+        db.insert_listen(&make_play(
+            "spotify:user:alice",
+            "Alice",
+            "spotify:track:sk1",
+            "spotify:artist:skipped",
+            "Skipped Band",
+            now - day + i * 60_000,
+        ))
+        .unwrap();
+    }
+    // Alice discovered two brand-new artists this week with equal plays (3) and equal last_ms:
+    // tie-breaker must pick artist_uri ASC ("spotify:artist:aaa" before "spotify:artist:bbb").
+    for i in 0..3 {
+        db.insert_listen(&make_play(
+            "spotify:user:alice",
+            "Alice",
+            "spotify:track:bbb",
+            "spotify:artist:bbb",
+            "Beta",
+            now - 2 * day + i * 60_000,
+        ))
+        .unwrap();
+        db.insert_listen(&make_play(
+            "spotify:user:alice",
+            "Alice",
+            "spotify:track:aaa",
+            "spotify:artist:aaa",
+            "Alpha",
+            now - 2 * day + i * 60_000,
+        ))
+        .unwrap();
+    }
+
+    // Bob is brand-new (< 3 days of history) -> must NOT trigger NewArtist.
+    for i in 0..4 {
+        db.insert_listen(&make_play(
+            "spotify:user:bob",
+            "Bob",
+            "spotify:track:bob1",
+            "spotify:artist:bobnew",
+            "Bob New",
+            now - day + i * 60_000,
+        ))
+        .unwrap();
+    }
+
+    let feed = db.query_feed(now, None, 20).unwrap();
+    let new_artists: Vec<_> = feed
+        .iter()
+        .filter(|item| item.kind == FeedKind::NewArtist)
+        .collect();
+    assert_eq!(new_artists.len(), 1);
+    assert_eq!(new_artists[0].user_uri, "spotify:user:alice");
+    assert_eq!(new_artists[0].artist_name.as_deref(), Some("Alpha"));
+    assert_eq!(new_artists[0].count, 3);
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn query_history_paginated_with_known_total_handles_shrunk_rolling_window() {
+    let dir = std::env::temp_dir().join(format!(
+        "bside_history_known_total_test_{}_{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Database::open(&dir.join("test.db")).unwrap();
+
+    let now = Utc::now().timestamp_millis();
+    for i in 0..7 {
+        let act = sample_activity(
+            now - i * 60_000,
+            &format!("spotify:track:t{i}"),
+            &format!("Track {i}"),
+        );
+        db.insert_listen(&act).unwrap();
+    }
+
+    // Simulate a rolling `days` window where page 0 saw 8 rows (`known_total = Some(8)`), then 1
+    // row aged out before page 1 (`offset = 5, limit = 5`) returns only 2 rows (< limit).
+    // Must compute exact `total = 7` and `has_more = false` instead of reusing stale `8`.
+    let last_page = db
+        .query_history_paginated_with_known_total(&[], Some(7), None, ListenKind::All, 5, 5, Some(8))
+        .unwrap();
+    assert_eq!(last_page.items.len(), 2);
+    assert_eq!(last_page.total, 7);
+    assert!(!last_page.has_more);
+
+    // If an entire page aged out (`offset = 8` empty while stale `known_total = Some(10)` > offset),
+    // must fall back to COUNT(*) and return exact `total = 7, has_more = false`.
+    let empty_under_cached = db
+        .query_history_paginated_with_known_total(
+            &[],
+            Some(7),
+            None,
+            ListenKind::All,
+            5,
+            8,
+            Some(10),
+        )
+        .unwrap();
+    assert!(empty_under_cached.items.is_empty());
+    assert_eq!(empty_under_cached.total, 7);
+    assert!(!empty_under_cached.has_more);
+
+    // Full page (`items.len() == limit`) with `end_offset <= cached` reuses `known_total`.
+    let full_page = db
+        .query_history_paginated_with_known_total(&[], Some(7), None, ListenKind::All, 5, 0, Some(7))
+        .unwrap();
+    assert_eq!(full_page.items.len(), 5);
+    assert_eq!(full_page.total, 7);
+    assert!(full_page.has_more);
+
+    // Empty page at/past `known_total` (`offset >= cached`) reuses `known_total` with `has_more = false`.
+    let past_end = db
+        .query_history_paginated_with_known_total(&[], Some(7), None, ListenKind::All, 5, 7, Some(7))
+        .unwrap();
+    assert!(past_end.items.is_empty());
+    assert_eq!(past_end.total, 7);
+    assert!(!past_end.has_more);
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}

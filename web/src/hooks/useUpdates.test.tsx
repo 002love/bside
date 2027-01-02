@@ -23,6 +23,8 @@ const OUT: UpdateStatus = {
 
 let root: Root;
 let updates: UseUpdatesResult;
+let renderCount: number;
+let visibilityState: DocumentVisibilityState;
 /** What the server would answer now, or null while it is gone. */
 let server: UpdateStatus | null;
 let replies: Record<string, () => Response | Promise<Response>>;
@@ -35,6 +37,11 @@ function Probe({ onRender }: { onRender: (value: UseUpdatesResult) => void }) {
 }
 
 const wait = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+const setVisibility = (next: DocumentVisibilityState) =>
+  act(async () => {
+    visibilityState = next;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
 const refusal = (status: number, code: string, error: string) => () =>
   Response.json({ code, error }, { status });
 
@@ -42,7 +49,12 @@ async function open() {
   await act(async () =>
     root.render(
       <UpdatesProvider>
-        <Probe onRender={(value) => (updates = value)} />
+        <Probe
+          onRender={(value) => {
+            renderCount += 1;
+            updates = value;
+          }}
+        />
       </UpdatesProvider>,
     ),
   );
@@ -50,6 +62,12 @@ async function open() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  renderCount = 0;
+  visibilityState = 'visible';
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get: () => visibilityState,
+  });
   server = OUT;
   replies = {};
   requests = [];
@@ -86,12 +104,74 @@ describe('useUpdates', () => {
     expect(requests).toEqual(['GET /api/update']);
   });
 
-  it('looks when someone comes back to the window', async () => {
+  it('looks when someone comes back to the window after the focus cooldown', async () => {
     server = { ...OUT, available: false, latest: '0.18.0' };
     await open();
+    // Advance past the two early looks so the next scheduled poll is 30 minutes away.
+    await wait(120_000);
+    requests = [];
     server = OUT;
+
+    // Alt-tabbing within 60 seconds does not trigger an immediate refetch.
     await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(requests).toEqual([]);
+    expect(updates.status?.available).toBe(false);
+
+    await wait(59_000);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(requests).toEqual([]);
+
+    // Once 60 seconds have elapsed, focusing refreshes cleanly.
+    await wait(1_000);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(requests).toEqual(['GET /api/update']);
     expect(updates.status?.available).toBe(true);
+  });
+
+  it('keeps context identity stable when a poll returns an identical status', async () => {
+    await open();
+    const initialContext = updates;
+    const initialStatus = updates.status;
+    const rendersAfterMount = renderCount;
+
+    await wait(30_000);
+    expect(requests).toEqual(['GET /api/update', 'GET /api/update']);
+    expect(renderCount).toBe(rendersAfterMount);
+    expect(updates).toBe(initialContext);
+    expect(updates.status).toBe(initialStatus);
+  });
+
+  it('pauses polling while hidden and resumes cleanly when visible again', async () => {
+    server = { ...OUT, available: false, latest: '0.18.0' };
+    await open();
+    requests = [];
+
+    await setVisibility('hidden');
+    await wait(60 * 60_000);
+    expect(requests).toEqual([]);
+
+    // Returning after the scheduled interval elapsed fetches once and does not double-fetch on focus.
+    server = OUT;
+    await setVisibility('visible');
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(requests).toEqual(['GET /api/update']);
+    expect(updates.status?.available).toBe(true);
+  });
+
+  it('waits out the remaining interval when returning before the poll is due', async () => {
+    await open();
+    requests = [];
+
+    await wait(10_000);
+    await setVisibility('hidden');
+    await wait(10_000);
+    await setVisibility('visible');
+    expect(requests).toEqual([]);
+
+    await wait(9_999);
+    expect(requests).toEqual([]);
+    await wait(1);
+    expect(requests).toEqual(['GET /api/update']);
   });
 
   it('follows an install through the restart and loads the page of the new version', async () => {

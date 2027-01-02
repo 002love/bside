@@ -34,6 +34,9 @@ vi.mock('@/headless', () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// The app fetches the file of the windows ahead of time as well.
+await import('@/components/library/edit/EditDialogs');
+
 let root: Root;
 let host: HTMLDivElement;
 let talk: DjTalk;

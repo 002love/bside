@@ -1,4 +1,14 @@
-import { memo, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { LyricsView, type LyricsViewProps } from '@/components/LyricsView';
 import { SongCover } from '@/components/SongCover';
@@ -34,6 +44,16 @@ export interface RecordSong {
 
 /** How much of the lamps around the room one sees on the black of the record. */
 const VINYL_SHINE = 0.45;
+const FIT_CACHE_LIMIT = 128;
+
+function watchVisibility(onChange: () => void) {
+  document.addEventListener('visibilitychange', onChange);
+  return () => document.removeEventListener('visibilitychange', onChange);
+}
+
+function isPageHidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
 
 /**
  * Lyrics as one line at a time, over a record so large that only a part of it fits in the room. You
@@ -68,34 +88,45 @@ export function RecordLyrics({
   children?: ReactNode;
 }) {
   const { lyrics, loading, error, onLine } = view;
-  const { size, background } = useLyricsPrefs();
+  const { size, background, offsetMs } = useLyricsPrefs();
   const isPlaying = view.isActivelyPlaying && !view.isBuffering;
-  const { isSynced, lines, cues, activeIndex, getPositionMs } = useSungLine(
-    lyrics,
-    view.positionMs,
-    isPlaying,
-    onLine,
-    view.positionAt,
-  );
-  const line: LyricLine | undefined = lines[activeIndex];
-  const isBreak = line != null && isInstrumentalLine(line);
-  const next = lines.slice(activeIndex + 1).find((other) => !isInstrumentalLine(other));
-  const isRtl = Boolean(lyrics?.is_rtl);
-
-  const coverPart = useMoodPart('cover');
 
   // Tied to the track, so that the next one begins with its line again.
+  const isSyncedLyrics = lyrics?.sync_type === 'synced';
   const trackUri = lyrics?.track_uri ?? null;
   const [readTrackUri, setReadTrackUri] = useState<string | null>(null);
-  const isReading = isSynced && readTrackUri === trackUri;
-  const hasLines = isSynced && !loading && !error;
+  const isReading = isSyncedLyrics && readTrackUri === trackUri;
+  const hasLines = isSyncedLyrics && !loading && !error;
   const showsText = !hasLines || isReading;
   const read = () => {
     if (hasLines) setReadTrackUri(trackUri);
   };
 
+  // Stop `RecordLyrics`'s own `useSungLine` scheduling while `LyricsView` is mounted and owns sync.
+  const { lines, cues, activeIndex, getPositionMs, getRenderPositionMs } = useSungLine(
+    lyrics,
+    view.positionMs,
+    isPlaying && !showsText,
+    showsText ? undefined : onLine,
+    view.positionAt,
+    view.playbackSpeed,
+    view.clockSnapshot,
+  );
+  const line: LyricLine | undefined = lines[activeIndex];
+  const isBreak = line != null && isInstrumentalLine(line);
+  const next = lines.slice(activeIndex + 1).find((other) => !isInstrumentalLine(other));
+  const isRtl = Boolean(lyrics?.is_rtl);
+  const clockKey = `${view.positionMs}:${view.positionAt ?? ''}:${view.playbackSpeed ?? 1}:${offsetMs}`;
+
+  const stage = useMoodStage();
+  const coverPart = useMoodPart('cover');
+
   // The words get another place and size at once, which looks better if it is not seen.
+  const roomBoxRef = useRef<HTMLDivElement>(null);
   const wordsRef = useRef<HTMLDivElement>(null);
+  const fitCacheRef = useRef<Map<string, number>>(new Map());
+  const lastMeasuredRef = useRef({ wordsW: 0, wordsH: 0, roomW: 0, roomH: 0 });
+  const [roomResizeTick, setRoomResizeTick] = useState(0);
   const room = `${isTextOnly} ${place}`;
   const lastRoomRef = useRef(room);
   useLayoutEffect(() => {
@@ -104,9 +135,52 @@ export function RecordLyrics({
     if (wordsRef.current) fadeIn(wordsRef.current);
   }, [room]);
 
+  // Single lifted `ResizeObserver` installed in `useLayoutEffect` on both the words box and the
+  // enclosing `.lyrics-record-room` container (which defines `--u`/`--hero`). Compares against
+  // `lastMeasuredRef` so `0 -> non-zero` layout completion before observer creation is never lost.
+  useLayoutEffect(() => {
+    if (showsText) return;
+    const wordsEl = wordsRef.current;
+    const roomEl = roomBoxRef.current ?? wordsEl?.parentElement ?? null;
+    if (!wordsEl || typeof ResizeObserver === 'undefined') return;
+    const checkSize = () => {
+      const nextWordsW = wordsEl.clientWidth;
+      const nextWordsH = wordsEl.clientHeight;
+      const nextRoomW = roomEl?.clientWidth ?? 0;
+      const nextRoomH = roomEl?.clientHeight ?? 0;
+      const prev = lastMeasuredRef.current;
+      if (
+        nextWordsW === prev.wordsW &&
+        nextWordsH === prev.wordsH &&
+        nextRoomW === prev.roomW &&
+        nextRoomH === prev.roomH
+      ) {
+        return;
+      }
+      setRoomResizeTick((tick) => tick + 1);
+    };
+    const observer = new ResizeObserver(checkSize);
+    observer.observe(wordsEl);
+    if (roomEl && roomEl !== wordsEl) observer.observe(roomEl);
+    return () => observer.disconnect();
+  }, [showsText]);
+
+  // Invalidate cached font-fit steps if webfonts finish loading after initial measurements.
+  useEffect(() => {
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (!fonts?.addEventListener) return;
+    const onFontsLoaded = () => {
+      fitCacheRef.current.clear();
+      setRoomResizeTick((tick) => tick + 1);
+    };
+    fonts.addEventListener('loadingdone', onFontsLoaded);
+    return () => fonts.removeEventListener('loadingdone', onFontsLoaded);
+  }, []);
+
   return (
     <div className="lyrics-record absolute inset-0 overflow-hidden">
       <div
+        ref={roomBoxRef}
         className="lyrics-record-room absolute inset-0"
         data-text-only={isTextOnly || undefined}
         data-break={(isBreak && !showsText) || undefined}
@@ -118,6 +192,7 @@ export function RecordLyrics({
           initial={{ opacity: 0, x: '12%' }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.8, ease: EASE_OUT_EXPO }}
+          onAnimationComplete={() => stage?.invalidateLayout()}
           className="pointer-events-none absolute inset-0"
         >
           <Disc
@@ -181,7 +256,7 @@ export function RecordLyrics({
               >
                 <LyricsView
                   {...view}
-                  onLine={undefined}
+                  onLine={onLine}
                   room="beside"
                   startsAway={isReading}
                   onReturn={() => setReadTrackUri(null)}
@@ -205,7 +280,18 @@ export function RecordLyrics({
                     startMs={line?.start_time_ms ?? 0}
                     endMs={cues[activeIndex + 1]?.start_time_ms ?? null}
                     getPositionMs={getPositionMs}
+                    getRenderPositionMs={getRenderPositionMs}
                     isRtl={isRtl}
+                    isRunning={isPlaying}
+                    playbackSpeed={view.playbackSpeed}
+                    clockKey={clockKey}
+                    isTextOnly={isTextOnly}
+                    place={place ?? ''}
+                    roomRef={wordsRef}
+                    enclosingRoomRef={roomBoxRef}
+                    roomResizeTick={roomResizeTick}
+                    fitCacheRef={fitCacheRef}
+                    lastMeasuredRef={lastMeasuredRef}
                   />
                 </AnimatePresence>
                 <p
@@ -240,37 +326,80 @@ function Hero({
   startMs,
   endMs,
   getPositionMs,
+  getRenderPositionMs,
   isRtl,
+  isRunning,
+  playbackSpeed = 1,
+  clockKey,
+  isTextOnly,
+  place,
+  roomRef,
+  enclosingRoomRef,
+  roomResizeTick,
+  fitCacheRef,
+  lastMeasuredRef,
 }: {
   line: LyricLine | undefined;
   startMs: number;
   endMs: number | null;
   getPositionMs: () => number;
+  getRenderPositionMs: () => number;
   isRtl: boolean;
+  isRunning: boolean;
+  playbackSpeed?: number;
+  clockKey: string;
+  isTextOnly: boolean;
+  place: string;
+  roomRef: RefObject<HTMLDivElement | null>;
+  enclosingRoomRef: RefObject<HTMLDivElement | null>;
+  roomResizeTick: number;
+  fitCacheRef: RefObject<Map<string, number>>;
+  lastMeasuredRef: RefObject<{ wordsW: number; wordsH: number; roomW: number; roomH: number }>;
 }) {
   const { size } = useLyricsPrefs();
   const text = line?.text ?? '';
+  const hasSyllables = Boolean(line?.syllables?.length);
   const textRef = useRef<HTMLParagraphElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const isPresent = useIsPresent();
 
   useLayoutEffect(() => {
     const el = textRef.current;
-    const room = el?.closest<HTMLElement>('.lyrics-record-words');
-    if (!el || !room) return;
-    const fit = () => {
-      const baseScale = heroScale(text);
-      const maxHeight = room.clientHeight * HERO_SHARE;
-      let lastStep = -1;
-      const fitsAt = (step: number) => {
-        lastStep = step;
-        el.style.fontSize = `${baseScale * SHRINK_STEP ** step}em`;
-        return el.offsetHeight <= maxHeight && el.scrollWidth <= el.clientWidth + 1;
-      };
-      if (fitsAt(0)) return;
+    const wordsEl = roomRef.current ?? el?.closest<HTMLElement>('.lyrics-record-words');
+    if (!el || !wordsEl) return;
+    const enclosing = enclosingRoomRef.current ?? wordsEl.parentElement;
+    const baseScale = heroScale(text);
+    const wordsW = wordsEl.clientWidth;
+    const wordsH = wordsEl.clientHeight;
+    const roomW = enclosing?.clientWidth ?? 0;
+    const roomH = enclosing?.clientHeight ?? 0;
+    lastMeasuredRef.current = { wordsW, wordsH, roomW, roomH };
+
+    if (wordsW <= 0 || wordsH <= 0) {
+      el.style.fontSize = `${baseScale}em`;
+      return;
+    }
+
+    const cacheKey = `${text}\0${hasSyllables ? 1 : 0}\0${isRtl ? 1 : 0}\0${isTextOnly ? 1 : 0}\0${place}\0${size}\0${wordsW}x${wordsH}\0${roomW}x${roomH}`;
+    const cache = fitCacheRef.current;
+    const cachedStep = cache.get(cacheKey);
+    if (cachedStep !== undefined) {
+      el.style.fontSize = `${baseScale * SHRINK_STEP ** cachedStep}em`;
+      return;
+    }
+
+    const maxHeight = wordsH * HERO_SHARE;
+    let lastStep = -1;
+    const fitsAt = (step: number) => {
+      lastStep = step;
+      el.style.fontSize = `${baseScale * SHRINK_STEP ** step}em`;
+      return el.offsetHeight <= maxHeight && el.scrollWidth <= el.clientWidth + 1;
+    };
+    let best = 0;
+    if (!fitsAt(0)) {
       let low = 1;
       let high = MAX_SHRINKS - 1;
-      let best = MAX_SHRINKS;
+      best = MAX_SHRINKS;
       while (low <= high) {
         const mid = (low + high) >> 1;
         if (fitsAt(mid)) {
@@ -283,13 +412,26 @@ function Hero({
       if (lastStep !== best) {
         el.style.fontSize = `${baseScale * SHRINK_STEP ** best}em`;
       }
-    };
-    fit();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(fit);
-    observer.observe(room);
-    return () => observer.disconnect();
-  }, [text, size]);
+    }
+    cache.delete(cacheKey);
+    cache.set(cacheKey, best);
+    if (cache.size > FIT_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+  }, [
+    text,
+    hasSyllables,
+    isRtl,
+    isTextOnly,
+    place,
+    size,
+    roomResizeTick,
+    roomRef,
+    enclosingRoomRef,
+    fitCacheRef,
+    lastMeasuredRef,
+  ]);
 
   return (
     <LeaveInPlace isLeaving={!isPresent} elRef={boxRef}>
@@ -299,7 +441,13 @@ function Hero({
         className="w-full"
       >
         {line && isInstrumentalLine(line) ? (
-          <LyricsBreak startMs={startMs} endMs={endMs} isActive getPositionMs={getPositionMs} />
+          <LyricsBreak
+            startMs={startMs}
+            endMs={endMs}
+            isActive
+            isRunning={isRunning}
+            getPositionMs={getPositionMs}
+          />
         ) : (
           <p
             ref={textRef}
@@ -318,7 +466,11 @@ function Hero({
                 <SungText
                   syllables={line.syllables}
                   getPositionMs={getPositionMs}
+                  getRenderPositionMs={getRenderPositionMs}
                   isRtl={isRtl}
+                  isRunning={isRunning}
+                  playbackSpeed={playbackSpeed}
+                  clockKey={clockKey}
                 />
               </span>
             ) : (
@@ -377,6 +529,7 @@ function Disc({
   turn: number;
 }) {
   const stage = useMoodStage();
+  const pageHidden = useSyncExternalStore(watchVisibility, isPageHidden, () => false);
   const discPart = useMoodPart('disc');
   const spinPart = useMoodPart('spin');
   return (
@@ -410,7 +563,7 @@ function Disc({
             ref={spinPart}
             data-moves={stage?.movesAnyway || undefined}
             className="record-label lyrics-record-spin absolute inset-0 overflow-hidden rounded-full bg-[#17171c]"
-            style={{ animationPlayState: isSpinning ? 'running' : 'paused' }}
+            style={{ animationPlayState: isSpinning && !pageHidden ? 'running' : 'paused' }}
           >
             {face && <AvatarPicture name={face.name} imageUrl={face.imageUrl} onRecord />}
           </div>

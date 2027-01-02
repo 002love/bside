@@ -1,14 +1,12 @@
 import { memo, useState, type FormEvent, type RefObject } from 'react';
 import { Check } from 'lucide-react';
 import { SleepTimerIcon } from '@/components/playerIcons';
+import { SleepTimerRemaining } from '@/components/SleepTimerRemaining';
 import { PopoverSurface } from '@/components/ui/popover';
 import { Sheet } from '@/components/ui/Sheet';
 import { useIsPhone } from '@/hooks/useIsPhone';
 import type { UseSleepTimerResult } from '@/hooks/useSleepTimer';
-import {
-  SLEEP_TIMER_MAX_MINUTES,
-  formatSleepTimerRemaining,
-} from '@/lib/sleepTimerApi';
+import { SLEEP_TIMER_MAX_MINUTES } from '@/lib/sleepTimerApi';
 import { cn } from '@/lib/utils';
 
 const PRESET_MINUTES = [15, 30, 45, 60] as const;
@@ -28,20 +26,27 @@ export interface SleepTimerPopoverProps {
   accentColor: string;
 }
 
-export const SleepTimerPopover = memo(function SleepTimerPopover({
-  open,
+const SleepTimerPopoverBody = memo(function SleepTimerPopoverBody({
+  isPhone,
   onClose,
-  anchorRef,
-  sideOffset,
-  align = 'end',
   sleepTimer,
   hasTrack,
   accentColor,
-}: SleepTimerPopoverProps) {
-  const isPhone = useIsPhone();
-  const [customMinutes, setCustomMinutes] = useState('');
-  const [inputError, setInputError] = useState<string | null>(null);
-
+  customMinutes,
+  setCustomMinutes,
+  inputError,
+  setInputError,
+}: {
+  isPhone: boolean;
+  onClose: () => void;
+  sleepTimer: UseSleepTimerResult;
+  hasTrack: boolean;
+  accentColor: string;
+  customMinutes: string;
+  setCustomMinutes: (minutes: string) => void;
+  inputError: string | null;
+  setInputError: (error: string | null) => void;
+}) {
   const activeDurationMinutes =
     sleepTimer.active &&
     sleepTimer.mode === 'duration' &&
@@ -103,7 +108,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
 
   const errorText = inputError ?? sleepTimer.error?.message ?? null;
 
-  const content = (
+  return (
     <>
       {!isPhone && (
         <div className="px-4 pt-3.5 pb-1.5">
@@ -125,9 +130,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
                   )}
                   style={{ color: accentColor }}
                 >
-                  {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                    ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-                    : 'End of track'}
+                  <SleepTimerRemaining sleepTimer={sleepTimer} />
                 </div>
                 <div className="mt-0.5 truncate text-[12px] text-[var(--ink-secondary)]">
                   {sleepTimer.mode === 'end_of_track' && sleepTimer.state?.track_name
@@ -249,6 +252,35 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
       </div>
     </>
   );
+});
+
+export const SleepTimerPopover = memo(function SleepTimerPopover({
+  open,
+  onClose,
+  anchorRef,
+  sideOffset,
+  align = 'end',
+  sleepTimer,
+  hasTrack,
+  accentColor,
+}: SleepTimerPopoverProps) {
+  const isPhone = useIsPhone();
+  // Typed minutes are still there after closing and opening it again.
+  const [customMinutes, setCustomMinutes] = useState('');
+  const [inputError, setInputError] = useState<string | null>(null);
+  const body = open && (
+    <SleepTimerPopoverBody
+      isPhone={isPhone}
+      onClose={onClose}
+      sleepTimer={sleepTimer}
+      hasTrack={hasTrack}
+      accentColor={accentColor}
+      customMinutes={customMinutes}
+      setCustomMinutes={setCustomMinutes}
+      inputError={inputError}
+      setInputError={setInputError}
+    />
+  );
 
   if (isPhone) {
     return (
@@ -268,7 +300,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
           </div>
         }
       >
-        {content}
+        {body}
       </Sheet>
     );
   }
@@ -285,7 +317,7 @@ export const SleepTimerPopover = memo(function SleepTimerPopover({
       aria-label="Sleep timer"
       className="flex flex-col overflow-hidden"
     >
-      {open && content}
+      {body}
     </PopoverSurface>
   );
 });

@@ -4,7 +4,8 @@ import { LIST_ROW_CLASS, LoadError, SkeletonRows } from '@/components/friend/par
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import { ChangesList } from '@/components/friends/ChangesList';
 import { groupFollows } from '@/components/friends/follows';
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useAvatarMap, useLibraryRefreshTick } from '@/components/library/libraryContexts';
 import { Section } from '@/components/library/Section';
 import { lookupAvatar, UserAvatar } from '@/components/UserAvatar';
 import { buildApiUrl, isArrayOf } from '@/lib/pageRequests';
@@ -19,8 +20,9 @@ function isNetworkSummary(value: unknown): value is SocialNetworkSummary {
 
 /** What changed on the profiles of all friends, and who follows whom among them. */
 export function ActivityTab({ days }: { days: number | null }) {
-  const { selfUri, refreshTick, open } = useLibraryNav();
-  const { avatarMap } = useLibraryPeople();
+  const { selfUri, open } = useLibraryNav();
+  const refreshTick = useLibraryRefreshTick();
+  const avatarMap = useAvatarMap();
   const changes = useScopedResource({
     owner: 'circle',
     url: buildApiUrl('/api/changes', { days, limit: 200 }),

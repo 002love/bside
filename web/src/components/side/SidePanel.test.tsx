@@ -158,6 +158,8 @@ beforeEach(() => {
       if (init?.body) saved.push(JSON.parse(String(init.body)));
       return new Response(JSON.stringify({ saved: liked }));
     }
+    // Comes a moment later, or on a busy computer while a test still counts what is asked for.
+    if (url.pathname === '/api/library/held') return new Response(JSON.stringify({ held: [] }));
     asked.push(url);
     const offset = Number(url.searchParams.get('offset'));
     const limit = Number(url.searchParams.get('limit'));
@@ -850,6 +852,45 @@ describe('the history', () => {
     expect(play).toHaveBeenCalledWith({ track_uri: 'spotify:track:1' });
     await rightClick(button('Song 1'));
     expect(menu().slice(0, 2)).toEqual(['Play', 'Add to queue']);
+  });
+
+  it('asks once for all it missed while another tab was open, and for nothing if that is nothing', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await render('history');
+    await render('friends');
+    await render('history');
+    expect(asked).toHaveLength(1);
+
+    await render('friends', {}, 1);
+    history = [record(3, 0), ...history];
+    await render('friends', {}, 2);
+    expect(asked).toHaveLength(1);
+    await render('history', {}, 2);
+    expect(asked).toHaveLength(2);
+    expect(text()).toMatch(/^Song 3Artistnow/);
+  });
+
+  it('asks for what was played while the panel was closed', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await render('history');
+    await act(async () => root.render(null));
+    history = [record(3, 0), ...history];
+    await render('history', {}, 1);
+    expect(asked).toHaveLength(2);
+    expect(text()).toMatch(/^Song 3Artistnow/);
+  });
+
+  it('asks again if another tab was opened before the answer was there', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await render('history');
+    const answering = globalThis.fetch;
+    vi.stubGlobal('fetch', () => new Promise(() => {}));
+    await render('history', {}, 1);
+    await render('friends', {}, 1);
+    vi.stubGlobal('fetch', answering);
+    history = [record(3, 0), ...history];
+    await render('history', {}, 1);
+    expect(text()).toMatch(/^Song 3Artistnow/);
   });
 
   it('shows which songs are saved', async () => {

@@ -216,6 +216,7 @@ describe('PlayerProvider context split', () => {
   });
 
   it('knows where the song is even when the clock of the server is ahead', async () => {
+    vi.stubGlobal('location', { ...window.location, hostname: '192.168.1.4' });
     const ahead = 5_000;
     vi.mocked(fetch).mockImplementation(async (address) =>
       String(address) === '/api/player/clock'
@@ -773,5 +774,89 @@ describe('PlayerProvider context split', () => {
       source.emit('player', { ...initialSnap, active_device_id: 'speaker' });
     });
     expect(history.at(-1)).toEqual(['q1', 'q2', 'ctx1', 'q3']);
+  });
+
+  it('deduplicates startup REST GET when connecting SSE delivers init within 400ms and falls back otherwise', async () => {
+    class ConnectingEventSource extends EventTarget {
+      static CLOSED = 2;
+      static instances: ConnectingEventSource[] = [];
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        super();
+        ConnectingEventSource.instances.push(this);
+      }
+      emit(type: string, data: unknown) {
+        this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+      }
+      close() {
+        this.readyState = 2;
+      }
+    }
+
+    vi.stubGlobal('EventSource', ConnectingEventSource);
+    const fetchMock = vi.fn(async () => Response.json(PLAYING_SNAPSHOT));
+    vi.stubGlobal('fetch', fetchMock);
+
+    let player!: ReturnType<typeof usePlayerState>;
+    function Probe() {
+      player = usePlayerState();
+      return null;
+    }
+
+    // Case 1: SSE delivers initial player event within 400ms -> 0 REST GET /api/player calls!
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ fallbackPollMs: 5_000 }}>
+          <Probe />
+        </PlayerProvider>,
+      );
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const source = ConnectingEventSource.instances.at(-1)!;
+    await act(async () => {
+      source.readyState = 1;
+      source.onopen?.();
+      source.emit('player', PLAYING_SNAPSHOT);
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(player.track?.uri).toBe('spotify:track:123');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Case 2: Fallback polling pauses while document is hidden and resumes when visible.
+    const vis = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => {
+      source.onerror?.();
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vis.mockReturnValue('visible');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(fetchMock).toHaveBeenCalled();
+    vis.mockRestore();
+
+    // Case 3: When SSE never delivers within 400ms, watchdog triggers REST GET.
+    await act(async () => root.unmount());
+    fetchMock.mockClear();
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <PlayerProvider options={{ fallbackPollMs: 60_000 }}>
+          <Probe />
+        </PlayerProvider>,
+      );
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(450);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(player.track?.uri).toBe('spotify:track:123');
   });
 });

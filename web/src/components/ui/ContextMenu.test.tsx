@@ -12,9 +12,12 @@ import { clearSavedSongs } from '@/lib/savedSongs';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const playerHook = vi.fn(() => ({ track: null, play: vi.fn(), addToQueue: vi.fn() }));
+const listenAlongHook = vi.fn(() => ({ isFollowing: () => false, toggle: vi.fn() }));
+
 vi.mock('@/headless', () => ({
-  usePlayerState: () => ({ track: null, play: vi.fn(), addToQueue: vi.fn() }),
-  useListenAlongState: () => ({ isFollowing: () => false, toggle: vi.fn() }),
+  usePlayerState: () => playerHook(),
+  useListenAlongState: () => listenAlongHook(),
 }));
 
 const SONG = 'spotify:track:1';
@@ -63,6 +66,8 @@ const open = async (target: TrackContextMenuTarget) => {
 beforeEach(() => {
   clearResourceCache();
   clearSavedSongs();
+  playerHook.mockClear();
+  listenAlongHook.mockClear();
   sent = [];
   status = 200;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -157,5 +162,42 @@ describe('the menu of a song', () => {
     expect(sheet.querySelectorAll('[role="menuitem"]')).toHaveLength(7);
     await choose('Add to playlist');
     expect(box.querySelector('#picker')).not.toBeNull();
+  });
+
+  it('unmounts inner menu subscriptions on phones after the close exit animation completes', async () => {
+    vi.useFakeTimers();
+    try {
+      const phone = { matches: true, addEventListener: () => {}, removeEventListener: () => {} };
+      vi.stubGlobal('matchMedia', () => phone);
+      const song = { trackUri: SONG, trackName: 'Nights', artistNames: 'Frank Ocean', isSaved: false };
+      await open(song);
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+      await choose('Copy Spotify link');
+      // After exit completes, TrackContextMenu is unmounted and no longer subscribes on re-render.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      playerHook.mockClear();
+      listenAlongHook.mockClear();
+
+      await act(async () =>
+        root.render(
+          <LibraryProvider
+            nav={{ selfUri: null, refreshTick: 1, open: () => {}, showRebuilt: () => {} }}
+            people={{ liveFriends: [], friends: [], avatarMap: {} }}
+          >
+            <Row target={song} />
+            <Opened />
+            <ChangeNotice />
+          </LibraryProvider>,
+        ),
+      );
+
+      expect(playerHook).not.toHaveBeenCalled();
+      expect(listenAlongHook).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

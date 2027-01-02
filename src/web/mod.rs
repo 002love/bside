@@ -30,7 +30,8 @@ pub use router::{
     build_router_with_options,
 };
 pub use server::{
-    EmbeddedServerHandle, UiConfig, run_server, start_desktop_server, start_embedded_server,
+    EmbeddedServerHandle, UiConfig, run_server, start_desktop_server,
+    start_desktop_server_with_db, start_embedded_server,
 };
 
 // Reused by the synthetic `bside demo` backend, which drives the real hubs and router.

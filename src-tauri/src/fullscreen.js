@@ -3,9 +3,17 @@
   /** What the page has in fullscreen. */
   let element = null;
 
+  // macOS takes a fullscreen window back at every Escape that is left over. The page decides what
+  // Escape does: it may only close a menu over the player. So this one has to be asked last.
+  const keep = (event) => {
+    window.removeEventListener('keydown', keep);
+    if (element && event.key === 'Escape' && !event.isComposing) event.preventDefault();
+  };
+
   const show = (next) => {
     if (element === next) return;
     element = next;
+    if (element === null) window.removeEventListener('keydown', keep);
     document.dispatchEvent(new Event('fullscreenchange'));
   };
   // If it does not work out, the player is as large as the window, which is fine as well.
@@ -33,14 +41,10 @@
   // The window is on its way out of fullscreen, with the green button or a gesture for example.
   define(window, '__bsideLeftFullscreen', { value: () => show(null) });
 
-  // macOS takes a fullscreen window back at every Escape that is left over. The page decides what
-  // Escape does: it may only close a menu over the player. So this one has to be asked last.
-  const keep = (event) => {
-    if (element && event.key === 'Escape' && !event.isComposing) event.preventDefault();
-  };
   window.addEventListener(
     'keydown',
-    () => {
+    (event) => {
+      if (element === null || event.key !== 'Escape' || event.isComposing) return;
       window.removeEventListener('keydown', keep);
       window.addEventListener('keydown', keep);
     },

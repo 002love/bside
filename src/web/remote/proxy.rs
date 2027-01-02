@@ -576,9 +576,10 @@ pub fn build_proxy_router(
     soloist: Option<Arc<crate::soloist::SoloistManager>>,
     pictures: Arc<PictureStore>,
     db_path: std::path::PathBuf,
+    startup_db: Option<&crate::db::Database>,
     shutdown: watch::Receiver<bool>,
 ) -> Router {
-    let discord = crate::web::discord::remote_routes(db_path, proxy.clone(), shutdown);
+    let discord = crate::web::discord::remote_routes(db_path, startup_db, proxy.clone(), shutdown);
     Router::new()
         .nest("/api", app_routes().merge(discord).fallback(forward))
         .fallback(forward)

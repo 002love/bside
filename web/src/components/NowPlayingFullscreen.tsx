@@ -1,10 +1,20 @@
-import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { ChevronDown, Disc3, Headphones } from 'lucide-react';
-import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { LeaveInPlace } from '@/components/lyrics/LeaveInPlace';
+import { LiveLyricsView, LiveRecordLyrics } from '@/components/lyrics/LiveLyrics';
 import { MoodStage } from '@/components/lyrics/MoodStage';
-import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import type { NowPlayingSidePlace } from '@/components/side/NowPlayingSide';
 import { canOpenContext } from '@/components/side/playsFrom';
@@ -19,10 +29,9 @@ import {
   usePlayerState,
 } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
-import { useMoodPart } from '@/hooks/useMoodStage';
+import { useMoodPart, useMoodStage } from '@/hooks/useMoodStage';
 import { useRecentActivity } from '@/hooks/useRecentActivity';
 import { useRecordFace } from '@/hooks/useRecordFace';
-import { useReportedPosition } from '@/hooks/useSongClock';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -104,7 +113,7 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
   return (
     <AnimatePresence>
       {open && (
-        <MoodStage key="now-playing">
+        <MoodStage key="now-playing" layoutKey={`${side ?? ''}:${lyricsOpen}`}>
           <NowPlayingView
             onClose={onClose}
             avatarMap={avatarMap}
@@ -125,20 +134,15 @@ export const NowPlayingFullscreen = memo(function NowPlayingFullscreen({
 });
 
 const FullscreenProgressLine = memo(function FullscreenProgressLine({
-  chromeVisible,
   accentColor,
 }: {
-  chromeVisible: boolean;
   accentColor: string;
 }) {
   const { progress } = usePlayerProgress();
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        'absolute inset-x-0 bottom-0 z-10 h-[3px] overflow-hidden bg-white/[0.08] transition-opacity duration-500',
-        chromeVisible ? 'opacity-0' : 'opacity-100',
-      )}
+      className="absolute inset-x-0 bottom-0 z-10 h-[3px] overflow-hidden bg-white/[0.08] opacity-0 transition-opacity duration-500 group-data-[chrome-hidden]/fullscreen:opacity-100"
     >
       <div
         className="h-full w-full origin-left transition-[background-color] duration-700"
@@ -147,6 +151,104 @@ const FullscreenProgressLine = memo(function FullscreenProgressLine({
     </div>
   );
 });
+
+function ActiveChromeMonitor({
+  containerRef,
+  onChromeVisibleChange,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  onChromeVisibleChange?: (visible: boolean) => void;
+}) {
+  const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (el) {
+      if (recentlyActive) delete el.dataset.chromeHidden;
+      else el.dataset.chromeHidden = 'true';
+    }
+    onChromeVisibleChange?.(recentlyActive);
+  }, [recentlyActive, containerRef, onChromeVisibleChange]);
+  return null;
+}
+
+/**
+ * Isolates pointer/keyboard idle activity from `NowPlayingView` so chrome fade transitions
+ * toggle `data-chrome-hidden` on the root container without re-rendering the entire fullscreen tree.
+ */
+const ChromeActivityWatcher = memo(function ChromeActivityWatcher({
+  containerRef,
+  enabled,
+  onChromeVisibleChange,
+}: {
+  containerRef: RefObject<HTMLDivElement | null>;
+  enabled: boolean;
+  onChromeVisibleChange?: (visible: boolean) => void;
+}) {
+  useEffect(() => {
+    if (!enabled) {
+      const el = containerRef.current;
+      if (el) delete el.dataset.chromeHidden;
+      onChromeVisibleChange?.(true);
+    }
+  }, [enabled, containerRef, onChromeVisibleChange]);
+
+  // Leaving the view must never leave the player bar hidden.
+  useEffect(() => () => onChromeVisibleChange?.(true), [onChromeVisibleChange]);
+
+  if (!enabled) return null;
+  return (
+    <ActiveChromeMonitor
+      containerRef={containerRef}
+      onChromeVisibleChange={onChromeVisibleChange}
+    />
+  );
+});
+
+/** Direct child of `AnimatePresence` that pins its box in place while exiting without `<style>` injection. */
+function LeavingCover({ className, children }: { className: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const isPresent = useIsPresent();
+  return (
+    <LeaveInPlace isLeaving={!isPresent} elRef={ref} keepHeight>
+      <motion.div
+        ref={ref}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+        className={className}
+      >
+        {children}
+      </motion.div>
+    </LeaveInPlace>
+  );
+}
+
+/** Direct child of `AnimatePresence` that pins the exiting lyrics pane in place without `popLayout` style injection. */
+function LeavingLyricsSection({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const isPresent = useIsPresent();
+  return (
+    <LeaveInPlace isLeaving={!isPresent} elRef={ref} keepHeight>
+      <motion.section
+        ref={ref}
+        aria-label="Song lyrics"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: { duration: 0.35, delay: 0.2 } }}
+        exit={{ opacity: 0, transition: { duration: 0.12 } }}
+        className={className}
+      >
+        {children}
+      </motion.section>
+    </LeaveInPlace>
+  );
+}
 
 /**
  * Asks the browser for real fullscreen while the view is mounted (best effort: the overlay
@@ -217,13 +319,11 @@ function NowPlayingView({
   onOpenPlayerSettings,
 }: Omit<NowPlayingFullscreenProps, 'open'>) {
   const player = usePlayerState();
-  const reportedPosition = useReportedPosition();
   const listenAlong = useListenAlongState();
   const soloist = useSoloist();
   const offerBuiltInPlayer = canOfferBuiltInPlayer(soloist.status) && Boolean(onOpenPlayerSettings);
 
-  const track = player.track;
-  const activeDevice = player.activeDevice;
+  const { track, activeDevice, seek } = player;
   const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
   const hostPalette = useCoverAccent(
     listenAlong.target?.cover_url,
@@ -255,27 +355,20 @@ function NowPlayingView({
   );
   const handleSeekLyric = useCallback(
     (ms: number) => {
-      void player.seek(ms);
+      void seek(ms);
     },
-    [player.seek],
+    [seek],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<BackdropHandle>(null);
   const breathe = useCallback(() => backdropRef.current?.breathe(), []);
-  const recentlyActive = useRecentActivity(CHROME_IDLE_MS);
   const [autoHide] = useState(shouldAutoHide);
   const { openTrackMenu, contextMenu, isOpen: menuOpen } = useTrackContextMenu();
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
   useWakeLock(isActivelyPlaying);
   // Keep the controls up while paused, a popover or context menu is open; hide them during playback when idle.
-  const chromeVisible = !autoHide || recentlyActive || !isActivelyPlaying || keepChrome || menuOpen;
-
-  useEffect(() => {
-    onChromeVisibleChange?.(chromeVisible);
-  }, [chromeVisible, onChromeVisibleChange]);
-  // Leaving the view must never leave the player bar hidden.
-  useEffect(() => () => onChromeVisibleChange?.(true), [onChromeVisibleChange]);
+  const canAutoHideChrome = autoHide && isActivelyPlaying && !keepChrome && !menuOpen;
 
   const close = useCallback(() => onClose(), [onClose]);
   const { open } = useLibraryNav();
@@ -358,13 +451,25 @@ function NowPlayingView({
     : null;
 
   const face = useRecordFace(profile, avatarMap);
+  const stage = useMoodStage();
   const coverPart = useMoodPart('cover');
+  const recordSong = useMemo(
+    () =>
+      track
+        ? {
+            uri: track.uri,
+            name: track.name,
+            artists: track.all_artists,
+            coverUrl: track.cover_url,
+          }
+        : null,
+    [track],
+  );
   const view = {
     lyrics,
     loading: lyricsLoading,
     error: lyricsError,
     onRetry: retryLyrics,
-    ...reportedPosition,
     durationMs: player.durationMs,
     isActivelyPlaying,
     isBuffering: player.isBuffering,
@@ -384,7 +489,8 @@ function NowPlayingView({
         : builtInPlayerHint(soloist.status) ?? 'Open Spotify on any device';
 
   // While the controls show, the bar's strip already says who you listen along with.
-  const hostChipClass = cn('transition-opacity duration-500', chromeVisible && 'opacity-0');
+  const hostChipClass =
+    'opacity-0 transition-opacity duration-500 group-data-[chrome-hidden]/fullscreen:opacity-100';
 
   const hostChip = listenAlong.active && listenAlong.target && (
     <div
@@ -414,10 +520,8 @@ function NowPlayingView({
     </div>
   );
 
-  const chromeClass = cn(
-    'transition-opacity duration-500',
-    chromeVisible ? 'opacity-100' : 'pointer-events-none opacity-0',
-  );
+  const chromeClass =
+    'opacity-100 transition-opacity duration-500 group-data-[chrome-hidden]/fullscreen:pointer-events-none group-data-[chrome-hidden]/fullscreen:opacity-0';
 
   return (
     <motion.div
@@ -431,11 +535,14 @@ function NowPlayingView({
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.16, ease: 'easeOut' } }}
       transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
-      className={cn(
-        'lyrics-fullscreen edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none',
-        !chromeVisible && 'cursor-none',
-      )}
+      onAnimationComplete={() => stage?.invalidateLayout()}
+      className="group/fullscreen lyrics-fullscreen edge-x edge-b fixed inset-0 z-[45] flex flex-col overflow-hidden bg-[#09090b] text-white outline-none select-none data-[chrome-hidden]:cursor-none"
     >
+      <ChromeActivityWatcher
+        containerRef={containerRef}
+        enabled={canAutoHideChrome}
+        onChromeVisibleChange={onChromeVisibleChange}
+      />
       <CoverBackdrop
         ref={backdropRef}
         songUri={track?.uri}
@@ -445,21 +552,16 @@ function NowPlayingView({
       />
 
       <AnimatePresence>
-        {track && isRecord && (
+        {recordSong && isRecord && (
           <motion.section
             key="record"
             aria-label="Song lyrics"
             exit={{ opacity: 0, transition: { duration: 0.16 } }}
             className="absolute inset-0 [--lyrics-clear:env(safe-area-inset-left)]"
           >
-            <RecordLyrics
+            <LiveRecordLyrics
               {...view}
-              song={{
-                uri: track.uri,
-                name: track.name,
-                artists: track.all_artists,
-                coverUrl: track.cover_url,
-              }}
+              song={recordSong}
               face={face}
               color={palette.accent}
               isTextOnly={arrangement === 'text'}
@@ -468,7 +570,7 @@ function NowPlayingView({
               onSongContextMenu={handleTrackContextMenu}
             >
               {hostChip}
-            </RecordLyrics>
+            </LiveRecordLyrics>
           </motion.section>
         )}
       </AnimatePresence>
@@ -577,14 +679,10 @@ function NowPlayingView({
               transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
               className={cn('relative flex h-full min-h-0 w-full', STAGE_CLASS[arrangement])}
             >
-              <AnimatePresence mode="popLayout" initial={false}>
+              <AnimatePresence initial={false}>
                 {arrangement !== 'text' && (
-                  <motion.div
+                  <LeavingCover
                     key="cover"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                     className={
                       isSplit
                         ? 'flex shrink-0 gap-3 px-2 pt-1 text-left max-md:items-center md:w-[min(calc(var(--stage-w,100vw)*0.32),54vh)] md:flex-col md:gap-[2.6vh] md:p-0 md:short:w-[34vh] md:short:gap-2'
@@ -658,17 +756,13 @@ function NowPlayingView({
 
                       {hostChip}
                     </motion.div>
-                  </motion.div>
+                  </LeavingCover>
                 )}
 
                 {showLyricsPane && (
-                  <motion.section
+                  <LeavingLyricsSection
                     // Another size of text, so it does not move there but comes anew.
                     key={place}
-                    aria-label="Song lyrics"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1, transition: { duration: 0.35, delay: 0.2 } }}
-                    exit={{ opacity: 0, transition: { duration: 0.12 } }}
                     className={cn(
                       'flex min-h-0 min-w-0 flex-col',
                       // Outside the row, so that the cover leaving it does not change the size of the
@@ -678,8 +772,8 @@ function NowPlayingView({
                         : 'absolute inset-0 px-4 pt-2 pb-40 sm:px-8 sm:pb-24 lg:px-16 short:pt-0',
                     )}
                   >
-                    <LyricsView {...view} room={isSplit ? 'beside' : 'screen'} />
-                  </motion.section>
+                    <LiveLyricsView {...view} room={isSplit ? 'beside' : 'screen'} />
+                  </LeavingLyricsSection>
                 )}
               </AnimatePresence>
             </motion.div>
@@ -718,9 +812,7 @@ function NowPlayingView({
       </main>
 
       {/* Thin progress line that stays when the controls fade out */}
-      {track && (
-        <FullscreenProgressLine chromeVisible={chromeVisible} accentColor={palette.accent} />
-      )}
+      {track && <FullscreenProgressLine accentColor={palette.accent} />}
       {contextMenu}
     </motion.div>
   );

@@ -1,15 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { MotionConfig } from 'motion/react';
-import { LockScreen } from '@/components/password/LockScreen';
 import { PasswordContext } from '@/hooks/usePassword';
 import { askFirstLive } from '@/lib/firstLive';
+import { whenIdle } from '@/lib/idle';
 import { forgetKept, readKept, restoreKept } from '@/lib/keptAnswers';
+import { createPart } from '@/lib/part';
 import {
   fetchPasswordStatus,
   NO_PASSWORD,
   onLocked,
   type PasswordStatus,
 } from '@/lib/passwordApi';
+
+/** Most people never see it: they have no password, or entered it long ago. */
+const lockScreen = createPart(() =>
+  import('@/components/password/LockScreen').then((m) => m.LockScreen),
+);
 
 /** Longer than this nobody waits for a page that is drawn at once. */
 const BEGIN_WITHIN_MS = 80;
@@ -48,12 +62,19 @@ export function PasswordGate({ children }: { children: ReactNode }) {
     return onLocked(() => void refresh());
   }, [refresh]);
 
+  const isLocked = status !== null && !status.unlocked;
+  const LockScreen = lockScreen.use(isLocked);
+  const canLock = status?.enabled === true;
+  useEffect(() => {
+    if (canLock) return whenIdle(lockScreen.preload);
+  }, [canLock]);
+
   const password = useMemo(() => (status ? { status, refresh } : null), [status, refresh]);
   if (!password) return null;
-  if (!password.status.unlocked) {
+  if (isLocked) {
     return (
       <MotionConfig reducedMotion="user">
-        <LockScreen onUnlocked={refresh} />
+        {LockScreen && createElement(LockScreen, { onUnlocked: refresh })}
       </MotionConfig>
     );
   }

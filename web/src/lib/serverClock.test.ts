@@ -33,10 +33,19 @@ describe('clockAhead', () => {
 });
 
 describe('measureClockAhead', () => {
-  it('asks a few times, and only once if there is nobody to ask', async () => {
+  it('skips clock requests on loopback hosts and returns 0', async () => {
     const fetchMock = vi.fn(async () => Response.json({ now_ms: Date.now() + 3_000 }));
     vi.stubGlobal('fetch', fetchMock);
-    const ahead = await measureClockAhead();
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+      expect(await measureClockAhead(host)).toBe(0);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks a few times on remote hosts, and only once if there is nobody to ask', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ now_ms: Date.now() + 3_000 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const ahead = await measureClockAhead('192.168.1.4');
     expect(Math.abs(ahead! - 3_000)).toBeLessThan(200);
     expect(fetchMock.mock.calls.length).toBeGreaterThan(3);
 
@@ -46,7 +55,7 @@ describe('measureClockAhead', () => {
       vi.fn(async () => Promise.reject(new Error('offline'))),
     ]) {
       vi.stubGlobal('fetch', refuse);
-      expect(await measureClockAhead()).toBeNull();
+      expect(await measureClockAhead('bside.example.org')).toBeNull();
       expect(refuse).toHaveBeenCalledTimes(1);
     }
   });

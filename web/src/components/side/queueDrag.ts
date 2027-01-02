@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
-import { edgeSpeed } from '@/components/library/songDrag';
+import { edgeSpeed, scrollPage } from '@/components/library/songDrag';
 import type { QueuedSong } from '@/components/side/queueParts';
 
 /** A press that trembles is not a drag. */
@@ -170,12 +170,17 @@ export function useQueueDrag({ scrollerRef, songs, rowHeight, onMove }: Options)
       let drawnAt = 0;
       const scroller = latest.current.scrollerRef.current ?? document.documentElement;
 
-      const draw = () => {
+      const measure = () => ({
+        page: scroller.getBoundingClientRect(),
+        list: listRef.current?.getBoundingClientRect(),
+      });
+      /** With where things were, and how far the page was scrolled since. */
+      const draw = ({ page, list } = measure(), scrolled = 0) => {
         const { songs, rowHeight } = latest.current;
-        const page = scroller.getBoundingClientRect();
         const inPage = clamp(y, page.top, page.bottom);
-        const list = listRef.current?.getBoundingClientRect();
-        const gap = list ? clamp(Math.round((inPage - list.top) / rowHeight), 0, songs.length) : 0;
+        const gap = list
+          ? clamp(Math.round((inPage - list.top + scrolled) / rowHeight), 0, songs.length)
+          : 0;
         const isNear = x >= page.left - REACH && x <= page.right + REACH;
         target = isNear && list ? queueLanding(songs, song.key, gap) : null;
         if (lineRef.current) {
@@ -188,14 +193,15 @@ export function useQueueDrag({ scrollerRef, songs, rowHeight, onMove }: Options)
       };
 
       const step = (time: number) => {
-        const page = scroller.getBoundingClientRect();
+        // Everything is asked for before anything is moved.
+        const places = measure();
+        const { page } = places;
         const isNear = x >= page.left - REACH && x <= page.right + REACH;
         const speed = isNear ? edgeSpeed(y, page.top, page.bottom) : 0;
         const way = (speed * Math.min(40, drawnAt ? time - drawnAt : 16)) / 1000;
-        const before = scroller.scrollTop;
-        if (way !== 0) scroller.scrollTop += Math.sign(way) * Math.ceil(Math.abs(way));
-        const isScrolling = scroller.scrollTop !== before;
-        draw();
+        const scrolled = scrollPage(scroller, Math.sign(way) * Math.ceil(Math.abs(way)));
+        const isScrolling = scrolled !== 0;
+        draw(places, scrolled);
         drawnAt = isScrolling ? time : 0;
         frame = isScrolling ? requestAnimationFrame(step) : 0;
       };
@@ -272,7 +278,7 @@ export function useQueueDrag({ scrollerRef, songs, rowHeight, onMove }: Options)
         stop(true);
       };
 
-      drag.current = { stop, draw };
+      drag.current = { stop, draw: () => draw() };
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
       window.addEventListener('pointercancel', handleCancel);

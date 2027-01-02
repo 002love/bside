@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "bside"
-version = "0.65.0"
+version = "0.65.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "bside-desktop"
-version = "0.65.0"
+version = "0.65.1"
 dependencies = [
  "anyhow",
  "block2",
@@ -857,6 +857,7 @@ version = "0.4.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f938fc0d88fbe2c8d6f0e1ba96ba1165d89ff698e98468cd019d92cff2ecd367"
 dependencies = [
+ "brotli",
  "compression-core",
  "flate2",
  "memchr",

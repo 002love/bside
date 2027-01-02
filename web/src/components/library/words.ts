@@ -69,17 +69,24 @@ export function addedAgo(ms: number, now: number): string {
   return ago.format(-Math.floor(days / 365), 'year');
 }
 
+const releaseDayWithDay = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  timeZone: 'UTC',
+});
+const releaseDayMonthOnly = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'long',
+  timeZone: 'UTC',
+});
+
 /** `2001-03-12`, or as much of it as is known, in words. */
 export function releaseDay(date: string): string {
   const [year, month, day] = date.split('-').map(Number);
   if (!year) return '';
   if (!month) return String(year);
-  return new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: day ? 'numeric' : undefined,
-    timeZone: 'UTC',
-  }).format(Date.UTC(year, month - 1, day || 1));
+  return (day ? releaseDayWithDay : releaseDayMonthOnly).format(Date.UTC(year, month - 1, day || 1));
 }
 
 const WHAT = { artist: 'them', album: 'it', playlist: 'from it' } satisfies Record<
@@ -142,11 +149,21 @@ function emWidth(text: string): number {
 
 /** From here on a name stands on two lines instead of getting smaller still. */
 const LONGEST_LINE = 11;
+const NAME_WIDTH_CACHE_LIMIT = 500;
+const nameWidthCache = new Map<string, number>();
 
 /** How many `em` have to fit next to each other for a name to look right. */
 export function nameWidth(name: string): number {
+  const cached = nameWidthCache.get(name);
+  if (cached !== undefined) return cached;
   const whole = emWidth(name);
   const longestWord = Math.max(...name.split(/\s+/).map(emWidth));
   // Lines do not break in the middle, so one of the two is longer.
-  return Math.max(whole > LONGEST_LINE ? whole * 0.58 : whole, longestWord, 1);
+  const width = Math.max(whole > LONGEST_LINE ? whole * 0.58 : whole, longestWord, 1);
+  if (nameWidthCache.size >= NAME_WIDTH_CACHE_LIMIT) {
+    const oldest = nameWidthCache.keys().next().value;
+    if (oldest !== undefined) nameWidthCache.delete(oldest);
+  }
+  nameWidthCache.set(name, width);
+  return width;
 }

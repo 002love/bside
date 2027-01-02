@@ -52,6 +52,7 @@ jobs:
         run: |
           mkdir -p web/dist/p/assets
           echo '<html></html>' | tee web/dist/index.html > web/dist/p/guest.html
+          echo '<html>mini</html>' > web/dist/mini.html
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

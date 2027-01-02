@@ -190,6 +190,42 @@ describe('VirtualList', () => {
     expect(rows()).toEqual(['0@0', '1@1', '2@2']);
     expect(listHeight()).toBe(3 * ROW);
   });
+
+  it('resets the window to the top on resetKey change without tearing down listeners or observers', async () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      observe = observe;
+      disconnect = disconnect;
+    });
+    const add = vi.spyOn(scroller, 'addEventListener');
+    const itemsA = Array.from({ length: 2000 }, (_, i) => `a-${i}`);
+    const itemsB = Array.from({ length: 2000 }, (_, i) => `b-${i}`);
+
+    const renderList = (items: string[], resetKey: string) =>
+      act(async () =>
+        root.render(
+          <VirtualList
+            items={items}
+            rowHeight={ROW}
+            resetKey={resetKey}
+            getKey={(item) => item}
+            renderRow={(item, index) => <span>{`${item}@${index}`}</span>}
+          />,
+        ),
+      );
+
+    await renderList(itemsA, 'playlist-a');
+    await scrollTo(50_000);
+    expect(rows()).toContain('a-1000@1000');
+
+    scroller.scrollTop = 0;
+    await renderList(itemsB, 'playlist-b');
+    expect(rows()[0]).toBe('b-0@0');
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(add.mock.calls.filter(([name]) => name === 'scroll')).toHaveLength(1);
+  });
 });
 
 describe('virtualized library views', () => {

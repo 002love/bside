@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listenToServer } from '@/lib/appStream';
+import { INIT_REST_WATCHDOG_MS, isStreamConnecting, listenToServer } from '@/lib/appStream';
 import { wordsOf } from '@/lib/noAnswer';
 import {
   PartyApiError,
@@ -104,29 +104,75 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
     }
 
     let active = true;
+    let hasInitial = false;
+    let fallbackActive = false;
+    let initWatchdog: number | null = null;
     let pollTimer: number | null = null;
 
-    const clearPoll = () => {
+    const clearInitWatchdog = () => {
+      if (initWatchdog != null) {
+        window.clearTimeout(initWatchdog);
+        initWatchdog = null;
+      }
+    };
+
+    const stopPollTimer = () => {
       if (pollTimer != null) {
         window.clearInterval(pollTimer);
         pollTimer = null;
       }
     };
 
-    const startPoll = () => {
-      if (!active || pollTimer != null) return;
+    const startPollTimer = () => {
+      if (!active || !fallbackActive || pollTimer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       pollTimer = window.setInterval(() => {
-        if (active) void fetchState();
+        if (!active) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stopPollTimer();
+          return;
+        }
+        void fetchState();
       }, 6_000);
     };
 
-    void fetchState();
+    const clearPoll = () => {
+      fallbackActive = false;
+      stopPollTimer();
+    };
+
+    const startPoll = () => {
+      fallbackActive = true;
+      if (!hasInitial) {
+        clearInitWatchdog();
+        void fetchState().then((res) => {
+          if (res) hasInitial = true;
+        });
+      }
+      startPollTimer();
+    };
+
+    const handleVisibility = () => {
+      if (!active) return;
+      if (document.visibilityState === 'hidden') {
+        stopPollTimer();
+      } else if (fallbackActive) {
+        void fetchState();
+        startPollTimer();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
 
     const handleRaw = (raw: string) => {
       if (!active || !raw) return;
       try {
         const parsed: unknown = JSON.parse(raw);
         if (isPartyHostState(parsed)) {
+          hasInitial = true;
+          clearInitWatchdog();
           streamedRef.current += 1;
           commitState(parsed);
           setLoading(false);
@@ -142,9 +188,30 @@ export function usePartyHost(enabled = true): UsePartyHostResult {
       onLost: startPoll,
     });
 
+    if (!hasInitial) {
+      if (isStreamConnecting()) {
+        initWatchdog = window.setTimeout(() => {
+          initWatchdog = null;
+          if (active && !hasInitial) {
+            void fetchState().then((res) => {
+              if (res) hasInitial = true;
+            });
+          }
+        }, INIT_REST_WATCHDOG_MS);
+      } else if (!fallbackActive) {
+        void fetchState().then((res) => {
+          if (res) hasInitial = true;
+        });
+      }
+    }
+
     return () => {
       active = false;
+      clearInitWatchdog();
       clearPoll();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
       stopListening();
     };
   }, [enabled, fetchState, commitState]);

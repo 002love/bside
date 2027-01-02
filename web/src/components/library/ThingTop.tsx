@@ -1,12 +1,11 @@
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { PauseIcon, PlayIcon } from '@/components/playerIcons';
 import { KeepButton } from '@/components/library/KeepButton';
-import { useLibraryNav } from '@/components/library/LibraryNav';
-import type { Fan } from '@/components/library/peopleNow';
 import { RECORD, RECORD_LEFT, Sleeve, SLEEVE_WIDTH } from '@/components/library/Sleeve';
 import { useStage } from '@/components/library/stage';
 import { ThingMenu } from '@/components/library/ThingMenu';
-import { usePlay } from '@/components/library/usePlay';
+import { useFans, type Audience } from '@/components/library/useFans';
+import { usePlayActions, useThingStatus } from '@/components/library/usePlay';
 import type { Thing } from '@/components/library/useThingEntries';
 import { nameWidth } from '@/components/library/words';
 import { cn } from '@/lib/utils';
@@ -45,9 +44,8 @@ export interface ThingTopProps {
   thing: Thing;
   front: ReactNode;
   label: ReactNode;
-  fans: readonly Fan[];
-  rimLabel?: string;
-  showRimMore?: boolean;
+  /** Who sits on the rim of the record. */
+  faces?: ReactNode;
   line: ReactNode;
   /** Something of its own that leads further, between the line and the buttons. */
   lead?: ReactNode;
@@ -58,8 +56,12 @@ export interface ThingTopProps {
   isGlimpse?: boolean;
   /** At the right end, next to the buttons. */
   end?: ReactNode;
+  /** Who `people` is about. */
+  audience?: Audience | null;
   /** The friends who listen, next to the songs, or below the sleeve where that is large. */
   people?: ReactNode;
+  /** Takes the place of `people` while nobody listens. */
+  nobody?: ReactNode;
   /** Around the songs and people, where they are below the rest. */
   className?: string;
   /** The songs. */
@@ -68,34 +70,21 @@ export interface ThingTopProps {
 
 /** What a page is about: sleeve and record, its name, one line in plain words, playing it, its songs. */
 export function ThingTop(props: ThingTopProps) {
-  const { thing, front, label, fans, rimLabel, showRimMore, people, className, children } = props;
-  const { uri, name } = thing;
-  const { open } = useLibraryNav();
-  const { isPlaying, isFrom } = usePlay();
+  const { thing, front, label, faces, audience = null, people, nobody, className, children } = props;
   const isStage = useStage();
-  const isOn = isPlaying && isFrom(uri);
-  const sizes = { '--with-record': SLEEVE_WIDTH, '--em': nameWidth(name) } as CSSProperties;
-  const sleeve = (
-    <Sleeve
-      front={front}
-      label={label}
-      isTurning={isOn}
-      fans={fans}
-      rimLabel={rimLabel}
-      showMore={showRimMore}
-      onOpenFan={open}
-    />
-  );
+  const sizes = { '--with-record': SLEEVE_WIDTH, '--em': nameWidth(thing.name) } as CSSProperties;
+  const sleeve = <TurningSleeve uri={thing.uri} front={front} label={label} faces={faces} />;
+  const beside = { audience, people, nobody };
 
   if (isStage) {
     return (
       <div className={STAGE} style={sizes}>
         <Standing>
           {sleeve}
-          {people && <div className="mt-12 w-[var(--sleeve)]">{people}</div>}
+          <BelowSleeve {...beside} />
         </Standing>
         <div className={cn('@container min-w-0 pt-[22px]', STAGE_NAME)}>
-          <About {...props} isOn={isOn} />
+          <About {...props} />
           <div className="mt-6">{children}</div>
         </div>
       </div>
@@ -106,20 +95,56 @@ export function ThingTop(props: ThingTopProps) {
       <header className={HEADER} style={sizes}>
         {sleeve}
         <div className="w-full min-w-0 @min-[600px]/page:w-auto @min-[600px]/page:flex-1">
-          <About {...props} isOn={isOn} />
+          <About {...props} />
         </div>
       </header>
-      <div
-        className={cn(
-          'mt-7 grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-9',
-          people && children && '@min-[860px]/page:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]',
-          className,
-        )}
-      >
+      <SongsAndPeople {...beside} className={className}>
         {children}
-        {people}
-      </div>
+      </SongsAndPeople>
     </>
+  );
+}
+
+/** Asks for the player on its own, as the button below does: a new song leaves the page as it is. */
+function TurningSleeve({
+  uri,
+  ...sleeve
+}: Pick<ThingTopProps, 'front' | 'label' | 'faces'> & { uri: string }) {
+  return <Sleeve {...sleeve} isTurning={useThingStatus(uri) === 'playing'} />;
+}
+
+interface Beside {
+  audience: Audience | null;
+  people: ReactNode;
+  nobody: ReactNode;
+}
+
+/** Whether somebody listens changes the layout, and the songs in it stay as they are. */
+const usePeople = ({ audience, people, nobody }: Beside): ReactNode =>
+  useFans(audience).length > 0 ? people : nobody;
+
+function BelowSleeve(beside: Beside) {
+  const people = usePeople(beside);
+  return people && <div className="mt-12 w-[var(--sleeve)]">{people}</div>;
+}
+
+function SongsAndPeople({
+  className,
+  children,
+  ...beside
+}: Beside & { className?: string; children: ReactNode }) {
+  const people = usePeople(beside);
+  return (
+    <div
+      className={cn(
+        'mt-7 grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-9',
+        people && children && '@min-[860px]/page:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]',
+        className,
+      )}
+    >
+      {children}
+      {people}
+    </div>
   );
 }
 
@@ -157,12 +182,8 @@ function About({
   canPlay = true,
   isGlimpse = false,
   end,
-  isOn,
-}: ThingTopProps & { isOn: boolean }) {
+}: ThingTopProps) {
   const { uri, name } = thing;
-  const { canControl, isJamMember, isFrom, playThing } = usePlay();
-  const Icon = isOn ? PauseIcon : PlayIcon;
-  const playDisabled = (!canControl && !isFrom(uri)) || (isJamMember && uri === LIKED_SONGS_URI);
   // The plus and the menu would only say it wrong, or ask for all that is kept.
   const hasMenu = !isGlimpse || thing.playlist !== undefined || thing.isKept !== undefined;
   return (
@@ -184,24 +205,7 @@ function About({
       </p>
       {lead}
       <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
-        {canPlay && (
-          <button
-            type="button"
-            disabled={playDisabled}
-            title={
-              playDisabled
-                ? isJamMember && uri === LIKED_SONGS_URI
-                  ? 'Liked Songs can’t be played for a Jam'
-                  : 'Only the Jam host can change what plays'
-                : undefined
-            }
-            onClick={() => playThing(uri)}
-            className="tactile-press inline-flex h-10 min-w-[107px] cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 text-[14px] font-semibold text-black hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-          >
-            <Icon className="h-4 w-4" />
-            {isOn ? 'Pause' : 'Play'}
-          </button>
-        )}
+        {canPlay && <PlayButton uri={uri} />}
         {uri.startsWith('spotify:station:') ? (
           actions && <div className="flex h-11 items-center">{actions}</div>
         ) : (
@@ -217,6 +221,33 @@ function About({
         {end && <div className="ml-auto max-w-full min-w-0">{end}</div>}
       </div>
     </>
+  );
+}
+
+function PlayButton({ uri }: { uri: string }) {
+  const { canControl, isJamMember, playThing } = usePlayActions();
+  const status = useThingStatus(uri);
+  const isOn = status === 'playing';
+  const Icon = isOn ? PauseIcon : PlayIcon;
+  const isLikedInJam = isJamMember && uri === LIKED_SONGS_URI;
+  const isDisabled = (!canControl && status === 'none') || isLikedInJam;
+  return (
+    <button
+      type="button"
+      disabled={isDisabled}
+      title={
+        isDisabled
+          ? isLikedInJam
+            ? 'Liked Songs can’t be played for a Jam'
+            : 'Only the Jam host can change what plays'
+          : undefined
+      }
+      onClick={() => playThing(uri)}
+      className="tactile-press inline-flex h-10 min-w-[107px] cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 text-[14px] font-semibold text-black hover:bg-[var(--accent-cta-hover)] focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+    >
+      <Icon className="h-4 w-4" />
+      {isOn ? 'Pause' : 'Play'}
+    </button>
   );
 }
 

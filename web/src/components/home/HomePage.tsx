@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { LiveNoticeStrip } from '@/components/friends/LiveNoticeStrip';
 import { DiscoveryShelves } from '@/components/home/DiscoveryShelves';
 import { FriendsRow } from '@/components/home/FriendsRow';
@@ -11,10 +11,10 @@ import { EmptyTile } from '@/components/library/LibraryTiles';
 import { Section, TextButton } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { ThingArt } from '@/components/library/ThingArt';
-import { Tile, TileGrid } from '@/components/library/Tile';
+import { Tile } from '@/components/library/Tile';
 import { useAnswer } from '@/components/library/useAnswer';
 import { useLibrary, useSaved } from '@/components/library/useLibrary';
-import { usePlay } from '@/components/library/usePlay';
+import { useIsDjSpeaking, useThingStatus } from '@/components/library/usePlay';
 import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { PixelEq } from '@/components/PixelEq';
 import { useIsPhone } from '@/hooks/useIsPhone';
@@ -22,6 +22,7 @@ import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
 import { friendsSongsUrl, isSongList } from '@/lib/libraryApi';
 import { cn } from '@/lib/utils';
 import type { FriendSummary } from '@/types/api';
+import type { Song } from '@/types/library';
 
 /** More than fit into one row on any screen. */
 const MOST_THINGS = 16;
@@ -29,6 +30,9 @@ const ON_PHONES = 6;
 const SONGS = 10;
 const SOON = Array.from({ length: MOST_THINGS }, (_, index) => index);
 const itself = (index: number) => index;
+const renderSoon = () => <EmptyTile />;
+const uriOf = (thing: RecentThing) => thing.uri;
+const renderThing = (thing: RecentThing) => <Tile {...thing} />;
 
 export interface HomePageProps {
   live: UseLiveFeedResult;
@@ -39,7 +43,7 @@ export interface HomePageProps {
 }
 
 /** Music to go on with, friends playing now and new music to try. */
-export function HomePage({
+export const HomePage = memo(function HomePage({
   live,
   summaries,
   onOpenFriends,
@@ -78,9 +82,9 @@ export function HomePage({
       </div>
     </div>
   );
-}
+});
 
-function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
+const JumpBackIn = memo(function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   const { selfUri } = useLibraryNav();
   const isPhone = useIsPhone();
   const contexts = useOwnContexts();
@@ -111,22 +115,19 @@ function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
             : things.slice(0, ON_PHONES).map((thing) => <SmallThing key={thing.uri} {...thing} />)}
         </ul>
       ) : isLoading ? (
-        <LibraryGrid items={SOON} getKey={itself} renderTile={() => <EmptyTile />} rows={1} />
+        <LibraryGrid items={SOON} getKey={itself} renderTile={renderSoon} rows={1} />
       ) : (
-        <TileGrid rows={1}>
-          {things.map((thing) => (
-            <Tile key={thing.uri} {...thing} />
-          ))}
-        </TileGrid>
+        <LibraryGrid items={things} getKey={uriOf} renderTile={renderThing} rows={1} />
       )}
     </Section>
   );
-}
+});
 
 /** On a phone: as much as fits next to the friends, with just the name. */
-function SmallThing({ uri, kind, name, imageUrl, artists }: RecentThing) {
+const SmallThing = memo(function SmallThing({ uri, kind, name, imageUrl, artists }: RecentThing) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying, isDjSpeaking } = usePlay();
+  const isOn = useThingStatus(uri) === 'playing';
+  const isSpeaking = useIsDjSpeaking(kind === 'dj');
   return (
     <li className="min-w-0">
       <button
@@ -139,31 +140,34 @@ function SmallThing({ uri, kind, name, imageUrl, artists }: RecentThing) {
           kind={kind}
           imageUrl={imageUrl}
           isStill
-          speaking={kind === 'dj' && isDjSpeaking}
+          speaking={isSpeaking}
           className="h-14 w-14 rounded-none"
         />
         <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[17px] font-medium break-words text-white">
           {name}
         </span>
-        {isPlaying && isFrom(uri) && <PixelEq className="h-3 shrink-0" />}
+        {isOn && <PixelEq className="h-3 shrink-0" />}
       </button>
     </li>
   );
-}
+});
 
-function SongsOfTheWeek() {
-  const songs = useAnswer(friendsSongsUrl(SONGS), isSongList).data?.items ?? [];
-  if (songs.length === 0) return null;
-  const half = Math.ceil(songs.length / 2);
+const NO_SONGS: readonly Song[] = [];
+
+const SongsOfTheWeek = memo(function SongsOfTheWeek() {
+  const songs = useAnswer(friendsSongsUrl(SONGS), isSongList).data?.items ?? NO_SONGS;
   const isLong = songs.length >= 6;
+  const [left, right] = useMemo(() => {
+    const half = Math.ceil(songs.length / 2);
+    return isLong ? [songs.slice(0, half), songs.slice(half)] : [songs, NO_SONGS];
+  }, [songs, isLong]);
+  if (songs.length === 0) return null;
   return (
     <Section title="What friends play this week">
       <div className={cn('grid gap-x-10', isLong && '@4xl/page:grid-cols-2')}>
-        <SongList songs={isLong ? songs.slice(0, half) : songs} contextUri={null} layout="short" hasArtists />
-        {isLong && (
-          <SongList songs={songs.slice(half)} contextUri={null} layout="short" hasArtists />
-        )}
+        <SongList songs={left} contextUri={null} layout="short" hasArtists />
+        {isLong && <SongList songs={right} contextUri={null} layout="short" hasArtists />}
       </div>
     </Section>
   );
-}
+});

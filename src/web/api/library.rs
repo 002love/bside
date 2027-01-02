@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, Uri};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-use super::query::run_db_read;
+use super::query::{JsonResponse, cached_json_scoped, run_db_read};
 use crate::db::{FriendsSong, ListenedTo, Listener};
 use crate::library::LibraryView;
 use crate::library::model::{
@@ -256,31 +256,39 @@ pub(in crate::web) struct FriendsSongsQuery {
 /// What friends played in the last seven days and the account did not.
 pub(in crate::web) async fn api_friends_songs(
     State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<FriendsSongsQuery>,
-) -> Result<Json<Page<Song>>, Failed> {
+) -> JsonResponse {
     let limit = query.limit.unwrap_or(FRIENDS_SONGS).clamp(1, MAX_CARDS);
     let own_uri = resolve_own_user_uri(&state).await;
     let since_ms = Utc::now().timestamp_millis() - WEEK_MS;
     let library = state.library.clone();
-    let (songs, saved) = run_db_read(state.readers.clone(), move |db| {
-        let songs = db.query_friends_songs(since_ms, own_uri.as_deref(), limit)?;
-        let uris: Vec<String> = songs.iter().map(|song| song.uri.clone()).collect();
-        let saved = library.liked_among(db, &uris)?;
-        Ok((songs, saved))
-    })
-    .await?;
-    let items: Vec<Song> = songs
-        .into_iter()
-        .map(|song| {
-            let is_saved = saved.contains(&song.uri);
-            as_library_song(song, is_saved)
-        })
-        .collect();
-    Ok(Json(Page {
-        offset: 0,
-        total: items.len(),
-        items,
-    }))
+    let scope = own_uri.clone();
+    cached_json_scoped(
+        state.readers,
+        uri,
+        &headers,
+        scope.as_deref(),
+        move |db| {
+            let songs = db.query_friends_songs(since_ms, own_uri.as_deref(), limit)?;
+            let uris: Vec<String> = songs.iter().map(|song| song.uri.clone()).collect();
+            let saved = library.liked_among(db, &uris)?;
+            let items: Vec<Song> = songs
+                .into_iter()
+                .map(|song| {
+                    let is_saved = saved.contains(&song.uri);
+                    as_library_song(song, is_saved)
+                })
+                .collect();
+            Ok(Page {
+                offset: 0,
+                total: items.len(),
+                items,
+            })
+        },
+    )
+    .await
 }
 
 fn as_library_song(song: FriendsSong, is_saved: bool) -> Song {

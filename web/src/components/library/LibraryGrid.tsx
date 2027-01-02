@@ -1,4 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Key, type ReactNode } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Key,
+  type ReactNode,
+} from 'react';
 import { CAPTION, GAP_Y, gridRows, gridSize, type GridSize } from '@/components/library/LibraryRows';
 import { VirtualList } from '@/components/ui/VirtualList';
 
@@ -15,8 +24,7 @@ export interface LibraryGridProps<T> {
   rows?: number;
 }
 
-/** Tiles in rows, as many as fit into the place the grid has. Draws only the rows near the screen. */
-export function LibraryGrid<T>({ items, getKey, renderTile, lead, rows: most }: LibraryGridProps<T>) {
+function Grid<T>({ items, getKey, renderTile, lead, rows: most }: LibraryGridProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<GridSize | null>(null);
 
@@ -78,3 +86,9 @@ export function LibraryGrid<T>({ items, getKey, renderTile, lead, rows: most }: 
     </div>
   );
 }
+
+/**
+ * Tiles in rows, as many as fit into the place the grid has. Draws only the rows near the screen,
+ * and none of them again while it is given the same list and the same functions.
+ */
+export const LibraryGrid = memo(Grid) as typeof Grid;

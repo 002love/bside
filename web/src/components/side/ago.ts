@@ -25,14 +25,48 @@ export function agoText(ms: number, nowMs: number, isSentence = false): string {
 const listeners = new Set<() => void>();
 let timer: number | undefined;
 
+function stopTimer() {
+  if (timer !== undefined) {
+    window.clearInterval(timer);
+    timer = undefined;
+  }
+}
+
+function startTimer() {
+  if (timer !== undefined || listeners.size === 0) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  timer = window.setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      stopTimer();
+      return;
+    }
+    listeners.forEach((look) => look());
+  }, LOOK_MS);
+}
+
+function handleVisibility() {
+  if (document.visibilityState === 'hidden') {
+    stopTimer();
+  } else {
+    listeners.forEach((look) => look());
+    startTimer();
+  }
+}
+
 function subscribe(listener: () => void) {
+  const wasEmpty = listeners.size === 0;
   listeners.add(listener);
-  timer ??= window.setInterval(() => listeners.forEach((look) => look()), LOOK_MS);
+  if (wasEmpty && typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+  startTimer();
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
-    window.clearInterval(timer);
-    timer = undefined;
+    stopTimer();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
   };
 }
 

@@ -1,5 +1,4 @@
 import {
-  Activity,
   Suspense,
   lazy,
   startTransition,
@@ -33,10 +32,12 @@ import { LibraryProvider } from '@/components/library/LibraryNav';
 import { LIBRARY_FOLDER_PATH_KEY, LibrarySort } from '@/components/library/LibrarySort';
 import { startAnew } from '@/components/library/LibraryVisit';
 import { NowPlayingSide, SIDE_BESIDE_COVER } from '@/components/side/NowPlayingSide';
-import { SidePanel } from '@/components/side/SidePanel';
+import { LaterSidePanel } from '@/components/side/LaterSidePanel';
 import { CommandPalette } from '@/components/shell/CommandPalette';
 import { GoneStrip } from '@/components/shell/GoneStrip';
+import { KeptTab } from '@/components/shell/KeptTab';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
+import { loadLaterParts, sidePanel as sidePanelFile } from '@/components/shell/laterParts';
 import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { PagePlace } from '@/components/shell/PagePlace';
@@ -70,7 +71,7 @@ import {
   type LibraryKey,
   type NavKey,
 } from '@/hooks/useAppRouter';
-import { JamStateContext } from '@/hooks/jamContext';
+import { JamStateProvider } from '@/hooks/JamStateProvider';
 import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
 import { usePartyHost } from '@/hooks/usePartyHost';
@@ -79,8 +80,9 @@ import { useLookQuestion } from '@/hooks/useLookQuestion';
 import { useAutoWhatsNew } from '@/hooks/useAutoWhatsNew';
 import { usePublicDemo } from '@/hooks/usePublicDemo';
 import { SoloistProvider } from '@/hooks/useSoloist';
-import { useSidePanel } from '@/hooks/useSidePanel';
+import { useSidePanel, wasSidePanelOpen } from '@/hooks/useSidePanel';
 import { useStableOrder } from '@/hooks/useStableOrder';
+import { useSteady } from '@/hooks/useSteady';
 import { UpdatesProvider, useUpdates } from '@/hooks/useUpdates';
 import { compareVersions } from '@/lib/releaseNotes';
 import { useWarmPages } from '@/hooks/useWarmPages';
@@ -94,6 +96,7 @@ import {
   jamButtons,
   preferredJamProtocol,
 } from '@/lib/jamApi';
+import { whenIdle } from '@/lib/idle';
 import { isJamLink } from '@/lib/jamLink';
 import { libraryUri } from '@/lib/libraryApi';
 import { canOpenMini, isMini, openMini } from '@/lib/miniPlayer';
@@ -107,6 +110,7 @@ import { clearSongOrders } from '@/lib/songOrders';
 import { forgetKept, keepAnswersOf } from '@/lib/keptAnswers';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import { useServerGone } from '@/lib/serverReach';
+import { isSame } from '@/lib/steady';
 import {
   currentSettingsShortcutLabel,
   isEditableTarget,
@@ -277,6 +281,9 @@ function useMountedOnce(open: boolean): boolean {
   if (open && !mounted) setMounted(true);
   return mounted;
 }
+
+// A panel that was left open is in the first picture, so its file does not wait for the rest to be over.
+if (wasSidePanelOpen()) sidePanelFile.preload();
 
 const friendKey = (friend: LiveFriendItem) => friend.user_uri;
 const LIBRARY_KEYS: readonly NavKey[] = [
@@ -471,6 +478,7 @@ function AppShell() {
   const live = useLiveFeed({
     onHistoryAdded: handleHistoryAdded,
   });
+  const { pollNow } = live;
   const serverGone = useServerGone();
   const wasGone = useRef(false);
   useEffect(() => {
@@ -569,23 +577,10 @@ function AppShell() {
   useEffect(() => {
     if (!startSettled) return;
     const initialRoutes: readonly NavKey[] = ['profiles', 'library', 'playlist'];
-    let cancelled = false;
-    let idleId: number | undefined;
-    let timerId: number | undefined;
-    const schedule = () => {
-      if (cancelled) return;
+    return whenIdle(() => {
       for (const route of initialRoutes) preloadRoute(route);
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-      idleId = window.requestIdleCallback(schedule, { timeout: 2500 });
-    } else {
-      timerId = window.setTimeout(schedule, 2000);
-    }
-    return () => {
-      cancelled = true;
-      if (timerId !== undefined) window.clearTimeout(timerId);
-      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
-    };
+      loadLaterParts();
+    });
   }, [startSettled]);
 
   useAutoWhatsNew(canAskOnStart && !lookQuestionOpen, openWhatsNew);
@@ -647,9 +642,9 @@ function AppShell() {
     clearSongOrders();
     clearGlimpses();
     void forgetKept();
-    void live.pollNow();
+    void pollNow();
     setRefreshTick((t) => t + 1);
-  }, [live]);
+  }, [pollNow]);
 
   const handleSignedOut = useCallback(() => {
     autoPromptedAuthRef.current = true;
@@ -660,8 +655,8 @@ function AppShell() {
     clearSongOrders();
     clearGlimpses();
     void forgetKept();
-    void live.pollNow();
-  }, [live]);
+    void pollNow();
+  }, [pollNow]);
   const days: number | null = timeframe === 'all' ? null : Number(timeframe);
   const section = sectionOf(activeTab);
   const sectionKey = section?.key ?? null;
@@ -898,7 +893,6 @@ function AppShell() {
   }, []);
 
   // Silently fetch /api/friends on refreshTick without disruptive loading flashes or redundant re-renders
-  const lastFriendsJsonRef = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
 
@@ -908,11 +902,7 @@ function AppShell() {
         if (!active) return;
         if (Array.isArray(data)) {
           setFriendsLoaded(true);
-          const serialized = JSON.stringify(data);
-          if (serialized !== lastFriendsJsonRef.current) {
-            lastFriendsJsonRef.current = serialized;
-            setFriends(data as FriendSummary[]);
-          }
+          setFriends((prev) => (isSame(prev, data) ? prev : (data as FriendSummary[])));
         }
       })
       .catch(() => {
@@ -924,7 +914,7 @@ function AppShell() {
     };
   }, [refreshTick]);
 
-  const accountProfile = useMemo<AccountProfile | null>(() => {
+  const currentProfile = useMemo<AccountProfile | null>(() => {
     if (live.snapshot?.account_profile) {
       return live.snapshot.account_profile;
     }
@@ -955,6 +945,8 @@ function AppShell() {
     }
     return null;
   }, [live.snapshot, friends]);
+  // The songs of friends come with it, and it is the same nearly every time.
+  const accountProfile = useSteady(currentProfile);
 
   const selfLiveItem = useMemo(() => {
     if (!live.snapshot?.friends) return null;
@@ -1027,40 +1019,9 @@ function AppShell() {
     });
   }, [friends, live.snapshot, accountProfile, selfLiveItem]);
 
-  const avatarMapRef = useRef<{ fingerprint: string; map: AvatarMap }>({
-    fingerprint: '',
-    map: {},
-  });
-  const avatarMap = useMemo<AvatarMap>(() => {
-    const entries: [string, string, string | null, boolean][] = [];
-
-    for (const f of friends) {
-      entries.push([f.user_uri, f.user_name, f.image_url ?? null, Boolean(f.is_self)]);
-    }
-    if (live.snapshot) {
-      for (const lf of live.snapshot.friends) {
-        entries.push([lf.user_uri, lf.user_name, lf.user_image_url ?? null, Boolean(lf.is_self)]);
-      }
-    }
-    if (accountProfile) {
-      entries.push([
-        accountProfile.user_uri,
-        accountProfile.display_name || accountProfile.username,
-        accountProfile.image_url ?? null,
-        true,
-      ]);
-    }
-
-    const fingerprint = entries
-      .map(([uri, name, img, self]) => `${uri}\0${name}\0${img ?? ''}\0${self ? 1 : 0}`)
-      .join('\n');
-
-    if (fingerprint === avatarMapRef.current.fingerprint) {
-      return avatarMapRef.current.map;
-    }
-
+  const currentAvatars = useMemo<AvatarMap>(() => {
     const map: AvatarMap = {};
-    for (const [userUri, name, imageUrl, isSelf] of entries) {
+    const add = (userUri: string, name: string, imageUrl: string | null, isSelf: boolean) => {
       const existing = map[userUri];
       const entry = {
         user_uri: userUri,
@@ -1077,11 +1038,22 @@ function AppShell() {
           map[trimmed] = entry;
         }
       }
-    }
+    };
 
-    avatarMapRef.current = { fingerprint, map };
+    for (const f of friends) {
+      add(f.user_uri, f.user_name, f.image_url ?? null, Boolean(f.is_self));
+    }
+    for (const lf of live.snapshot?.friends ?? []) {
+      add(lf.user_uri, lf.user_name, lf.user_image_url ?? null, Boolean(lf.is_self));
+    }
+    if (accountProfile) {
+      const { user_uri, display_name, username, image_url } = accountProfile;
+      add(user_uri, display_name || username, image_url ?? null, true);
+    }
     return map;
   }, [friends, live.snapshot, accountProfile]);
+  /** Another one only when somebody has a new name or picture, and not with every song. */
+  const avatarMap = useSteady(currentAvatars);
 
   /** Wherever something is played from: its page, or what friends played from it if it has none. */
   const handleSelectPlaylist = useCallback(
@@ -1122,25 +1094,16 @@ function AppShell() {
   );
 
   const libraryNav = useMemo(
-    () => ({ selfUri, refreshTick, open: handleOpenUri, showRebuilt, leave: leaveThing }),
-    [selfUri, refreshTick, handleOpenUri, showRebuilt, leaveThing],
+    () => ({ selfUri, open: handleOpenUri, showRebuilt, leave: leaveThing }),
+    [selfUri, handleOpenUri, showRebuilt, leaveThing],
   );
 
-  const otherFriendsCacheRef = useRef<{ key: string; list: LiveFriendItem[] }>({
-    key: '',
-    list: [],
-  });
-  const otherFriends = useMemo(() => {
-    const filtered = (live.snapshot?.friends ?? []).filter(
-      (f) => !f.is_self && f.user_uri !== selfUri,
-    );
-    const key = JSON.stringify(filtered);
-    if (key === otherFriendsCacheRef.current.key) {
-      return otherFriendsCacheRef.current.list;
-    }
-    otherFriendsCacheRef.current = { key, list: filtered };
-    return filtered;
-  }, [live.snapshot, selfUri]);
+  const currentFriends = useMemo<LiveFriendItem[]>(
+    () => (live.snapshot?.friends ?? []).filter((f) => !f.is_self && f.user_uri !== selfUri),
+    [live.snapshot, selfUri],
+  );
+  // The own songs come with those of friends, and are none of their business.
+  const otherFriends = useSteady(currentFriends);
   const playingFriends = useMemo(() => otherFriends.filter((f) => f.playing), [otherFriends]);
   const liveFriends = useStableOrder(playingFriends, friendKey);
 
@@ -1156,13 +1119,9 @@ function AppShell() {
     summaries: friendsLoaded ? friends : null,
   });
 
-  const libraryPeople = useMemo(
-    () => selectedUsers.map((uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri),
-    [selectedUsers, friendOptions],
-  );
-  const statsPeople = useMemo(
-    () => statsUsers.map((uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri),
-    [statsUsers, friendOptions],
+  const filteredUsers = isGroupStats ? statsUsers : selectedUsers;
+  const filteredPeople = useSteady(
+    filteredUsers.map((uri) => friendOptions.find((f) => f.user_uri === uri)?.user_name ?? uri),
   );
 
   const partyActive = Boolean(partyHost.state?.active && !partyHost.state.is_jam);
@@ -1315,40 +1274,75 @@ function AppShell() {
     [timeframe, handleSetTimeframe],
   );
 
-  const leftSide = (layout: SidebarLayout) => (
-    <Sidebar
-      layout={layout}
-      activeTab={activeTab}
-      activeSection={onOwnProfile ? 'you' : sectionKey}
-      thingUri={thingUri}
-      liveCount={liveFriends.length}
-      party={party}
-      jamListeners={jamListeners}
-      settingsOpen={settingsOpen}
-      settingsShortcut={settingsShortcut}
-      openFolders={leftPanel.openFolders}
-      foot={sidebarFoot}
-      onSelectSection={handleSelectSection}
-      onNavigate={handleNavigateTab}
-      onPreloadSection={handlePreloadSection}
-      onPreloadTab={handlePreloadTab}
-      onOpenSettings={handleOpenSettings}
-      onShrink={leftPanel.shrink}
-      onExpand={leftPanel.expand}
-      onToggleFolder={leftPanel.toggleFolder}
-    />
+  const activeSidebarSection = onOwnProfile ? 'you' : sectionKey;
+  const sidebar = useCallback(
+    (layout: SidebarLayout) => (
+      <Sidebar
+        layout={layout}
+        activeTab={activeTab}
+        activeSection={activeSidebarSection}
+        thingUri={thingUri}
+        liveCount={liveFriends.length}
+        party={party}
+        jamListeners={jamListeners}
+        settingsOpen={settingsOpen}
+        settingsShortcut={settingsShortcut}
+        openFolders={leftPanel.openFolders}
+        foot={sidebarFoot}
+        onSelectSection={handleSelectSection}
+        onNavigate={handleNavigateTab}
+        onPreloadSection={handlePreloadSection}
+        onPreloadTab={handlePreloadTab}
+        onOpenSettings={handleOpenSettings}
+        onShrink={leftPanel.shrink}
+        onExpand={leftPanel.expand}
+        onToggleFolder={leftPanel.toggleFolder}
+      />
+    ),
+    [
+      activeTab,
+      activeSidebarSection,
+      thingUri,
+      liveFriends.length,
+      party,
+      jamListeners,
+      settingsOpen,
+      settingsShortcut,
+      leftPanel.openFolders,
+      sidebarFoot,
+      handleSelectSection,
+      handleNavigateTab,
+      handlePreloadSection,
+      handlePreloadTab,
+      handleOpenSettings,
+      leftPanel.shrink,
+      leftPanel.expand,
+      leftPanel.toggleFolder,
+    ],
+  );
+  // The frames and everything in them are drawn again only with another element, and a friend's next
+  // song or a look for news gives them none.
+  const leftLayout = isDesktop && (leftPanel.isStrip ? 'strip' : 'sidebar');
+  const leftSide = useMemo(() => leftLayout && sidebar(leftLayout), [leftLayout, sidebar]);
+  const leftOver = useMemo(
+    () => leftPanel.isOver && sidebar('sidebar'),
+    [leftPanel.isOver, sidebar],
   );
 
-  const rightSide = (
-    <SidePanel
-      tab={sidePanel.tab}
-      onTabChange={sidePanel.open}
-      onClose={sidePanel.close}
-      jam={jam}
-      party={partyActive ? partyHost.state : null}
-      onOpenParty={openParty}
-      onOpenJam={openJam}
-    />
+  const runningParty = partyActive ? partyHost.state : null;
+  const rightSide = useMemo(
+    () => (
+      <LaterSidePanel
+        tab={sidePanel.tab}
+        onTabChange={sidePanel.open}
+        onClose={sidePanel.close}
+        jam={jam}
+        party={runningParty}
+        onOpenParty={openParty}
+        onOpenJam={openJam}
+      />
+    ),
+    [sidePanel.tab, sidePanel.open, sidePanel.close, jam, runningParty, openParty, openJam],
   );
 
   const arrows = useMemo(
@@ -1369,52 +1363,95 @@ function AppShell() {
   const handleCloseOnboarding = useCallback(() => setOnboardingOpen(false), []);
   const handleCloseJamDoor = useCallback(() => closeJamDoor(), [closeJamDoor]);
   const handleCloseDownload = useCallback(() => setDownloadOpen(false), []);
-  const topRow = () => (
-    <TopRow
-      activeTab={activeTab}
-      activeSection={selectedSection}
-      party={party}
-      jamListeners={jamListeners}
-      arrows={arrows}
-      search={search}
-      settingsOpen={settingsOpen}
-      settingsShortcut={settingsShortcut}
-      updateNotice={
-        <UpdateNotice
-          layout="row"
-          onOpenAbout={handleOpenAboutSettings}
-          onOpenNotes={openWhatsNew}
-        />
-      }
-      account={accountBadge('row')}
-      onSelectSection={handleSelectSection}
-      onNavigate={handleNavigateTab}
-      onPreloadSection={handlePreloadSection}
-      onPreloadTab={handlePreloadTab}
-      onOpenSettings={handleOpenSettings}
-    />
+  const rowNotice = useMemo(
+    () => (
+      <UpdateNotice
+        layout="row"
+        onOpenAbout={handleOpenAboutSettings}
+        onOpenNotes={openWhatsNew}
+      />
+    ),
+    [handleOpenAboutSettings, openWhatsNew],
   );
-  const topBars = () => (
-    <>
-      {!isDesktop && (
-        <MobileTopBar
-          animated={liveFriends.length > 0}
-          updateNotice={mobileUpdateNotice}
-          isSearching={activeTab === 'search'}
-          onOpenHome={handleOpenHome}
-          onOpenSearch={goToSearchField}
-          onOpenSettings={handleOpenSettings}
-        />
-      )}
-      {(isDesktop ? !isRoom : activeTab === 'search') && <TopBar {...arrows} {...search} />}
-    </>
+  const rowAccount = useMemo(() => accountBadge('row'), [accountBadge]);
+  const topRow = useMemo(
+    () => (
+      <TopRow
+        activeTab={activeTab}
+        activeSection={selectedSection}
+        party={party}
+        jamListeners={jamListeners}
+        arrows={arrows}
+        search={search}
+        settingsOpen={settingsOpen}
+        settingsShortcut={settingsShortcut}
+        updateNotice={rowNotice}
+        account={rowAccount}
+        onSelectSection={handleSelectSection}
+        onNavigate={handleNavigateTab}
+        onPreloadSection={handlePreloadSection}
+        onPreloadTab={handlePreloadTab}
+        onOpenSettings={handleOpenSettings}
+      />
+    ),
+    [
+      activeTab,
+      selectedSection,
+      party,
+      jamListeners,
+      arrows,
+      search,
+      settingsOpen,
+      settingsShortcut,
+      rowNotice,
+      rowAccount,
+      handleSelectSection,
+      handleNavigateTab,
+      handlePreloadSection,
+      handlePreloadTab,
+      handleOpenSettings,
+    ],
+  );
+  const isSomebodyPlaying = liveFriends.length > 0;
+  const topBars = useMemo(
+    () => (
+      <>
+        {!isDesktop && (
+          <MobileTopBar
+            animated={isSomebodyPlaying}
+            updateNotice={mobileUpdateNotice}
+            isSearching={activeTab === 'search'}
+            onOpenHome={handleOpenHome}
+            onOpenSearch={goToSearchField}
+            onOpenSettings={handleOpenSettings}
+          />
+        )}
+        {(isDesktop ? !isRoom : activeTab === 'search') && <TopBar {...arrows} {...search} />}
+      </>
+    ),
+    [
+      isDesktop,
+      isSomebodyPlaying,
+      mobileUpdateNotice,
+      activeTab,
+      handleOpenHome,
+      goToSearchField,
+      handleOpenSettings,
+      isRoom,
+      arrows,
+      search,
+    ],
   );
 
-  const routeResetKey = `${activeTab}:${thingUri ?? ''}:${focusedFriendUri ?? ''}:${focusedContextUri ?? ''}`;
-  const page = (
-    <>
-      {/* The page of one friend is about them, like that of an artist. */}
-      {section && !personUri && !onOwnProfile && (
+  // Each part of the page on its own: what one of them shows leaves the others as they are, and all
+  // that are not shown are the same nothing every time.
+  const partyGuests = party?.guests ?? null;
+  const sectionBar = useMemo(
+    () =>
+      // The page of one friend is about them, like that of an artist.
+      section &&
+      !personUri &&
+      !onOwnProfile && (
         <SectionBar
           section={section}
           activeTab={activeTab}
@@ -1424,7 +1461,7 @@ function AppShell() {
         >
           {section.key === 'home' ? (
             <StartButtons
-              partyGuests={party?.guests ?? null}
+              partyGuests={partyGuests}
               jamListeners={jamListeners}
               jamProtocol={jamProtocol}
               onOpenJam={openJam}
@@ -1440,79 +1477,145 @@ function AppShell() {
               open={filtersOpen}
               timeframe={timeframe}
               besideTitle={isGroupStats}
-              people={isGroupStats ? statsPeople : libraryPeople}
+              people={filteredPeople}
               onToggle={handleToggleFilters}
               onReset={handleResetFilters}
             />
           ) : null}
         </SectionBar>
-      )}
+      ),
+    [
+      section,
+      personUri,
+      onOwnProfile,
+      activeTab,
+      handleNavigateTab,
+      handlePreloadTab,
+      focusedContextUri,
+      partyGuests,
+      jamListeners,
+      jamProtocol,
+      openJam,
+      openParty,
+      timeframe,
+      handleSetTimeframe,
+      hasFilterPopover,
+      filtersOpen,
+      isGroupStats,
+      filteredPeople,
+      handleToggleFilters,
+      handleResetFilters,
+    ],
+  );
 
-      {visitedTabs.has('playlists') && (
-        <Activity mode={activeTab === 'playlists' ? 'visible' : 'hidden'}>
-          <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
-            <ErrorBoundary variant="route" resetKey={focusedContextUri ?? 'playlists'}>
-              <Suspense fallback={ROUTE_FALLBACK}>
-                <PlaylistsTab
-                  selectedUsers={selectedUsers}
-                  days={days}
-                  refreshTick={refreshTick}
-                  liveSnapshot={live.snapshot}
-                  avatarMap={avatarMap}
-                  focusedContextUri={focusedContextUri}
-                  onClearFocusedContext={clearPlaylistContext}
-                  onSelectContextUri={handleSelectRebuilt}
-                  onOpenFriend={handleOpenFriend}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </div>
-        </Activity>
-      )}
+  const isOnPlaylists = activeTab === 'playlists';
+  const playlistsNow = useMemo(
+    () => (isOnPlaylists ? { refreshTick, liveSnapshot: live.snapshot, avatarMap } : null),
+    [isOnPlaylists, refreshTick, live.snapshot, avatarMap],
+  );
+  const hasPlaylists = visitedTabs.has('playlists');
+  const playlistsTab = useMemo(
+    () =>
+      hasPlaylists && (
+        <KeptTab now={playlistsNow}>
+          {(now) => (
+            <div className="flex min-h-0 flex-1 w-full flex-col overflow-hidden">
+              <ErrorBoundary variant="route" resetKey={focusedContextUri ?? 'playlists'}>
+                <Suspense fallback={ROUTE_FALLBACK}>
+                  <PlaylistsTab
+                    {...now}
+                    selectedUsers={selectedUsers}
+                    days={days}
+                    focusedContextUri={focusedContextUri}
+                    onClearFocusedContext={clearPlaylistContext}
+                    onSelectContextUri={handleSelectRebuilt}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          )}
+        </KeptTab>
+      ),
+    [
+      hasPlaylists,
+      playlistsNow,
+      focusedContextUri,
+      selectedUsers,
+      days,
+      clearPlaylistContext,
+      handleSelectRebuilt,
+      handleOpenFriend,
+    ],
+  );
 
-      {visitedTabs.has('history') && (
-        <Activity mode={activeTab === 'history' ? 'visible' : 'hidden'}>
-          <PagePlace stepKey={stepKey}>
-            <ErrorBoundary variant="route" resetKey="history">
-              <Suspense fallback={ROUTE_FALLBACK}>
-                <HistoryTab
-                  selectedUsers={selectedUsers}
-                  days={days}
-                  refreshTick={refreshTick}
-                  avatarMap={avatarMap}
-                  onSelectPlaylist={handleSelectPlaylist}
-                  onOpenFriend={handleOpenFriend}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </PagePlace>
-        </Activity>
-      )}
+  const isOnHistory = activeTab === 'history';
+  const historyNow = useMemo(
+    () => (isOnHistory ? { stepKey, refreshTick, avatarMap } : null),
+    [isOnHistory, stepKey, refreshTick, avatarMap],
+  );
+  const hasHistory = visitedTabs.has('history');
+  const historyTab = useMemo(
+    () =>
+      hasHistory && (
+        <KeptTab now={historyNow}>
+          {(now) => (
+            <PagePlace stepKey={now.stepKey}>
+              <ErrorBoundary variant="route" resetKey="history">
+                <Suspense fallback={ROUTE_FALLBACK}>
+                  <HistoryTab
+                    selectedUsers={selectedUsers}
+                    days={days}
+                    refreshTick={now.refreshTick}
+                    avatarMap={now.avatarMap}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            </PagePlace>
+          )}
+        </KeptTab>
+      ),
+    [hasHistory, historyNow, selectedUsers, days, handleSelectPlaylist, handleOpenFriend],
+  );
 
-      {visitedTabs.has('friend-stats') && (
-        <Activity mode={isGroupStats ? 'visible' : 'hidden'}>
-          <PagePlace stepKey={stepKey}>
-            <ErrorBoundary variant="route" resetKey="friend-stats">
-              <Suspense fallback={ROUTE_FALLBACK}>
-                <OverviewTab
-                  selectedUsers={statsUsers}
-                  days={days}
-                  refreshTick={refreshTick}
-                  avatarMap={avatarMap}
-                  onSelectPlaylist={handleSelectPlaylist}
-                  onOpenFriend={handleOpenFriend}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </PagePlace>
-        </Activity>
-      )}
+  const statsNow = useMemo(
+    () => (isGroupStats ? { stepKey, refreshTick, avatarMap } : null),
+    [isGroupStats, stepKey, refreshTick, avatarMap],
+  );
+  const hasStats = visitedTabs.has('friend-stats');
+  const statsTab = useMemo(
+    () =>
+      hasStats && (
+        <KeptTab now={statsNow}>
+          {(now) => (
+            <PagePlace stepKey={now.stepKey}>
+              <ErrorBoundary variant="route" resetKey="friend-stats">
+                <Suspense fallback={ROUTE_FALLBACK}>
+                  <OverviewTab
+                    selectedUsers={statsUsers}
+                    days={days}
+                    refreshTick={now.refreshTick}
+                    avatarMap={now.avatarMap}
+                    onSelectPlaylist={handleSelectPlaylist}
+                    onOpenFriend={handleOpenFriend}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            </PagePlace>
+          )}
+        </KeptTab>
+      ),
+    [hasStats, statsNow, statsUsers, days, handleSelectPlaylist, handleOpenFriend],
+  );
 
-      <ErrorBoundary variant="route" resetKey={routeResetKey}>
-      <Suspense fallback={ROUTE_FALLBACK}>
-      {isDjPage && <DjPage />}
-
-      {(isLibraryKey(activeTab) || activeTab === 'podcasts' || activeTab === 'search' || (thingUri !== null && !isDjPage)) && (
+  const libraryPage = useMemo(
+    () =>
+      (isLibraryKey(activeTab) ||
+        activeTab === 'podcasts' ||
+        activeTab === 'search' ||
+        (thingUri !== null && !isDjPage)) && (
         <PagePlace
           key={thingUri ?? (isLibraryKey(activeTab) ? 'library' : activeTab)}
           stepKey={stepKey}
@@ -1527,9 +1630,13 @@ function AppShell() {
           {activeTab === 'radio' && thingUri && <RadioPage uri={thingUri} />}
           {activeTab === 'playlist' && thingUri && <PlaylistPage uri={thingUri} />}
         </PagePlace>
-      )}
+      ),
+    [activeTab, thingUri, isDjPage, stepKey, shownSearch],
+  );
 
-      {activeTab === 'home' && (
+  const homePage = useMemo(
+    () =>
+      activeTab === 'home' && (
         <PagePlace stepKey={stepKey}>
           <HomePage
             live={live}
@@ -1539,9 +1646,22 @@ function AppShell() {
             onConnectSpotify={handleOpenConnectSpotify}
           />
         </PagePlace>
-      )}
+      ),
+    [
+      activeTab,
+      stepKey,
+      live,
+      friends,
+      handleOpenFriends,
+      handleOpenLibrary,
+      handleOpenConnectSpotify,
+    ],
+  );
 
-      {activeTab === 'profiles' && !focusedFriendUri && (
+  const friendsPage = useMemo(
+    () =>
+      activeTab === 'profiles' &&
+      !focusedFriendUri && (
         <PagePlace stepKey={stepKey}>
           <FriendsTab
             live={live}
@@ -1549,15 +1669,24 @@ function AppShell() {
             onConnectSpotify={handleOpenConnectSpotify}
           />
         </PagePlace>
-      )}
+      ),
+    [activeTab, focusedFriendUri, stepKey, live, friends, handleOpenConnectSpotify],
+  );
 
-      {activeTab === 'overlap' && (
+  const ownName =
+    friends.find((f) => f.is_self)?.user_name ||
+    accountProfile?.display_name ||
+    accountProfile?.username ||
+    '';
+  const overlapPage = useMemo(
+    () =>
+      activeTab === 'overlap' && (
         <PagePlace stepKey={stepKey}>
           <div className="@container/page">
             <div className="px-5 pb-12 @min-[600px]/page:px-8">
               <OverlapTab
                 key={selfUri}
-                personName={friends.find((f) => f.is_self)?.user_name || accountProfile?.display_name || accountProfile?.username || ''}
+                personName={ownName}
                 showFilters={filtersOpen}
                 onToggleFilters={handleToggleFilters}
                 days={days}
@@ -1566,31 +1695,43 @@ function AppShell() {
             </div>
           </div>
         </PagePlace>
-      )}
+      ),
+    [activeTab, stepKey, selfUri, ownName, filtersOpen, handleToggleFilters, days, refreshTick],
+  );
 
-      {activeTab === 'activity' && (
+  const activityPage = useMemo(
+    () =>
+      activeTab === 'activity' && (
         <PagePlace stepKey={stepKey}>
           <ActivityTab days={days} />
         </PagePlace>
-      )}
+      ),
+    [activeTab, stepKey, days],
+  );
 
-      {onOwnProfile && !personUri && (
-        <div className="flex flex-1 items-center justify-center">
-          {friendsLoaded && (
-            <button type="button" className="cursor-pointer rounded-full bg-white px-5 py-3 text-sm font-semibold text-black" onClick={handleOpenConnectSpotify}>
-              Connect Spotify
-            </button>
-          )}
-        </div>
-      )}
-      {personUri && (
+  const handleProfileTab = useCallback(
+    (tab: ProfileTab) => {
+      if (onOwnProfile) handleNavigateTab(tab);
+      else navigateFriend(personUri, tab);
+    },
+    [onOwnProfile, handleNavigateTab, navigateFriend, personUri],
+  );
+  const handleAllMatches = useCallback(() => handleNavigateTab('overlap'), [handleNavigateTab]);
+  const handleOpenTaste = useCallback(
+    (uri: string) => navigateFriend(uri, 'taste'),
+    [navigateFriend],
+  );
+  const personTab = profileTab ?? friendTab ?? 'overview';
+  const personPage = useMemo(
+    () =>
+      personUri && (
         <PagePlace key={personUri} stepKey={stepKey}>
           <PersonTab
             uri={personUri}
-            profileTab={profileTab ?? friendTab ?? 'overview'}
-            onProfileTabChange={onOwnProfile ? handleNavigateTab : (tab) => navigateFriend(personUri, tab)}
-            onAllMatches={() => handleNavigateTab('overlap')}
-            onOpenTaste={(uri) => navigateFriend(uri, 'taste')}
+            profileTab={personTab}
+            onProfileTabChange={handleProfileTab}
+            onAllMatches={handleAllMatches}
+            onOpenTaste={handleOpenTaste}
             days={days}
             timeControl={personTimeControl}
             refreshTick={refreshTick}
@@ -1602,9 +1743,29 @@ function AppShell() {
             onOpenHistory={handleOpenHistory}
           />
         </PagePlace>
-      )}
+      ),
+    [
+      personUri,
+      stepKey,
+      personTab,
+      handleProfileTab,
+      handleAllMatches,
+      handleOpenTaste,
+      days,
+      personTimeControl,
+      refreshTick,
+      avatarMap,
+      live.snapshot,
+      selfUri,
+      handleOpenFriend,
+      handleSelectPlaylist,
+      handleOpenHistory,
+    ],
+  );
 
-      {activeTab === 'party' && (
+  const partyPage = useMemo(
+    () =>
+      activeTab === 'party' && (
         /* Omit layout/paint containment here so PartyPresent's non-portaled fixed inset-0 overlay still covers the full viewport. */
         <PagePlace stepKey={stepKey} className="[contain:style]">
           <PageTransition className="w-full">
@@ -1616,9 +1777,20 @@ function AppShell() {
             />
           </PageTransition>
         </PagePlace>
-      )}
+      ),
+    [
+      activeTab,
+      stepKey,
+      partyHost,
+      returnHomeFromRoom,
+      handleOpenLinksSettings,
+      handleSetupPlayback,
+    ],
+  );
 
-      {activeTab === 'jam' && (
+  const jamPage = useMemo(
+    () =>
+      activeTab === 'jam' && (
         <PagePlace stepKey={stepKey}>
           <PageTransition className="w-full">
             <JamTab
@@ -1630,29 +1802,106 @@ function AppShell() {
             />
           </PageTransition>
         </PagePlace>
-      )}
-      </Suspense>
-      </ErrorBoundary>
-    </>
+      ),
+    [
+      activeTab,
+      stepKey,
+      jam,
+      returnHomeFromRoom,
+      visibleAccountProfile,
+      handleOpenJamLink,
+      handleSetupPlayback,
+    ],
   );
 
-  const cover = lyricsPageShown && (
-    <Suspense fallback={LYRICS_FALLBACK}>
-      <LyricsPage
-        onClose={closeLyricsPage}
-        profile={visibleAccountProfile}
-        avatarMap={avatarMap}
-        isCovered={nowPlayingOpen}
-        fadesIn={!nowPlayingCovers}
-        canMove={canMoveInSong}
-      />
-    </Suspense>
+  const routeResetKey = `${activeTab}:${thingUri ?? ''}:${focusedFriendUri ?? ''}:${focusedContextUri ?? ''}`;
+  const isNotConnected = onOwnProfile && !personUri;
+  const page = useMemo(
+    () => (
+      <>
+        {sectionBar}
+        {playlistsTab}
+        {historyTab}
+        {statsTab}
+        <ErrorBoundary variant="route" resetKey={routeResetKey}>
+          <Suspense fallback={ROUTE_FALLBACK}>
+            {isDjPage && <DjPage />}
+            {libraryPage}
+            {homePage}
+            {friendsPage}
+            {overlapPage}
+            {activityPage}
+            {isNotConnected && (
+              <div className="flex flex-1 items-center justify-center">
+                {friendsLoaded && (
+                  <button type="button" className="cursor-pointer rounded-full bg-white px-5 py-3 text-sm font-semibold text-black" onClick={handleOpenConnectSpotify}>
+                    Connect Spotify
+                  </button>
+                )}
+              </div>
+            )}
+            {personPage}
+            {partyPage}
+            {jamPage}
+          </Suspense>
+        </ErrorBoundary>
+      </>
+    ),
+    [
+      sectionBar,
+      playlistsTab,
+      historyTab,
+      statsTab,
+      routeResetKey,
+      isDjPage,
+      libraryPage,
+      homePage,
+      friendsPage,
+      overlapPage,
+      activityPage,
+      isNotConnected,
+      friendsLoaded,
+      handleOpenConnectSpotify,
+      personPage,
+      partyPage,
+      jamPage,
+    ],
+  );
+
+  const cover = useMemo(
+    () =>
+      lyricsPageShown && (
+        <Suspense fallback={LYRICS_FALLBACK}>
+          <LyricsPage
+            onClose={closeLyricsPage}
+            profile={visibleAccountProfile}
+            avatarMap={avatarMap}
+            isCovered={nowPlayingOpen}
+            fadesIn={!nowPlayingCovers}
+            canMove={canMoveInSong}
+          />
+        </Suspense>
+      ),
+    [
+      lyricsPageShown,
+      closeLyricsPage,
+      visibleAccountProfile,
+      avatarMap,
+      nowPlayingOpen,
+      nowPlayingCovers,
+      canMoveInSong,
+    ],
   );
 
   return (
     <MotionConfig reducedMotion="user">
-      <JamStateContext value={jam.isOn ? jam.state : null}>
-        <LibraryProvider nav={libraryNav} people={libraryPeopleNow}>
+      <JamStateProvider value={jam.isOn ? jam.state : null}>
+        <LibraryProvider
+          nav={libraryNav}
+          refreshTick={refreshTick}
+          people={libraryPeopleNow}
+          avatarMap={avatarMap}
+        >
         <TooltipProvider delayDuration={180}>
           <div
             inert={startScreenOpen || !startSettled}
@@ -1663,7 +1912,7 @@ function AppShell() {
             <div className="relative flex min-h-0 flex-1 flex-col">
               {isWide ? (
                 <WideFrame
-                  top={topRow()}
+                  top={topRow}
                   page={page}
                   isContainer={activeTab !== 'party'}
                   over={sidePanel.isOver && !nowPlayingOpen && rightSide}
@@ -1672,15 +1921,15 @@ function AppShell() {
                 />
               ) : (
                 <PanelFrame
-                  left={isDesktop && leftSide(leftPanel.isStrip ? 'strip' : 'sidebar')}
+                  left={leftSide}
                   isLeftStrip={leftPanel.isStrip}
                   onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
-                  leftOver={leftPanel.isOver && leftSide('sidebar')}
+                  leftOver={leftOver}
                   onCloseLeft={closeLeftOver}
                   right={sidePanel.isBeside && rightSide}
                   rightOver={sidePanel.isOver && !nowPlayingOpen && rightSide}
                   onCloseRight={closeRightOver}
-                  top={topBars()}
+                  top={topBars}
                   page={page}
                   isContainer={activeTab !== 'party'}
                   cover={cover}
@@ -1741,7 +1990,7 @@ function AppShell() {
                   timeframe={timeframe}
                   onTimeframeChange={handleSetTimeframe}
                   friends={friendOptions}
-                  selectedUsers={isGroupStats ? statsUsers : selectedUsers}
+                  selectedUsers={filteredUsers}
                   onSelectedUsersChange={setFilterUsers}
                 />
               </Suspense>
@@ -1887,7 +2136,7 @@ function AppShell() {
           )}
         </TooltipProvider>
       </LibraryProvider>
-      </JamStateContext>
+      </JamStateProvider>
     </MotionConfig>
   );
 }
@@ -1924,6 +2173,7 @@ export function App() {
   return (
     <PasswordGate>
       <PlaybackProvider>
+        {/* Only for a desktop app from before the page `/mini`, which opens `/` in this window too. */}
         {isMini() ? (
           <Suspense fallback={null}>
             <MiniPlayer />

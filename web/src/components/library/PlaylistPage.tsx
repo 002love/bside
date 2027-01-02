@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { BlendLine } from '@/components/library/blend/BlendLine';
+import { BlendRim } from '@/components/library/blend/BlendRim';
 import { BlendTaste } from '@/components/library/blend/BlendTaste';
 import { glimpsePlaylist } from '@/components/library/glimpse';
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
-import { FansSection, SongFansLine } from '@/components/library/FansSection';
-import { fansOf, type Fan } from '@/components/library/peopleNow';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useAvatarMap, useLiveFriendsIf } from '@/components/library/libraryContexts';
+import { SongFansLine } from '@/components/library/FansSection';
 import { MixButton } from '@/components/library/MixButton';
 import { PageLink } from '@/components/library/PageLink';
 import { Problem } from '@/components/library/Section';
@@ -15,6 +16,7 @@ import { SongOrderMenu } from '@/components/library/SongOrderMenu';
 import { findSongs, sortSongs, type SongOrder } from '@/components/library/songParts';
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
+import { PlayingNowLine, RimFans, ThingFans } from '@/components/library/ThingFans';
 import {
   EmptyArt,
   RowsSkeleton,
@@ -23,13 +25,13 @@ import {
   ThingTopSkeleton,
 } from '@/components/library/ThingTop';
 import { useAnswer } from '@/components/library/useAnswer';
-import { usePlay } from '@/components/library/usePlay';
+import type { Audience } from '@/components/library/useFans';
+import { usePlayActions } from '@/components/library/usePlay';
 import { useSmartOrder } from '@/components/library/useSmartOrder';
 import { useSongs } from '@/components/library/useSongs';
 import {
   addedAgo,
   playCount,
-  playingNow,
   songCount,
   totalLength,
 } from '@/components/library/words';
@@ -47,13 +49,14 @@ import { DEFAULT_STALE_TIME_MS, prefetchResource } from '@/lib/resourceCache';
 import { cn } from '@/lib/utils';
 import {
   LIKED_SONGS_URI,
+  type BlendPerson,
   type Collaborator,
   type PlaylistDetails,
   type Song,
 } from '@/types/library';
 
 const NO_SONGS: readonly (Song | null)[] = [];
-const NO_FANS: readonly Fan[] = [];
+const NO_PEOPLE: readonly BlendPerson[] = [];
 const NOTHING_FOUND = 'No song here is called like that.';
 
 /** The page of a playlist, and of Liked Songs. Scrolls inside the frame it is put into. */
@@ -64,7 +67,7 @@ export function PlaylistPage({ uri }: { uri: string }) {
   // What Spotify does not show can still be known from what friends played.
   const isHidden = error === 'not_found' && uri !== LIKED_SONGS_URI;
   const played = useAnswer(isHidden ? contextsUrl(null, null) : null, isContextList);
-  const { liveFriends } = useLibraryPeople();
+  const liveFriends = useLiveFriendsIf(isHidden);
   const isRebuilt =
     isHidden &&
     (played.data?.some((context) => context.context_uri === uri) ||
@@ -103,7 +106,7 @@ export function PlaylistPage({ uri }: { uri: string }) {
 /** `isGlimpse`: only what the library or the link here said is known so far. */
 function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimpse: boolean }) {
   const { selfUri, open } = useLibraryNav();
-  const { liveFriends, avatarMap } = useLibraryPeople();
+  const avatarMap = useAvatarMap();
   const isStage = useStage();
   const { uri, name, owner, people } = playlist;
   const isLiked = uri === LIKED_SONGS_URI;
@@ -113,13 +116,15 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
   const [typed, setTyped] = useState('');
-  const isFinding = typed.trim() !== '';
+  // Typing comes first. The songs, and everything said about them, follow when there is time.
+  const wanted = useDeferredValue(typed);
+  const isFinding = wanted.trim() !== '';
   const effectiveOrder: SongOrder =
     !isMixed && (order === 'tempo' || order === 'key') ? 'own' : order;
   if (effectiveOrder !== order) setOrder(effectiveOrder);
   // The page is there without it, and says more as soon as it comes.
   const { data: blend } = useAnswer(isBlend ? blendUrl(uri) : null, isBlendAnswer);
-  const { isFrom, isPlaying, playThing } = usePlay();
+  const { isFromNow, isPlayingNow, playThing } = usePlayActions();
   const [now] = useState(Date.now);
 
   const { isComplete, need, needAll } = list;
@@ -144,8 +149,8 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   );
   // What is there already shows at once, the rest as it comes.
   const songs = useMemo(
-    () => (ordered && isFinding ? findSongs(ordered, typed) : ordered),
-    [ordered, isFinding, typed],
+    () => (ordered && isFinding ? findSongs(ordered, wanted) : ordered),
+    [ordered, isFinding, wanted],
   );
   const hasTuning = useMemo(
     () => isMixed && (list.songs?.some((song) => song?.bpm || song?.key) ?? false),
@@ -153,27 +158,10 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   );
 
   // A blend is about the people in it. Friends who play it as well have nothing to do with it.
-  const fans = useMemo(
-    () =>
-      isBlend ? NO_FANS : fansOf({ kind: 'playlist', uri }, people.friends, liveFriends),
-    [isBlend, uri, people, liveFriends],
+  const audience = useMemo<Audience | null>(
+    () => (isBlend ? null : { thing: { kind: 'playlist', uri }, listeners: people.friends }),
+    [isBlend, uri, people],
   );
-  const rimPeople = useMemo<readonly Fan[]>(() => {
-    if (!isBlend) return fans;
-    return (blend?.people ?? []).map((person) => {
-      const live =
-        liveFriends.find((friend) => friend.user_uri === person.uri && friend.context_uri === uri) ??
-        null;
-      return {
-        uri: person.uri,
-        name: person.uri === selfUri ? 'you' : person.name,
-        imageUrl: person.image_url ?? avatarMap[person.uri]?.imageUrl ?? null,
-        plays: 0,
-        topSong: null,
-        live,
-      };
-    });
-  }, [isBlend, fans, blend, liveFriends, uri, selfUri, avatarMap]);
   const maker = owner ?? (selfUri && isLiked ? { uri: selfUri, name: '' } : null);
   const makerFace = maker ? avatarMap[maker.uri] : undefined;
   const collaborators = playlist.collaborators ?? [];
@@ -184,21 +172,21 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const facts = [total !== null && songCount(total), length > 0 && totalLength(length)];
   const isCounted = facts.some(Boolean);
   const afterMaker = isCounted ? ', ' : '. ';
-  const isPlayedNow = playingNow(
-    fans.filter((fan) => fan.live).map((fan) => fan.name),
-    'playlist',
-  );
   const updatedAt = isBlend ? list.songs?.[0]?.added_at_ms : null;
   const sentences = [
-    updatedAt && `Updated ${addedAgo(updatedAt, now)}.`,
+    updatedAt ? `Updated ${addedAgo(updatedAt, now)}.` : null,
     playlist.is_own && !playlist.is_public && !playlist.is_shared && 'Only you can see it.',
     playlist.is_shared &&
       (collaboratorCount > 1
         ? `${collaboratorCount} people add songs.`
         : 'Several people add songs.'),
-    isPlayedNow ??
-      (!playlist.is_own && !isBlend && people.own && `You have ${playCount(people.own.plays)} from it.`),
   ];
+  const ownPlays =
+    !playlist.is_own && !isBlend && people.own && `You have ${playCount(people.own.plays)} from it.`;
+  const playBlend = useCallback(() => {
+    // The same press on the page would pause it.
+    if (!isPlayingNow() || !isFromNow(uri)) playThing(uri);
+  }, [isPlayingNow, isFromNow, playThing, uri]);
 
   return (
     <ThingPage>
@@ -234,9 +222,13 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
             />
           )
         }
-        fans={rimPeople}
-        rimLabel={isBlend ? 'In this blend' : undefined}
-        showRimMore={isBlend}
+        faces={
+          audience ? (
+            <RimFans audience={audience} />
+          ) : (
+            <BlendRim uri={uri} people={blend?.people ?? NO_PEOPLE} />
+          )
+        }
         canPlay={total !== 0}
         isGlimpse={isGlimpse}
         line={
@@ -265,20 +257,10 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
               </>
             )}
             {isCounted && `${facts.filter(Boolean).join(', ')}. `}
-            {sentences.filter(Boolean).join(' ')}
+            <PlayingNowLine audience={audience} before={sentences} otherwise={ownPlays} />
           </>
         }
-        lead={
-          blend && (
-            <BlendTaste
-              blend={blend}
-              onPlay={() => {
-                // The same press on the page would pause it.
-                if (!isPlaying || !isFrom(uri)) playThing(uri);
-              }}
-            />
-          )
-        }
+        lead={blend && <BlendTaste blend={blend} onPlay={playBlend} />}
         end={
           total !== 0 && (
             <div className="group/end relative flex items-center gap-x-3">
@@ -318,15 +300,11 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
             </div>
           )
         }
-        people={
-          isStage &&
-          !isBlend &&
-          (fans.length > 0 ? (
-            <FansSection fans={fans} few={3} />
-          ) : (
-            // Friends who play the playlist itself would take its place.
-            !isGlimpse && <SongFansLine songs={list.songs ?? NO_SONGS} />
-          ))
+        audience={audience}
+        people={isStage && audience && <ThingFans audience={audience} few={3} />}
+        // Friends who play the playlist itself would take its place.
+        nobody={
+          isStage && audience && !isGlimpse && <SongFansLine songs={list.songs ?? NO_SONGS} />
         }
         className="mt-6"
       >

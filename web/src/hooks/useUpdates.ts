@@ -18,12 +18,53 @@ import {
   installUpdate,
   saveUpdateSettings,
 } from '@/lib/updatesApi';
-import type { ReleaseNote, UpdateSettingsPatch, UpdateStatus } from '@/types/updates';
+import type {
+  ReleaseNote,
+  UpdateInstallState,
+  UpdateSettingsPatch,
+  UpdateStatus,
+} from '@/types/updates';
 
 /** The server first looks 20 seconds after it started, so a fresh page asks again soon. */
 const EARLY_LOOKS_MS = [30_000, 90_000];
 const LOOK_AGAIN_MS = 30 * 60_000;
 const INSTALL_POLL_MS = 500;
+const FOCUS_COOLDOWN_MS = 60_000;
+
+function sameInstallState(a: UpdateInstallState, b: UpdateInstallState): boolean {
+  if (a === b) return true;
+  if (a.phase !== b.phase) return false;
+  if (a.phase === 'downloading' && b.phase === 'downloading') {
+    return a.progress === b.progress;
+  }
+  if (a.phase === 'failed' && b.phase === 'failed') {
+    return a.error === b.error;
+  }
+  return true;
+}
+
+function sameUpdateStatus(a: UpdateStatus | null, b: UpdateStatus): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  return (
+    a.current === b.current &&
+    a.latest === b.latest &&
+    a.available === b.available &&
+    a.dismissed === b.dismissed &&
+    a.notes_url === b.notes_url &&
+    a.checked_at_ms === b.checked_at_ms &&
+    a.check_enabled === b.check_enabled &&
+    a.check_locked === b.check_locked &&
+    a.method === b.method &&
+    a.command === b.command &&
+    a.updated_from === b.updated_from &&
+    a.updated_at_ms === b.updated_at_ms &&
+    a.has_unseen_notes === b.has_unseen_notes &&
+    a.auto_open_notes === b.auto_open_notes &&
+    a.seen_notes_version === b.seen_notes_version &&
+    sameInstallState(a.install, b.install)
+  );
+}
 
 export interface ReleaseNotesState {
   releases: readonly ReleaseNote[];
@@ -73,17 +114,20 @@ function useUpdatesCore(): UseUpdatesResult {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [notes, setNotes] = useState<ReleaseNotesState>(EMPTY_NOTES);
   const statusRef = useRef<UpdateStatus | null>(null);
+  const lastRefreshAtRef = useRef(-Infinity);
   const notesInflightRef = useRef<Promise<void> | null>(null);
   const notesSeqRef = useRef(0);
   const passiveFetchedForRef = useRef<string | null>(null);
 
   const apply = useCallback((next: UpdateStatus) => {
+    if (sameUpdateStatus(statusRef.current, next)) return;
     statusRef.current = next;
     setStatus(next);
   }, []);
 
   const refresh = useCallback(async () => {
     const before = statusRef.current;
+    lastRefreshAtRef.current = Date.now();
     try {
       const next = await fetchUpdateStatus();
       if (before && next.current !== before.current) {
@@ -106,12 +150,16 @@ function useUpdatesCore(): UseUpdatesResult {
   }, [apply]);
 
   // The desktop app can sit in the tray for days, and a new version can be installed from a
-  // terminal: look when someone comes back to the page.
+  // terminal: look when someone comes back to the page, bounded by a cooldown.
   useEffect(() => {
-    const look = () => void refresh();
-    look();
-    window.addEventListener('focus', look);
-    return () => window.removeEventListener('focus', look);
+    void refresh();
+    const onFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastRefreshAtRef.current < FOCUS_COOLDOWN_MS) return;
+      void refresh();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [refresh]);
 
   const phase = status?.install.phase;
@@ -122,18 +170,69 @@ function useUpdatesCore(): UseUpdatesResult {
     let active = true;
     let looks = 0;
     let timer: number | undefined;
-    const lookLater = () => {
-      const wait = isInstalling ? INSTALL_POLL_MS : (EARLY_LOOKS_MS[looks] ?? LOOK_AGAIN_MS);
-      looks += 1;
-      timer = window.setTimeout(async () => {
-        await refresh();
-        if (active) lookLater();
-      }, wait);
+    let polling = false;
+    const currentWait = () =>
+      isInstalling ? INSTALL_POLL_MS : (EARLY_LOOKS_MS[looks] ?? LOOK_AGAIN_MS);
+    let nextDueAt = Date.now() + currentWait();
+
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
     };
-    lookLater();
+
+    const isHidden = () => document.visibilityState === 'hidden';
+
+    const tick = async () => {
+      timer = undefined;
+      if (!active || isHidden()) return;
+      polling = true;
+      looks += 1;
+      try {
+        await refresh();
+      } finally {
+        polling = false;
+      }
+      if (!active) return;
+      nextDueAt = Date.now() + currentWait();
+      if (!isHidden()) {
+        schedule();
+      }
+    };
+
+    const schedule = () => {
+      clearTimer();
+      if (!active || isHidden()) return;
+      const wait = currentWait();
+      const now = Date.now();
+      const sinceRefresh = now - lastRefreshAtRef.current;
+      const remaining = Math.max(nextDueAt - now, sinceRefresh < wait ? wait - sinceRefresh : 0);
+      if (remaining <= 0) {
+        void tick();
+      } else {
+        timer = window.setTimeout(() => {
+          void tick();
+        }, remaining);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        clearTimer();
+      } else if (timer === undefined && !polling) {
+        schedule();
+      }
+    };
+
+    if (!isHidden()) {
+      schedule();
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isInstalling, checkEnabled, refresh]);
 

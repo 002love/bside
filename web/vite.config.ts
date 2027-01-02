@@ -3,6 +3,7 @@ import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { pruneOldAssets } from './vite.assets';
 
 /** Where bside runs, e.g. a demo on another port. */
 const API_TARGET = process.env.BSIDE_API ?? 'http://127.0.0.1:8787';
@@ -12,7 +13,7 @@ const { version: APP_VERSION } = JSON.parse(
 ) as { version: string };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), pruneOldAssets(__dirname)],
   define: {
     __APP_VERSION__: JSON.stringify(APP_VERSION),
   },
@@ -54,6 +55,8 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: false,
     rollupOptions: {
+      // The dashboard, and the window of the mini player with what both need in common files.
+      input: { index: 'index.html', mini: 'mini.html' },
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;

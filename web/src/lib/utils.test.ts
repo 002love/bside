@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describePeople,
   escapeCsvCell,
+  formatRelativeTime,
   isDjVoiceClip,
   isPersonalPrivateContext,
   matchesSelectedUsers,
@@ -68,5 +69,13 @@ describe('describePeople', () => {
     [['Anna', 'Boris', 'Clara'], '3 people'],
   ])('describes %j as %j', (names, expected) => {
     expect(describePeople(names)).toBe(expected);
+  });
+});
+
+describe('formatRelativeTime', () => {
+  it('formats old timestamps identically to Date#toLocaleDateString', () => {
+    const oldMs = new Date(2020, 4, 15, 12, 30, 0).getTime();
+    expect(formatRelativeTime(oldMs)).toBe(new Date(oldMs).toLocaleDateString());
+    expect(formatRelativeTime(null)).toBe('Never');
   });
 });

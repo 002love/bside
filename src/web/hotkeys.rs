@@ -185,6 +185,24 @@ impl Hotkeys {
     /// Loads saved bindings from SQLite and registers them with the OS.
     pub fn load(db_path: PathBuf, backend: Box<dyn GlobalShortcutBackend>) -> Self {
         let bindings = load_bindings(&db_path).unwrap_or_default();
+        Self::from_bindings(db_path, backend, bindings)
+    }
+
+    /// Loads saved bindings from an already-opened database handle and registers them with the OS.
+    pub fn load_from_db(
+        db: &Database,
+        db_path: PathBuf,
+        backend: Box<dyn GlobalShortcutBackend>,
+    ) -> Self {
+        let bindings = load_bindings_from_db(db).unwrap_or_default();
+        Self::from_bindings(db_path, backend, bindings)
+    }
+
+    fn from_bindings(
+        db_path: PathBuf,
+        backend: Box<dyn GlobalShortcutBackend>,
+        bindings: HotkeyBindings,
+    ) -> Self {
         let errors = backend.apply(&bindings);
         Self {
             db_path,
@@ -240,6 +258,10 @@ impl Hotkeys {
 
 fn load_bindings(db_path: &std::path::Path) -> Result<HotkeyBindings> {
     let db = Database::open(db_path)?;
+    load_bindings_from_db(&db)
+}
+
+fn load_bindings_from_db(db: &Database) -> Result<HotkeyBindings> {
     let stored: Option<HotkeyBindings> = db
         .get_setting_json(SETTINGS_KEY)
         .context("Failed to read global shortcuts")?;

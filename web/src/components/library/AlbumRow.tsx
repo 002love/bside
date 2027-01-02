@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Face } from '@/components/library/Faces';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
-import { playsFrom } from '@/components/library/peopleNow';
+import { LibraryGrid } from '@/components/library/LibraryGrid';
+import { whoPlaysAlbum } from '@/components/library/peopleNow';
 import { Problem, Section, TextButton } from '@/components/library/Section';
-import { Tile, TileGrid } from '@/components/library/Tile';
+import { Tile } from '@/components/library/Tile';
 import { useReleases } from '@/components/library/useReleases';
 import type { AlbumCard, ArtistCard, ListPart, ReleaseGroup } from '@/types/library';
 
@@ -34,11 +35,17 @@ function albumDetail(album: AlbumCard): string {
 }
 
 /** A friend who plays the album right now, on its cover. */
-function AlbumListener({ album, artistName }: { album: AlbumCard; artistName: string }) {
+const AlbumListener = memo(function AlbumListener({
+  album,
+  artistName,
+}: {
+  album: AlbumCard;
+  artistName: string;
+}) {
   const { open } = useLibraryNav();
-  const { liveFriends } = useLibraryPeople();
+  const people = useLibraryPeople();
   const artists = album.artists.length > 0 ? album.artists : [{ uri: '', name: artistName }];
-  const friend = liveFriends.find((live) => playsFrom(live, { ...album, kind: 'album', artists }));
+  const friend = whoPlaysAlbum({ uri: album.uri, name: album.name, artists }, people);
   if (!friend) return null;
   return (
     <span className="pointer-events-none absolute inset-x-0 top-0 aspect-square">
@@ -57,23 +64,44 @@ function AlbumListener({ album, artistName }: { album: AlbumCard; artistName: st
       </button>
     </span>
   );
-}
+});
 
-/** The tiles themselves and not a component around them: the grid counts its children. */
-function albumTiles(albums: readonly AlbumCard[], artistName: string) {
-  return albums.map((album) => (
-    <div key={album.uri} data-tile className="relative grid min-w-0">
-      <Tile
-        uri={album.uri}
-        kind="album"
-        name={album.name}
-        detail={albumDetail(album)}
-        imageUrl={album.cover_url}
-        artists={album.artists}
-      />
-      <AlbumListener album={album} artistName={artistName} />
-    </div>
-  ));
+const uriOf = (album: AlbumCard) => album.uri;
+
+/** Albums side by side, in one row unless it is opened. */
+function AlbumGrid({
+  albums,
+  artistName,
+  isOpen = false,
+}: {
+  albums: readonly AlbumCard[];
+  artistName: string;
+  isOpen?: boolean;
+}) {
+  const renderTile = useCallback(
+    (album: AlbumCard) => (
+      <div data-tile className="relative grid min-w-0">
+        <Tile
+          uri={album.uri}
+          kind="album"
+          name={album.name}
+          detail={albumDetail(album)}
+          imageUrl={album.cover_url}
+          artists={album.artists}
+        />
+        <AlbumListener album={album} artistName={artistName} />
+      </div>
+    ),
+    [artistName],
+  );
+  return (
+    <LibraryGrid
+      items={albums}
+      getKey={uriOf}
+      renderTile={renderTile}
+      rows={isOpen ? undefined : 1}
+    />
+  );
 }
 
 /** One row of what an artist released, which opens to all of it. */
@@ -106,9 +134,11 @@ export function ReleaseRow({
       }
     >
       <div ref={ref}>
-        <TileGrid rows={isOpen ? undefined : 1}>
-          {albumTiles(isOpen ? albums : first.items, artist.name)}
-        </TileGrid>
+        <AlbumGrid
+          albums={isOpen ? albums : first.items}
+          artistName={artist.name}
+          isOpen={isOpen}
+        />
       </div>
       {isOpen && error && <Problem error={error} thing="list" onRetry={retry} className="mt-6" />}
     </Section>
@@ -128,7 +158,7 @@ export function AlbumRow({
   if (albums.length === 0) return null;
   return (
     <Section title={title} className="mt-9">
-      <TileGrid rows={1}>{albumTiles(albums, artistName)}</TileGrid>
+      <AlbumGrid albums={albums} artistName={artistName} />
     </Section>
   );
 }

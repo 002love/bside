@@ -220,11 +220,360 @@ describe('RecordLyrics', () => {
       expect(fitted / 0.88).toBeGreaterThan(0.45);
       // Binary search instead of linear scan (step 7 would have taken 8 checks linearly).
       expect(heightReads).toBeLessThanOrEqual(5);
+
+      // Revisiting the exact same chorus line at the same container size hits the font-fit cache
+      // with zero additional layout measurements while applying the identical fitted fontSize.
+      const repeatedLyrics: TrackLyrics = {
+        ...LYRICS,
+        lines: [
+          { start_time_ms: 8_000, text: 'A long line that needs several shrink steps' },
+          { start_time_ms: 14_000, text: 'Short bridge' },
+          { start_time_ms: 20_000, text: 'A long line that needs several shrink steps' },
+        ],
+      };
+      await show(9_000, repeatedLyrics);
+      await show(15_000, repeatedLyrics);
+      heightReads = 0;
+      await show(21_000, repeatedLyrics);
+      expect(heightReads).toBe(0);
+      expect(parseFloat(container.querySelector<HTMLParagraphElement>('.lyrics-record-words p')!.style.fontSize)).toBe(
+        fitted,
+      );
     } finally {
       if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
       if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
       if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+    }
+  });
+
+  it('keeps a single lifted ResizeObserver across lyric line changes', async () => {
+    let createdObservers = 0;
+    const origResizeObserver = globalThis.ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor() {
+          createdObservers += 1;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      await show(9_000);
+      expect(createdObservers).toBe(1);
+      await show(13_000);
+      await show(41_000);
+      expect(createdObservers).toBe(1);
+    } finally {
+      if (origResizeObserver) vi.stubGlobal('ResizeObserver', origResizeObserver);
+      else vi.unstubAllGlobals();
+    }
+  });
+
+  it('recovers from 0x0 initial layout without caching MAX_SHRINKS and isolates cache by room size and place', async () => {
+    let wordsW = 0;
+    let wordsH = 0;
+    let roomW = 0;
+    let roomH = 0;
+    let fitThresholdEm = 0.65;
+    let heightReads = 0;
+    let resizeCb: ResizeObserverCallback | null = null;
+
+    const origResizeObserver = globalThis.ResizeObserver;
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          resizeCb = cb;
+        }
+        observe() {}
+        disconnect() {
+          resizeCb = null;
+        }
+      },
+    );
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('lyrics-record-words')) return wordsW;
+        if (this.classList.contains('lyrics-record-room')) return roomW;
+        return wordsW;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains('lyrics-record-words')) return wordsH;
+        if (this.classList.contains('lyrics-record-room')) return roomH;
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.tagName === 'P' && this.style.fontSize) {
+          heightReads += 1;
+          const em = parseFloat(this.style.fontSize);
+          return em <= fitThresholdEm ? 250 : 600;
+        }
+        return 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get: () => wordsW,
+    });
+
+    const oneLineLyrics: TrackLyrics = {
+      ...LYRICS,
+      lines: [{ start_time_ms: 8_000, text: 'A long hero line whose --hero depends on the room' }],
+    };
+    const renderWithPlace = async (place: string) => {
+      await act(async () =>
+        root.render(
+          <RecordLyrics
+            song={SONG}
+            face={{ name: 'Robin', imageUrl: null }}
+            progress={0.4}
+            color="rgb(1, 2, 3)"
+            lyrics={oneLineLyrics}
+            loading={false}
+            error={null}
+            onRetry={vi.fn()}
+            positionMs={9_000}
+            isActivelyPlaying={false}
+            isBuffering={false}
+            canSeek
+            onSeek={vi.fn()}
+            place={place}
+          />,
+        ),
+      );
+    };
+
+    try {
+      // 1. Mount while words box is unmeasured (0x0): skips shrink search & never caches MAX_SHRINKS.
+      await renderWithPlace('cover');
+      expect(heightReads).toBe(0);
+
+      // 2. Layout finishes to 484x576 inside 1280x800 room and ResizeObserver notifies: Hero fits cleanly.
+      wordsW = 484;
+      wordsH = 576;
+      roomW = 1280;
+      roomH = 800;
+      fitThresholdEm = 0.65;
+      await act(async () => resizeCb?.([], {} as ResizeObserver));
+      const p = () => container.querySelector<HTMLParagraphElement>('.lyrics-record-words p')!;
+      const fittedAt1280 = parseFloat(p().style.fontSize);
+      expect(heightReads).toBeGreaterThan(0);
+      expect(fittedAt1280).toBeLessThanOrEqual(0.65);
+      expect(fittedAt1280 / 0.88).toBeGreaterThan(0.65);
+
+      // 3. Same words box (484x576), DIFFERENT enclosing .lyrics-record-room (1440x900 -> larger --hero):
+      // must miss cache and re-measure to the tighter fit!
+      heightReads = 0;
+      roomW = 1440;
+      roomH = 900;
+      fitThresholdEm = 0.45;
+      await act(async () => resizeCb?.([], {} as ResizeObserver));
+      const fittedAt1440 = parseFloat(p().style.fontSize);
+      expect(heightReads).toBeGreaterThan(0);
+      expect(fittedAt1440).toBeLessThanOrEqual(0.45);
+      expect(fittedAt1440).toBeLessThan(fittedAt1280);
+
+      // 4. Same words box and room dimensions, DIFFERENT `place` ('split beside'): must miss cache and re-measure.
+      heightReads = 0;
+      fitThresholdEm = 0.35;
+      await renderWithPlace('split beside');
+      const fittedBeside = parseFloat(p().style.fontSize);
+      expect(heightReads).toBeGreaterThan(0);
+      expect(fittedBeside).toBeLessThanOrEqual(0.35);
+      expect(fittedBeside).toBeLessThan(fittedAt1440);
+    } finally {
+      if (origResizeObserver) vi.stubGlobal('ResizeObserver', origResizeObserver);
+      else vi.unstubAllGlobals();
+      if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
+    }
+  });
+
+  it('snaps straight to the live line when returning from scroll browsing after crossing a cue with no new server report', async () => {
+    vi.useFakeTimers();
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 1_200 });
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 400 });
+
+    // 3s spacing stays under LyricsView's 5s RETURN_AFTER_MS auto-return while crossing a cue during browsing.
+    const threeLines: TrackLyrics = {
+      track_uri: 'spotify:track:browse-resume',
+      sync_type: 'synced',
+      cached: false,
+      lines: [
+        { start_time_ms: 5_000, text: 'Line alpha' },
+        { start_time_ms: 8_000, text: 'Line beta' },
+        { start_time_ms: 11_000, text: 'Line gamma' },
+      ],
+    };
+
+    try {
+      const anchorAt = performance.now();
+      await act(async () =>
+        root.render(
+          <RecordLyrics
+            song={{ ...SONG, uri: threeLines.track_uri }}
+            face={{ name: 'Robin', imageUrl: null }}
+            progress={0.1}
+            color="rgb(1, 2, 3)"
+            lyrics={threeLines}
+            loading={false}
+            error={null}
+            onRetry={vi.fn()}
+            positionMs={6_000}
+            positionAt={anchorAt}
+            isActivelyPlaying
+            isBuffering={false}
+            canSeek
+            onSeek={vi.fn()}
+          />,
+        ),
+      );
+      expect(hero()).toBe('Line alpha');
+
+      // Advance +3s (to 9s) so RecordLyrics's own cue timer populates ticked -> Line beta.
+      await act(async () => vi.advanceTimersByTime(3_000));
+      expect(hero()).toContain('Line beta');
+
+      // Scroll to open full LyricsView (`showsText = true`, pausing RecordLyrics's own useSungLine).
+      await wheel();
+      expect(container.querySelector('.lyrics-scroll')).not.toBeNull();
+
+      // Advance +3s (to 12s -> Line gamma, still < 5s RETURN_AFTER_MS) with NO new server report.
+      await act(async () => vi.advanceTimersByTime(3_000));
+
+      // Click "Back to the song": RecordLyrics resumes (`showsText = false`) directly at Line gamma
+      // without ever mounting a stale Line beta <Hero> even for one commit.
+      const addedHeroTexts: string[] = [];
+      const collect = (records: MutationRecord[]) => {
+        for (const { addedNodes } of records) {
+          for (const node of addedNodes) {
+            if (!(node instanceof Element)) continue;
+            const p = node.matches('p[aria-live="off"]')
+              ? node
+              : node.querySelector('p[aria-live="off"]');
+            if (p?.textContent) addedHeroTexts.push(p.textContent);
+          }
+        }
+      };
+      const observer = new MutationObserver(collect);
+      observer.observe(container.querySelector('.lyrics-record-words')!, {
+        childList: true,
+        subtree: true,
+      });
+      const backBtn = [...container.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Back to the song'),
+      )!;
+      try {
+        await act(async () => backBtn.click());
+        collect(observer.takeRecords());
+      } finally {
+        observer.disconnect();
+      }
+      expect(addedHeroTexts).toEqual(['Line gamma']);
+    } finally {
+      if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight);
+      if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      vi.useRealTimers();
+    }
+  });
+
+  it('passes render-fresh clock to Hero SungText so paused seeks and mid-syllable resumes never read lagged refs', async () => {
+    vi.useFakeTimers();
+    const syllableLyrics: TrackLyrics = {
+      track_uri: 'spotify:track:record-syllables',
+      sync_type: 'synced',
+      cached: false,
+      lines: [
+        {
+          start_time_ms: 1_000,
+          text: 'Hello world',
+          syllables: [
+            { start_time_ms: 1_000, end_time_ms: 1_500, text: 'Hel' },
+            { start_time_ms: 1_500, end_time_ms: 2_000, text: 'lo ' },
+            { start_time_ms: 2_000, end_time_ms: 2_600, text: 'world' },
+          ],
+        },
+      ],
+    };
+
+    const nextFrames: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => nextFrames.push(frame));
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      nextFrames.length = 0;
+    });
+
+    const renderRecord = async (positionMs: number, positionAt: number, isActivelyPlaying: boolean) => {
+      await act(async () =>
+        root.render(
+          <RecordLyrics
+            song={{ ...SONG, uri: syllableLyrics.track_uri }}
+            face={{ name: 'Robin', imageUrl: null }}
+            progress={0.1}
+            color="rgb(1, 2, 3)"
+            lyrics={syllableLyrics}
+            loading={false}
+            error={null}
+            onRetry={vi.fn()}
+            positionMs={positionMs}
+            positionAt={positionAt}
+            isActivelyPlaying={isActivelyPlaying}
+            isBuffering={false}
+            canSeek
+            onSeek={vi.fn()}
+          />,
+        ),
+      );
+    };
+
+    const spans = () => [...container.querySelectorAll<HTMLSpanElement>('.lyrics-record-word > span')];
+    const places = () => spans().map((s) => s.style.backgroundPositionX);
+    const transitions = () => spans().map((s) => s.style.transition);
+
+    try {
+      const t0 = performance.now();
+      // Paused at 1_140 (+110 = 1_250 => 50% through "Hel" [1000, 1500]).
+      await renderRecord(1_140, t0, false);
+      expect(places()).toEqual(['50%', '100%', '100%']);
+
+      // Same-line seek while paused to 1_590 (+110 = 1_700 => 40% through "lo " [1500, 2000]).
+      await renderRecord(1_590, t0, false);
+      expect(places()).toEqual(['0%', '60%', '100%']);
+      expect(transitions()).toEqual(['', '', '']);
+
+      // Resume after +200ms elapsed from t0 with pos=1_390 -> live 1_590 (+110 = 1_700 => 40%, restMs=300ms).
+      await renderRecord(1_390, t0, false);
+      await act(async () => vi.advanceTimersByTime(200));
+      nextFrames.length = 0;
+      await renderRecord(1_390, t0, true);
+      expect(places()).toEqual(['0%', '60%', '100%']);
+      await act(async () => nextFrames.splice(0).forEach((frame) => frame(performance.now())));
+      expect(places()).toEqual(['0%', '0%', '100%']);
+      expect(transitions()[1]).toBe('background-position-x 300ms linear');
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', origRaf);
+      vi.stubGlobal('cancelAnimationFrame', origCancel);
+      vi.useRealTimers();
     }
   });
 });

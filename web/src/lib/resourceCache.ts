@@ -11,6 +11,12 @@ export type Validator<T> = (value: unknown) => value is T;
  */
 export const RESOURCE_CACHE_LIMIT = 200;
 
+/**
+ * Characters of all answers that are kept as text besides the data. The text tells that a refresh
+ * brought nothing new, and goes to the disk as it is. This is a third more than the disk takes.
+ */
+export const RESOURCE_TEXT_LIMIT = 8_000_000;
+
 /** Default freshness window for warm tab switches before revalidating in the background. */
 export const DEFAULT_STALE_TIME_MS = 20_000;
 
@@ -72,6 +78,7 @@ export interface KeptAnswer {
 const UNREAD = Symbol('unread');
 
 interface CacheEntry {
+  id: number;
   data: unknown;
   rawText?: string;
   storedAt: number;
@@ -93,6 +100,8 @@ const inflight = new Map<string, InflightEntry>();
 let generation = 0;
 /** Monotonic request counter so an older slow response never overwrites a newer cache entry. */
 let nextSeq = 0;
+/** Monotonic answer identity that stays the same when raw text is dropped or parsed lazily. */
+let nextAnswerId = 0;
 const listeners = new Set<() => void>();
 /** Addresses that keep what they have, whatever the server answers. */
 const held = new Set<string>();
@@ -119,14 +128,25 @@ function abortError(): Error {
   return err;
 }
 
+/** Without its text an answer is read anew with the next refresh, so the oldest ones lose it. */
+function trimTexts(): void {
+  let room = RESOURCE_TEXT_LIMIT;
+  for (const entry of [...cache.values()].reverse()) {
+    room -= entry.rawText?.length ?? 0;
+    if (room < 0 && entry.data !== UNREAD) entry.rawText = undefined;
+  }
+}
+
 function store(url: string, data: unknown, seq: number, rawText?: string): void {
   const existing = cache.get(url);
   if (existing && existing.seq > seq) return;
+  const id = existing && Object.is(existing.data, data) ? existing.id : (nextAnswerId += 1);
   cache.delete(url);
-  cache.set(url, { data, rawText, storedAt: Date.now(), seq });
+  cache.set(url, { id, data, rawText, storedAt: Date.now(), seq });
   if (cache.size > RESOURCE_CACHE_LIMIT) {
     cache.delete(cache.keys().next().value as string);
   }
+  trimTexts();
   notify();
 }
 
@@ -203,33 +223,36 @@ export function cachedResource<T>(url: string, isValid: Validator<T>): T | null 
 
 /**
  * Takes back what an earlier visit has kept, the oldest first. All of it is out of date, and nothing
- * takes the place of an answer that is already here.
+ * takes the place of an answer that is already here. Returns the ids of the answers taken back.
  */
-export function restoreAnswers(kept: readonly KeptAnswer[]): void {
+export function restoreAnswers(kept: readonly KeptAnswer[]): Map<string, number> {
+  const restoredIds = new Map<string, number>();
   const known = [...cache];
   const missing = kept.filter(({ url }) => !cache.has(url));
   const room = RESOURCE_CACHE_LIMIT - known.length;
-  if (missing.length === 0 || room <= 0) return;
+  if (missing.length === 0 || room <= 0) return restoredIds;
   // They go first, so they are also the first ones to make room.
   cache.clear();
   for (const { url, text } of missing.slice(-room)) {
-    cache.set(url, { data: UNREAD, rawText: text, storedAt: 0, seq: 0 });
+    const id = (nextAnswerId += 1);
+    cache.set(url, { id, data: UNREAD, rawText: text, storedAt: 0, seq: 0 });
+    restoredIds.set(url, id);
   }
   for (const [url, entry] of known) cache.set(url, entry);
   restored += 1;
   notify();
+  return restoredIds;
 }
 
 /** Another number means that there can be an answer now where there was none. */
 export const restoredTimes = (): number => restored;
 
 /** Everything that is known right now, the newest first. `text` is made only if it is asked for. */
-export function knownAnswers(): { url: string; data: unknown; text: () => string }[] {
+export function knownAnswers(): { url: string; id: number; text: () => string }[] {
   return [...cache]
-    .map(([url, { data, rawText }]) => ({
+    .map(([url, { id, data, rawText }]) => ({
       url,
-      // The text tells two answers apart, and a change made here has none.
-      data: rawText ?? data,
+      id,
       text: () => rawText ?? JSON.stringify(data),
     }))
     .reverse();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { albumDetail, playlistDetail } from '@/components/library/LibraryItems';
 import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryPeople } from '@/components/library/LibraryNav';
@@ -6,7 +6,7 @@ import { LibraryNotice } from '@/components/library/LibraryNotice';
 import { EmptyTile } from '@/components/library/LibraryTiles';
 import { recallVisit, rememberVisit } from '@/components/library/LibraryVisit';
 import { useMoreResults, useSearch, type ResultList, type SearchView } from '@/components/library/SearchAnswers';
-import { matchFriends } from '@/components/library/SearchFriends';
+import { matchFriends, type FriendMatch } from '@/components/library/SearchFriends';
 import {
   EmptyBest,
   EmptySongs,
@@ -66,6 +66,8 @@ function tileOf(card: Card): TileProps {
 const uriOf = (card: Card) => card.uri;
 const renderCard = (card: Card) => <Tile {...tileOf(card)} />;
 const itself = (index: number) => index;
+const renderSoon = () => <EmptyTile />;
+const renderRoundSoon = () => <EmptyTile isRound />;
 
 const isNothing = (results: SearchResults) =>
   results.top === null &&
@@ -89,10 +91,13 @@ function useView(text: string): [SearchView, (view: SearchView) => void] {
 export function SearchPage({ text }: { text: string }) {
   const [view, setView] = useView(text);
   const top = useRef<HTMLDivElement>(null);
-  const showAll = (next: SearchView) => {
-    setView(next);
-    top.current?.scrollIntoView({ block: 'start' });
-  };
+  const showAll = useCallback(
+    (next: SearchView) => {
+      setView(next);
+      top.current?.scrollIntoView({ block: 'start' });
+    },
+    [setView],
+  );
   return (
     <div ref={top} className="@container">
       <div className="px-6 pt-2 pb-10 @xl:px-8">
@@ -134,6 +139,55 @@ function Views({ view, onChange }: { view: SearchView; onChange: (view: SearchVi
   );
 }
 
+/** Friends who are called like that. Draws again with every song a friend starts. */
+function useFoundFriends(text: string): readonly FriendMatch[] {
+  const { friends, avatarMap } = useLibraryPeople();
+  return useMemo(() => matchFriends(text, friends, avatarMap), [text, friends, avatarMap]);
+}
+
+function AllFriends({ text }: { text: string }) {
+  const people = useFoundFriends(text);
+  if (people.length > 0) return <SearchPeople people={people} />;
+  return text !== '' && <LibraryNotice>None of your friends is called “{text}”.</LibraryNotice>;
+}
+
+/** Above everything else if a name starts with what was typed, and otherwise below it. */
+function FriendsFound({
+  text,
+  at,
+  onShowAll,
+}: {
+  text: string;
+  at: 'top' | 'end';
+  onShowAll: (view: SearchView) => void;
+}) {
+  const people = useFoundFriends(text);
+  const isFirst = people[0]?.isStart ?? false;
+  if (people.length === 0 || isFirst !== (at === 'top')) return null;
+  return (
+    <SearchSection
+      title="Friends"
+      onShowAll={people.length > FIRST_FRIENDS && (() => onShowAll('friends'))}
+    >
+      <SearchPeople people={people.slice(0, FIRST_FRIENDS)} />
+    </SearchSection>
+  );
+}
+
+/** Says that nothing was found, unless it was a friend. */
+function NothingButFriends({
+  typed,
+  text,
+  isCurrent,
+}: {
+  typed: string;
+  text: string;
+  isCurrent: boolean;
+}) {
+  const people = useFoundFriends(typed);
+  return !(isCurrent && people.length > 0) && <Nothing text={text} />;
+}
+
 function Found({
   typed,
   view,
@@ -143,14 +197,9 @@ function Found({
   view: SearchView;
   onShowAll: (view: SearchView) => void;
 }) {
-  const { friends, avatarMap } = useLibraryPeople();
   const { text, results, resultsText, isCurrent, error, retryAfterSecs, retry } = useSearch(
     typed,
     view,
-  );
-  const people = useMemo(
-    () => (view === 'all' || view === 'friends' ? matchFriends(text, friends, avatarMap) : []),
-    [view, text, friends, avatarMap],
   );
 
   // Only ask the dedicated podcast search endpoint on the Podcasts tab.
@@ -165,10 +214,7 @@ function Found({
   const foundPodcasts =
     allPodcasts !== undefined &&
     (allPodcasts.shows.length > 0 || allPodcasts.episodes.length > 0);
-  if (view === 'friends') {
-    if (people.length > 0) return <SearchPeople people={people} />;
-    return text !== '' && <LibraryNotice>None of your friends is called “{text}”.</LibraryNotice>;
-  }
+  if (view === 'friends') return <AllFriends text={text} />;
 
   if (view !== 'all') {
     if (error !== null) {
@@ -186,18 +232,9 @@ function Found({
     );
   }
 
-  const friendsFirst = people[0]?.isStart ?? false;
-  const friendsHere = people.length > 0 && (
-    <SearchSection
-      title="Friends"
-      onShowAll={people.length > FIRST_FRIENDS && (() => onShowAll('friends'))}
-    >
-      <SearchPeople people={people.slice(0, FIRST_FRIENDS)} />
-    </SearchSection>
-  );
   return (
     <div className="flex flex-col gap-8">
-      {friendsFirst && friendsHere}
+      <FriendsFound text={text} at="top" onShowAll={onShowAll} />
       {error !== null ? (
         <LibraryNotice error={error} retryAfterSecs={retryAfterSecs} onRetry={retry} />
       ) : results === null ? (
@@ -205,14 +242,14 @@ function Found({
       ) : !isNothing(results) ? (
         <Overview results={results} onShowAll={onShowAll} />
       ) : (
-        !(isCurrent && friendsHere) && <Nothing text={resultsText} />
+        <NothingButFriends typed={text} text={resultsText} isCurrent={isCurrent} />
       )}
       {error === null && foundPodcasts && (
         <SearchSection title="Podcasts" onShowAll={() => onShowAll('podcasts')}>
           <PodcastResults page={allPodcasts} text={resultsText} preview />
         </SearchSection>
       )}
-      {!friendsFirst && friendsHere}
+      <FriendsFound text={text} at="end" onShowAll={onShowAll} />
     </div>
   );
 }
@@ -222,7 +259,7 @@ function Nothing({ text }: { text: string }) {
 }
 
 /** The best match and the first of every kind. */
-function Overview({
+const Overview = memo(function Overview({
   results,
   onShowAll,
 }: {
@@ -230,6 +267,7 @@ function Overview({
   onShowAll: (view: SearchView) => void;
 }) {
   const { top, songs } = results;
+  const firstSongs = useMemo(() => songs.items.slice(0, FIRST_SONGS), [songs]);
   return (
     <>
       <div className={cn('grid gap-x-10 gap-y-8', top && songs.items.length > 0 && BESIDE)}>
@@ -244,7 +282,7 @@ function Overview({
             onShowAll={songs.total > FIRST_SONGS && (() => onShowAll('songs'))}
           >
             <SongList
-              songs={songs.items.slice(0, FIRST_SONGS)}
+              songs={firstSongs}
               contextUri={null}
               layout="short"
               hasArtists
@@ -271,12 +309,12 @@ function Overview({
       })}
     </>
   );
-}
+});
 
 const BESIDE = '@4xl:grid-cols-[minmax(0,300px)_minmax(0,1fr)]';
 
 /** All of one kind. The next part comes before one gets to the end. */
-function Everything({
+const Everything = memo(function Everything({
   text,
   list,
   results,
@@ -315,7 +353,7 @@ function Everything({
       )}
     </>
   );
-}
+});
 
 /** Calls `onReach` once the end of the page is less than about two screens away. */
 function NearEnd({ onReach }: { onReach: () => void }) {
@@ -345,7 +383,7 @@ function Soon({ view }: { view: Exclude<SearchView, 'friends'> }): ReactNode {
       <LibraryGrid
         items={SOON}
         getKey={itself}
-        renderTile={() => <EmptyTile isRound={view === 'artists'} />}
+        renderTile={view === 'artists' ? renderRoundSoon : renderSoon}
       />
     );
   }
@@ -355,7 +393,7 @@ function Soon({ view }: { view: Exclude<SearchView, 'friends'> }): ReactNode {
         <EmptyBest />
         <EmptySongs count={FIRST_SONGS} />
       </div>
-      <LibraryGrid items={SOON} getKey={itself} renderTile={() => <EmptyTile />} rows={1} />
+      <LibraryGrid items={SOON} getKey={itself} renderTile={renderSoon} rows={1} />
     </>
   );
 }

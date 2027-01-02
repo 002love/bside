@@ -9,6 +9,7 @@ import { preloadCovers } from '@/lib/extractColor';
 export function usePreloadCovers(urls: ReadonlyArray<string | null | undefined>): void {
   const key = urls.filter(Boolean).join('\n');
   useEffect(() => {
-    if (key) preloadCovers(key.split('\n'));
+    if (!key) return;
+    return preloadCovers(key.split('\n'));
   }, [key]);
 }

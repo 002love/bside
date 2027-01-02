@@ -3,7 +3,8 @@ import { listenToServer } from '@/lib/appStream';
 import { firstLive, isLiveSnapshot, takeFirstLive } from '@/lib/firstLive';
 import { reportIfLocked } from '@/lib/passwordApi';
 import { useServerGone } from '@/lib/serverReach';
-import type { LiveSnapshot } from '@/types/api';
+import { isSame, keepSame } from '@/lib/steady';
+import type { LiveFriendItem, LiveSnapshot } from '@/types/api';
 
 const FALLBACK_POLL_MS = 15_000;
 
@@ -15,11 +16,17 @@ export interface UseLiveFeedResult {
   pollNow: () => Promise<void>;
 }
 
-function serializeStructuralLiveSnapshot(snapshot: LiveSnapshot): string {
-  return JSON.stringify({
-    ...snapshot,
-    updated_at_ms: null,
-  });
+const friendKey = (friend: LiveFriendItem) => friend.user_uri;
+
+/**
+ * `next`, or the one before if nothing but its time is new. Friends whose song did not change stay
+ * the same object, so that whoever shows them does not draw them again.
+ */
+export function steadySnapshot(prev: LiveSnapshot | null, next: LiveSnapshot): LiveSnapshot {
+  if (!prev) return next;
+  const friends = keepSame(prev.friends, next.friends, friendKey) as LiveFriendItem[];
+  const isKnown = isSame(prev, { ...next, friends, updated_at_ms: prev.updated_at_ms });
+  return isKnown ? prev : { ...next, friends };
 }
 
 export function useLiveFeed({
@@ -36,13 +43,14 @@ export function useLiveFeed({
   const [loading, setLoading] = useState(snapshot === null);
   const [polling, setPolling] = useState(false);
   const fallbackTimerRef = useRef<number | null>(null);
-  const snapshotJsonRef = useRef<string | null>(null);
+
+  const latest = useRef(snapshot);
 
   const commitSnapshot = useCallback((next: LiveSnapshot) => {
-    const serialized = serializeStructuralLiveSnapshot(next);
-    if (serialized === snapshotJsonRef.current) return;
-    snapshotJsonRef.current = serialized;
-    setSnapshot(next);
+    const steady = steadySnapshot(latest.current, next);
+    if (steady === latest.current) return;
+    latest.current = steady;
+    setSnapshot(steady);
   }, []);
 
   const fetchSnapshot = useCallback(async () => {
@@ -91,20 +99,51 @@ export function useLiveFeed({
 
   useEffect(() => {
     let active = true;
+    let fallbackActive = false;
 
-    const clearFallback = () => {
+    const stopFallbackTimer = () => {
       if (fallbackTimerRef.current != null) {
         window.clearInterval(fallbackTimerRef.current);
         fallbackTimerRef.current = null;
       }
     };
 
-    const startFallback = () => {
-      if (!active || fallbackTimerRef.current != null) return;
+    const startFallbackTimer = () => {
+      if (!active || !fallbackActive || fallbackTimerRef.current != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fallbackTimerRef.current = window.setInterval(() => {
-        if (active) void fetchSnapshot();
+        if (!active) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stopFallbackTimer();
+          return;
+        }
+        void fetchSnapshot();
       }, FALLBACK_POLL_MS);
     };
+
+    const clearFallback = () => {
+      fallbackActive = false;
+      stopFallbackTimer();
+    };
+
+    const startFallback = () => {
+      fallbackActive = true;
+      startFallbackTimer();
+    };
+
+    const handleVisibility = () => {
+      if (!active) return;
+      if (document.visibilityState === 'hidden') {
+        stopFallbackTimer();
+      } else if (fallbackActive) {
+        void fetchSnapshot();
+        startFallbackTimer();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
 
     // Initial hydration
     const first = takeFirstLive();
@@ -146,6 +185,9 @@ export function useLiveFeed({
     return () => {
       active = false;
       clearFallback();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
       stopListening();
     };
   }, [commitSnapshot, fetchSnapshot]);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { Users } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
@@ -45,7 +45,15 @@ export interface PartyGuestPageProps {
   wasJam?: boolean;
 }
 
-export function PartyGuestPage({ api, onListen, wasJam = false }: PartyGuestPageProps) {
+export function PartyGuestPage(props: PartyGuestPageProps) {
+  return (
+    <MotionConfig reducedMotion="user">
+      <PartyGuestPageInner {...props} />
+    </MotionConfig>
+  );
+}
+
+function PartyGuestPageInner({ api, onListen, wasJam = false }: PartyGuestPageProps) {
   const reduceMotion = useReducedMotion();
   const [selectedList, setSelectedList] = useState<'Up next' | 'Your songs'>('Up next');
   const [room, setRoom] = useState<PartyGuestRoom | null>(null);

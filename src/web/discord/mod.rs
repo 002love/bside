@@ -77,33 +77,44 @@ struct Store {
     preview: watch::Receiver<Option<Activity>>,
 }
 
-pub(super) fn routes(app: &AppState, shutdown: Option<watch::Receiver<bool>>) -> Router<AppState> {
+pub(super) fn routes_with_db(
+    app: &AppState,
+    startup_db: Option<&Database>,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> Router<AppState> {
     let Some(shutdown) = shutdown.filter(|_| app.server_choice.is_some()) else {
         return Router::new().route(PATH, get(|| async { Json(Option::<Settings>::None) }));
     };
     let app = app.clone();
-    spawn_routes(app.db_path.as_ref().clone(), shutdown, move |rx, tx| async move {
-        follow(&app, rx, tx).await;
-    })
+    spawn_routes(
+        app.db_path.as_ref().clone(),
+        startup_db,
+        shutdown,
+        move |rx, tx| async move {
+            follow(&app, rx, tx).await;
+        },
+    )
 }
 
 /// Rich Presence for the desktop app while it shows a remote bside server. Settings stay in this
 /// computer's database and IPC talks to Discord here, while playback comes from the server's stream.
 pub(super) fn remote_routes<S>(
     db_path: PathBuf,
+    startup_db: Option<&Database>,
     proxy: Proxy,
     shutdown: watch::Receiver<bool>,
 ) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    spawn_routes(db_path, shutdown, move |rx, tx| async move {
+    spawn_routes(db_path, startup_db, shutdown, move |rx, tx| async move {
         follow_remote(proxy, rx, tx).await;
     })
 }
 
 fn spawn_routes<S, F, Fut>(
     db_path: PathBuf,
+    startup_db: Option<&Database>,
     mut shutdown: watch::Receiver<bool>,
     run_follow: F,
 ) -> Router<S>
@@ -112,11 +123,14 @@ where
     F: FnOnce(watch::Receiver<Settings>, watch::Sender<Option<Activity>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    let initial = Database::open(&db_path)
-        .and_then(|db| db.get_setting_json::<Settings>(KEY))
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let initial = match startup_db {
+        Some(db) => db.get_setting_json::<Settings>(KEY).ok().flatten(),
+        None => Database::open(&db_path)
+            .and_then(|db| db.get_setting_json::<Settings>(KEY))
+            .ok()
+            .flatten(),
+    }
+    .unwrap_or_default();
     let (tx, preview) = watch::channel(None);
     let (settings, rx) = watch::channel(initial);
     let store = Arc::new(Store {

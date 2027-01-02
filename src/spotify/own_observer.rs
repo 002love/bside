@@ -402,8 +402,12 @@ fn apply_cluster_update(
             guard.as_ref(),
             now_ms,
         );
-        *guard = next;
-        true
+        if *guard != next {
+            *guard = next;
+            true
+        } else {
+            false
+        }
     } else {
         false
     };
@@ -1430,5 +1434,161 @@ mod tests {
         )
         .unwrap();
         assert_eq!(still_paused.timestamp, paused.timestamp);
+    }
+
+    #[test]
+    fn apply_cluster_update_skips_updates_tx_on_volume_seek_and_heartbeat() {
+        use std::sync::{Arc, RwLock};
+        use librespot_protocol::connect::DeviceInfo;
+        use tokio::sync::{broadcast, watch};
+
+        use super::{OwnProfile, Times, apply_cluster_update};
+        use crate::spotify::player::PlayerSnapshot;
+
+        let latest = Arc::new(RwLock::new(None));
+        let latest_player = Arc::new(RwLock::new(PlayerSnapshot::default()));
+        let profile = Arc::new(RwLock::new(OwnProfile {
+            user_uri: "spotify:user:me".to_string(),
+            display_name: "Me".to_string(),
+            image_url: None,
+        }));
+        let (updates_tx, updates_rx) = watch::channel(0u64);
+        let (player_tx, _) = broadcast::channel(16);
+        let mut times = Times::default();
+
+        let make_cluster =
+            |changed: i64, uri: &str, playing: bool, paused: bool, pos: i64, ctx: &str, vol: u32| {
+                let mut c = sample_cluster(uri, playing, paused, changed, pos, ctx);
+                c.changed_timestamp_ms = changed;
+                c.server_timestamp_ms = changed;
+                c.active_device_id = "dev-1".to_string();
+                c.device.insert(
+                    "dev-1".to_string(),
+                    DeviceInfo {
+                        device_id: "dev-1".to_string(),
+                        name: "Laptop".to_string(),
+                        volume: vol,
+                        ..Default::default()
+                    },
+                );
+                c
+            };
+
+        let apply = |times: &mut Times, c: &Cluster| {
+            apply_cluster_update(
+                c,
+                times,
+                "self-observer",
+                &latest,
+                &latest_player,
+                &profile,
+                &updates_tx,
+                &player_tx,
+            );
+        };
+
+        // 1. Initial playing cluster triggers an update.
+        let c1 = make_cluster(
+            1_700_000_010_000,
+            "spotify:track:1",
+            true,
+            false,
+            10_000,
+            "spotify:playlist:pl1",
+            30_000,
+        );
+        apply(&mut times, &c1);
+        assert_eq!(*updates_rx.borrow(), 1);
+
+        // 2. Volume-only update on same track must NOT bump updates_tx.
+        let c_vol = make_cluster(
+            1_700_000_015_000,
+            "spotify:track:1",
+            true,
+            false,
+            15_000,
+            "spotify:playlist:pl1",
+            50_000,
+        );
+        apply(&mut times, &c_vol);
+        assert_eq!(*updates_rx.borrow(), 1);
+
+        // 3. Mid-track seek on same track must NOT bump updates_tx.
+        let c_seek = make_cluster(
+            1_700_000_020_000,
+            "spotify:track:1",
+            true,
+            false,
+            110_000,
+            "spotify:playlist:pl1",
+            50_000,
+        );
+        apply(&mut times, &c_seek);
+        assert_eq!(*updates_rx.borrow(), 1);
+
+        // 4. Plain heartbeat on same track must NOT bump updates_tx.
+        let c_hb = make_cluster(
+            1_700_000_035_000,
+            "spotify:track:1",
+            true,
+            false,
+            125_000,
+            "spotify:playlist:pl1",
+            50_000,
+        );
+        apply(&mut times, &c_hb);
+        assert_eq!(*updates_rx.borrow(), 1);
+
+        // 5. Pause MUST bump updates_tx.
+        let c_pause = make_cluster(
+            1_700_000_040_000,
+            "spotify:track:1",
+            true,
+            true,
+            130_000,
+            "spotify:playlist:pl1",
+            50_000,
+        );
+        apply(&mut times, &c_pause);
+        assert_eq!(*updates_rx.borrow(), 2);
+
+        // 6. Paused heartbeat must NOT bump updates_tx.
+        let c_pause_hb = make_cluster(
+            1_700_000_060_000,
+            "spotify:track:1",
+            true,
+            true,
+            130_000,
+            "spotify:playlist:pl1",
+            40_000,
+        );
+        apply(&mut times, &c_pause_hb);
+        assert_eq!(*updates_rx.borrow(), 2);
+
+        // 7. Context change MUST bump updates_tx.
+        let c_ctx = make_cluster(
+            1_700_000_065_000,
+            "spotify:track:1",
+            true,
+            true,
+            130_000,
+            "spotify:playlist:pl2",
+            40_000,
+        );
+        apply(&mut times, &c_ctx);
+        assert_eq!(*updates_rx.borrow(), 3);
+
+        // 8. Track change MUST bump updates_tx.
+        let c_track = make_cluster(
+            1_700_000_070_000,
+            "spotify:track:2",
+            true,
+            false,
+            0,
+            "spotify:playlist:pl2",
+            40_000,
+        );
+        apply(&mut times, &c_track);
+        assert_eq!(*updates_rx.borrow(), 4);
     }
 }

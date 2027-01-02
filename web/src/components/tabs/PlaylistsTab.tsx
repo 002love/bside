@@ -190,13 +190,14 @@ function useLibraryResource<T>(url: string | null, validate: Validator<T[]>, ref
   useEffect(() => {
     if (!url) return;
     const force = lastRefresh.current !== refreshTick;
-    lastRefresh.current = refreshTick;
     if (!force && initial.data && isResourceFresh(url)) return;
     const controller = new AbortController();
     const { signal } = controller;
     loadResource(url, validate, signal, { staleTimeMs: force ? 0 : DEFAULT_STALE_TIME_MS })
       .then((data) => {
-        if (!signal.aborted) setResult({ url, data });
+        if (signal.aborted) return;
+        lastRefresh.current = refreshTick;
+        setResult((prev) => (prev.url === url && prev.data === data ? prev : { url, data }));
       })
       .catch(() => {
         if (!signal.aborted) setResult((prev) => prev.data ? prev : { url, data: [] });
@@ -327,8 +328,12 @@ const GalleryTile = memo(function GalleryTile({
   const showPrivateLock = isPrivate && !isPersonalPrivate;
   const ownerName = ctx.context_owner || ctx.user_name;
   const isLive = liveHere.length > 0;
-  const listeners = resolveContextListeners(ctx).filter((l) =>
-    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+  const listeners = useMemo(
+    () =>
+      resolveContextListeners(ctx).filter((l) =>
+        matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+      ),
+    [ctx, selectedUsers],
   );
   const people = isLive
     ? liveHere.map((person) => person.user_name).join(', ')
@@ -447,7 +452,7 @@ interface GalleryProps extends Omit<GalleryTileProps, 'entry' | 'liveHere' | 'ti
   listeners: Map<string, LiveFriendItem[]>;
 }
 
-function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
+const Gallery = memo(function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
   const container = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<string | null>(null);
   const restoreFocus = useCallback((tile: HTMLButtonElement | null) => {
@@ -456,15 +461,17 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
     if (document.activeElement === document.body) tile.focus();
   }, []);
   const [{ columns, gap, height }, setLayout] = useState(() => galleryLayout(window.innerWidth));
+  const columnsRef = useRef(columns);
   useLayoutEffect(() => {
     const node = container.current;
     if (!node) return;
     const measure = () => {
       const next = galleryLayout(node.clientWidth || window.innerWidth);
       const focused = document.activeElement;
-      if (next.columns !== columns && focused instanceof HTMLButtonElement && node.contains(focused)) {
+      if (next.columns !== columnsRef.current && focused instanceof HTMLButtonElement && node.contains(focused)) {
         pendingFocus.current = focused.dataset.galleryKey ?? null;
       }
+      columnsRef.current = next.columns;
       setLayout((prev) =>
         prev.columns === next.columns && prev.gap === next.gap && prev.height === next.height
           ? prev
@@ -479,7 +486,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [columns]);
+  }, []);
   // A deep row may be outside the virtual window after reflow. Bring it into
   // range first, then restore focus when its button mounts.
   useLayoutEffect(() => {
@@ -503,7 +510,6 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
   return (
     <div ref={container} className="pb-8">
       <VirtualList
-        key={columns}
         items={rows}
         rowHeight={height}
         overscanPx={height}
@@ -529,7 +535,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
       />
     </div>
   );
-}
+});
 
 /** Number, song, album, the plus, plays and length. Narrow pages leave out the album, phones the length too. */
 const SONG_COLUMNS =
@@ -945,8 +951,22 @@ function Rebuilt({
   useEffect(() => {
     railEntries.current = sortedAndFilteredContexts;
   }, [sortedAndFilteredContexts]);
+  const railRafRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (railRafRef.current !== null) {
+        window.cancelAnimationFrame(railRafRef.current);
+        railRafRef.current = null;
+      }
+    },
+    [],
+  );
   const scrollRailTo = useCallback((key: string) => {
-    window.requestAnimationFrame(() => {
+    if (railRafRef.current !== null) {
+      window.cancelAnimationFrame(railRafRef.current);
+    }
+    railRafRef.current = window.requestAnimationFrame(() => {
+      railRafRef.current = null;
       const rail = railRef.current;
       if (!rail?.clientHeight) return;
       const index = railEntries.current.findIndex((entry) => entry.key === key);
@@ -1477,7 +1497,7 @@ function Rebuilt({
                   {/* Track rows */}
                   <div className="pt-1">
                     <VirtualList
-                      key={inspectorKey}
+                      resetKey={inspectorKey}
                       items={filteredTracks}
                       rowHeight={TRACK_ROW_PX}
                       getKey={(track) => track.track_uri}
