@@ -150,6 +150,7 @@ export function DiscordStage({ settings }: { settings: DiscordSettings }) {
     let current = true;
     let timer: number | undefined;
     let misses = 0;
+    let latestRunId = 0;
 
     const clearTimer = () => {
       window.clearTimeout(timer);
@@ -159,22 +160,26 @@ export function DiscordStage({ settings }: { settings: DiscordSettings }) {
     async function refresh() {
       if (!current) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const runId = ++latestRunId;
+      clearTimer();
       const next = await requestPlaybackJson<Activity | null>('/api/discord/preview').catch(
         () => null,
       );
-      if (!current) return;
+      if (!current || runId !== latestRunId) return;
       setActivity(next);
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const delay =
         next === null && expectingLive
           ? Math.min(250 * 2 ** misses++, 4000)
           : ((misses = 0), 4000);
+      clearTimer();
       timer = window.setTimeout(refresh, delay);
     }
 
     const onVisibility = () => {
       if (!current) return;
       if (document.visibilityState === 'hidden') {
+        latestRunId += 1;
         clearTimer();
       } else {
         clearTimer();
@@ -188,6 +193,7 @@ export function DiscordStage({ settings }: { settings: DiscordSettings }) {
     void refresh();
     return () => {
       current = false;
+      latestRunId += 1;
       clearTimer();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);

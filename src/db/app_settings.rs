@@ -43,38 +43,36 @@ impl Database {
         if stored.len() == new.len() && new.iter().all(|uri| stored.contains(*uri)) {
             return Ok(());
         }
-        let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM own_liked_tracks", [])?;
-        {
-            let mut stmt = tx.prepare(
+        self.with_data_write_tx(|db| {
+            db.conn.execute("DELETE FROM own_liked_tracks", [])?;
+            let mut stmt = db.conn.prepare(
                 "INSERT OR IGNORE INTO own_liked_tracks (track_uri, synced_at_ms) VALUES (?1, ?2)",
             )?;
             for uri in uris {
                 stmt.execute(params![uri, synced_at_ms])?;
             }
-        }
-        tx.commit()?;
-        Ok(())
+            Ok(())
+        })
     }
 
     /// Notes songs that were saved or taken out here. Says how many of them that changed.
     pub fn change_liked_tracks(&self, uris: &[String], saved: bool, now_ms: i64) -> Result<usize> {
-        let tx = self.conn.unchecked_transaction()?;
-        let mut changed = 0;
-        for uri in uris {
-            changed += match saved {
-                true => tx.execute(
-                    "INSERT OR IGNORE INTO own_liked_tracks (track_uri, synced_at_ms) VALUES (?1, ?2)",
-                    params![uri, now_ms],
-                )?,
-                false => tx.execute(
-                    "DELETE FROM own_liked_tracks WHERE track_uri = ?1",
-                    params![uri],
-                )?,
-            };
-        }
-        tx.commit()?;
-        Ok(changed)
+        self.with_data_write_tx(|db| {
+            let mut changed = 0;
+            for uri in uris {
+                changed += match saved {
+                    true => db.conn.execute(
+                        "INSERT OR IGNORE INTO own_liked_tracks (track_uri, synced_at_ms) VALUES (?1, ?2)",
+                        params![uri, now_ms],
+                    )?,
+                    false => db.conn.execute(
+                        "DELETE FROM own_liked_tracks WHERE track_uri = ?1",
+                        params![uri],
+                    )?,
+                };
+            }
+            Ok(changed)
+        })
     }
 
     /// The ones among `uris` that are in Liked Songs.

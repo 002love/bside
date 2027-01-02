@@ -202,3 +202,45 @@ it('defers /api/soloist/devices until loadDevices, skips redundant fetch on 1000
   expect(urls.filter((u) => u === '/api/soloist').length).toBeGreaterThan(countWhileHidden);
   vis.mockRestore();
 });
+
+it('does not spawn duplicate polling chains on rapid hidden -> visible while a fetch is in flight', async () => {
+  const pending: Array<() => void> = [];
+  let statusCalls = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      statusCalls += 1;
+      if (statusCalls >= 2 && statusCalls <= 3) {
+        await new Promise<void>((resolve) => pending.push(resolve));
+      }
+      return Response.json({ available: true, supported: true, phase: 'ready' });
+    }),
+  );
+
+  await render(true);
+  // First fetch completes and schedules the next poll at 1000ms.
+  await wait(1_000);
+  expect(statusCalls).toBe(2);
+  expect(pending).toHaveLength(1);
+
+  // Rapid hidden -> visible while poll #2 is still in flight starts poll #3.
+  const vis = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  vis.mockReturnValue('visible');
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(statusCalls).toBe(3);
+  expect(pending).toHaveLength(2);
+
+  // Resolve both in-flight polls while visible.
+  await act(async () => {
+    pending.shift()?.();
+    pending.shift()?.();
+  });
+  await wait(10);
+
+  // Over the next 3 seconds (3 intervals at 1000ms), exactly 3 polls should run — not 6.
+  const before = statusCalls;
+  await wait(3_050);
+  expect(statusCalls - before).toBe(3);
+  vis.mockRestore();
+});

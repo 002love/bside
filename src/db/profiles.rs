@@ -49,6 +49,10 @@ pub struct StoredProfile {
 impl Database {
     #[allow(dead_code)]
     pub fn upsert_profile(&self, snapshot: &UserProfileSnapshot) -> Result<ProfileDiff> {
+        self.with_data_write_tx(|db| db.upsert_profile_inner(snapshot))
+    }
+
+    fn upsert_profile_inner(&self, snapshot: &UserProfileSnapshot) -> Result<ProfileDiff> {
         let now_ms = Utc::now().timestamp_millis();
         let existing: Option<(String, Option<i64>, Option<String>)> = self
             .conn
@@ -305,15 +309,17 @@ impl Database {
         event_type: &str,
         summary: &str,
     ) -> Result<()> {
-        self.conn.execute(
-            "
-            INSERT INTO profile_events (
-                detected_at_ms, user_uri, user_name, event_type, summary
-            ) VALUES (?1, ?2, ?3, ?4, ?5)
-            ",
-            params![detected_at_ms, user_uri, user_name, event_type, summary],
-        )?;
-        Ok(())
+        self.with_data_write(|db| {
+            db.conn.execute(
+                "
+                INSERT INTO profile_events (
+                    detected_at_ms, user_uri, user_name, event_type, summary
+                ) VALUES (?1, ?2, ?3, ?4, ?5)
+                ",
+                params![detected_at_ms, user_uri, user_name, event_type, summary],
+            )?;
+            Ok(())
+        })
     }
 
     #[allow(dead_code)]

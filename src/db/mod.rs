@@ -21,6 +21,7 @@ mod tests;
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeZone};
@@ -66,17 +67,20 @@ pub use taste_map::{FriendGenreProfile, GenreCoverage, GenreMap, GenreShare, Pai
 pub struct Database {
     pub(super) conn: Connection,
     path: Option<PathBuf>,
+    commit_lock: Option<Arc<Mutex<()>>>,
     presence_tx_changes: Cell<u64>,
 }
 
 /// A `BEGIN IMMEDIATE` write transaction that tracks whether every modified row belonged to
 /// `presence_sessions`, allowing presence-only heartbeat commits to avoid flushing unrelated
 /// analytics caches while any listen/track/user/context write invalidates everything via
-/// `PRAGMA data_version`.
+/// `PRAGMA data_version` and direct observer notification under the per-DB commit lock.
 pub struct WriteTransaction<'a> {
+    // Field order matters: `tx` drops (releasing SQLite's write lock) before `_commit_guard`.
     tx: Option<Transaction<'a>>,
     db: &'a Database,
     start_changes: u64,
+    _commit_guard: Option<MutexGuard<'a, ()>>,
 }
 
 impl WriteTransaction<'_> {
@@ -116,6 +120,12 @@ impl Drop for WriteTransaction<'_> {
 }
 
 impl Database {
+    fn lock_commit(&self) -> Option<MutexGuard<'_, ()>> {
+        self.commit_lock
+            .as_ref()
+            .map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     /// The router initializes the schema before opening any pooled readers.
     pub fn open_read_only(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -124,6 +134,7 @@ impl Database {
         Ok(Self {
             conn,
             path: Some(cache_sync::canonical_db_key(path)),
+            commit_lock: None,
             presence_tx_changes: Cell::new(0),
         })
     }
@@ -138,6 +149,7 @@ impl Database {
     /// Puts everything written until the commit into one transaction. It takes the write lock at
     /// once: one that starts by reading fails if somebody else writes before its own first write.
     pub fn begin_write(&self) -> Result<WriteTransaction<'_>> {
+        let commit_guard = self.lock_commit();
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let start_changes = tx.total_changes();
         self.presence_tx_changes.set(0);
@@ -145,13 +157,61 @@ impl Database {
             tx: Some(tx),
             db: self,
             start_changes,
+            _commit_guard: commit_guard,
+        })
+    }
+
+    /// Runs a non-disjoint write while holding the per-database commit mutex (when not already
+    /// inside an enclosing transaction) and invalidates any in-process `ResponseCache` observers
+    /// before releasing the lock.
+    pub(super) fn with_data_write<T>(&self, work: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            return work(self);
+        }
+        let _commit_guard = self.lock_commit();
+        let before_changes = self.conn.total_changes();
+        struct InvalidateOnDrop<'a> {
+            db: &'a Database,
+            before_changes: u64,
+        }
+        impl Drop for InvalidateOnDrop<'_> {
+            fn drop(&mut self) {
+                if self.db.conn.total_changes() != self.before_changes
+                    && let Some(path) = self.db.path.as_deref()
+                    && cache_sync::has_observers(path)
+                {
+                    cache_sync::with_observers(path, |obs| obs.invalidate_all());
+                }
+            }
+        }
+        // Declared after `_commit_guard` so invalidation runs while the commit lock is still held.
+        let _invalidate = InvalidateOnDrop {
+            db: self,
+            before_changes,
+        };
+        work(self)
+    }
+
+    /// Like [`with_data_write`], wrapping the body in a `BEGIN IMMEDIATE` transaction when in
+    /// autocommit mode so multi-statement non-disjoint writes commit atomically under the commit
+    /// lock.
+    pub(super) fn with_data_write_tx<T>(&self, work: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
+        self.with_data_write(|db| {
+            if !db.conn.is_autocommit() {
+                return work(db);
+            }
+            let tx = Transaction::new_unchecked(&db.conn, TransactionBehavior::Immediate)?;
+            let result = work(db)?;
+            tx.commit()?;
+            Ok(result)
         })
     }
 
     /// Runs a write touching ONLY `table`. When executing standalone (autocommit), coordinates with
-    /// in-process `ResponseCache` observers under SQLite's `BEGIN IMMEDIATE` write lock so proven
-    /// disjoint writes don't flush unrelated analytics caches, while external/non-disjoint writes
-    /// still invalidate reliably via `PRAGMA data_version`.
+    /// in-process `ResponseCache` observers under both the per-DB commit mutex and SQLite's
+    /// `BEGIN IMMEDIATE` write lock so proven disjoint writes don't flush unrelated analytics
+    /// caches, while concurrent in-process and external non-disjoint writes still invalidate
+    /// reliably.
     pub(super) fn with_disjoint_write<T>(
         &self,
         table: DisjointTable,
@@ -170,6 +230,7 @@ impl Database {
             }
             return Ok(result);
         }
+        let _commit_guard = self.lock_commit();
         if !cache_sync::has_observers(path) {
             return work(&self.conn);
         }
@@ -199,9 +260,12 @@ impl Database {
             Err(_) => return Self::open(path),
         };
         schema::configure_connection(&conn)?;
+        let key = cache_sync::canonical_db_key(path);
+        let commit_lock = Some(cache_sync::commit_lock(&key));
         Ok(Self {
             conn,
-            path: Some(cache_sync::canonical_db_key(path)),
+            path: Some(key),
+            commit_lock,
             presence_tx_changes: Cell::new(0),
         })
     }
@@ -219,9 +283,12 @@ impl Database {
 
         schema::initialize_schema(&conn)?;
 
+        let key = cache_sync::canonical_db_key(path);
+        let commit_lock = Some(cache_sync::commit_lock(&key));
         Ok(Self {
             conn,
-            path: Some(cache_sync::canonical_db_key(path)),
+            path: Some(key),
+            commit_lock,
             presence_tx_changes: Cell::new(0),
         })
     }

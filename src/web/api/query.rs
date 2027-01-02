@@ -359,13 +359,12 @@ impl ResponseCache {
     }
 
     /// Called immediately after an in-process commit proven to touch ONLY `table`.
-    /// Because `sync_before_disjoint_commit` already checked `PRAGMA data_version` under SQLite's
-    /// write lock prior to commit, advancing `self.version` here avoids flushing unrelated domains.
+    /// Because `sync_before_disjoint_commit` already checked `PRAGMA data_version` under the
+    /// per-DB commit mutex and SQLite's write lock prior to commit, advancing `self.version` here
+    /// avoids flushing unrelated domains. `PresenceSessions` always flushes `AnalyticsWithPresence`
+    /// and bumps `presence_gen` even if `data_version` was already observed at `after`.
     fn note_disjoint_commit(&mut self, table: DisjointTable) -> Result<()> {
         let after = self.observer.data_version()?;
-        if after == self.version {
-            return Ok(());
-        }
         self.version = after;
         match table {
             DisjointTable::Auxiliary => {}

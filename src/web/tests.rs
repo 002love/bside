@@ -2762,3 +2762,165 @@ async fn history_profiles_and_friends_songs_use_cache_and_invalidate_on_writes()
     drop((app, writer));
     let _ = std::fs::remove_file(path);
 }
+
+#[tokio::test]
+async fn response_cache_disjoint_writes_never_swallow_concurrent_data_or_presence_writes() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use axum::http::HeaderMap;
+
+    use crate::db::cache_sync::{self, DisjointTable};
+    use crate::spotify::UserProfileSnapshot;
+    use crate::web::api::query::{ReadPool, cached_json, cached_json_with_presence};
+
+    let path = make_temp_db_path("disjoint_concurrent_safety");
+    seed_sample_db(&path);
+    let app = build_router(path.clone(), Arc::new(LiveHub::new(15, true)));
+
+    // Warm /api/profiles, /api/friends/songs, and /api/overview caches.
+    let (sp, _) = get_json(&app, "/api/profiles").await;
+    assert_eq!(sp, StatusCode::OK);
+    let (sf, _) = get_json(&app, "/api/friends/songs").await;
+    assert_eq!(sf, StatusCode::OK);
+    let (so, _) = get_json(&app, "/api/overview").await;
+    assert_eq!(so, StatusCode::OK);
+
+    // Hammer app_settings (Auxiliary) from a background thread while performing non-disjoint
+    // profile/liked-track writes and PresenceSessions writes from another connection.
+    let stop = Arc::new(AtomicBool::new(false));
+    let bg_stop = Arc::clone(&stop);
+    let bg_path = path.clone();
+    let bg = std::thread::spawn(move || {
+        let aux_db = Database::open(&bg_path).unwrap();
+        let mut i = 0u64;
+        while !bg_stop.load(Ordering::Relaxed) {
+            aux_db.set_setting_json("churn_key", &i).unwrap();
+            i += 1;
+            std::thread::yield_now();
+        }
+    });
+
+    let writer = Database::open(&path).unwrap();
+    let base_now = Utc::now().timestamp_millis();
+    for round in 0..15 {
+        let name = format!("Alice Round {round}");
+        writer
+            .upsert_profile(&UserProfileSnapshot {
+                user_uri: "spotify:user:alice".to_string(),
+                user_name: name.clone(),
+                image_url: None,
+                color: None,
+                followers_count: Some(100 + round as i64),
+                following_count: Some(10),
+                recently_played_artists: Vec::new(),
+                recently_played_artists_present: true,
+                public_playlists: Vec::new(),
+                public_playlists_present: true,
+                total_public_playlists_count: Some(0),
+            })
+            .unwrap();
+        let (_, profiles) = get_json(&app, "/api/profiles").await;
+        let alice = profiles
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["user_uri"] == "spotify:user:alice")
+            .expect("alice profile");
+        assert_eq!(
+            alice["user_name"].as_str(),
+            Some(name.as_str()),
+            "auxiliary writes must never swallow upsert_profile invalidation (round {round})"
+        );
+
+        let saved = round % 2 == 0;
+        writer
+            .change_liked_tracks(
+                &["spotify:track:111".to_string()],
+                saved,
+                base_now + round as i64,
+            )
+            .unwrap();
+        let (_, songs) = get_json(&app, "/api/friends/songs").await;
+        let t1 = songs["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["uri"] == "spotify:track:111")
+            .expect("spotify:track:111 in friends songs");
+        assert_eq!(
+            t1["is_saved"].as_bool(),
+            Some(saved),
+            "auxiliary writes must never swallow change_liked_tracks invalidation (round {round})"
+        );
+
+        let sid = writer
+            .start_session(
+                "spotify:user:alice",
+                &name,
+                base_now - 3_600_000 + (round as i64) * 60_000,
+            )
+            .unwrap();
+        writer
+            .end_session(sid, base_now - 3_570_000 + (round as i64) * 60_000)
+            .unwrap();
+        let (_, overview) = get_json(&app, "/api/overview").await;
+        assert!(
+            overview["stats"]["session_count"].as_i64().unwrap() > round as i64,
+            "auxiliary writes must never drop PresenceSessions invalidation on /api/overview (round {round})"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+
+    stop.store(true, Ordering::Relaxed);
+    bg.join().unwrap();
+
+    // Deterministic check: even when PRAGMA data_version has already been observed at the latest
+    // value, note_disjoint_commit(PresenceSessions) must still flush AnalyticsWithPresence entries
+    // while keeping Analytics-domain entries intact.
+    let pool = Arc::new(ReadPool::new(&path));
+    let overview_runs = Arc::new(AtomicUsize::new(0));
+    let profiles_runs = Arc::new(AtomicUsize::new(0));
+    let headers = HeaderMap::new();
+    let ask_overview = || {
+        let pool = Arc::clone(&pool);
+        let runs = Arc::clone(&overview_runs);
+        let headers = headers.clone();
+        async move {
+            cached_json_with_presence(pool, "/api/overview".parse().unwrap(), &headers, None, move |_| {
+                Ok(runs.fetch_add(1, Ordering::SeqCst) + 1)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let ask_profiles = || {
+        let pool = Arc::clone(&pool);
+        let runs = Arc::clone(&profiles_runs);
+        let headers = headers.clone();
+        async move {
+            cached_json(pool, "/api/profiles".parse().unwrap(), &headers, None, move |_| {
+                Ok(runs.fetch_add(1, Ordering::SeqCst) + 1)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 1);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 1);
+
+    // Notify PresenceSessions with no new SQLite commit (after == self.version): overview MUST flush.
+    let canonical = cache_sync::canonical_db_key(&path);
+    cache_sync::with_observers(&canonical, |obs| {
+        obs.note_disjoint_commit(DisjointTable::PresenceSessions)
+    });
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 2);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 1);
+
+    drop((pool, app, writer));
+    let _ = std::fs::remove_file(path);
+}

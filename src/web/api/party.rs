@@ -782,4 +782,103 @@ mod tests {
             "track change must emit a guest party_room update"
         );
     }
+
+    #[tokio::test]
+    async fn party_guest_stream_emits_on_position_timestamp_zero_to_nonzero() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use futures_util::StreamExt;
+
+        use crate::party::{PartyManager, PartyNetworkInfo, StartPartyRequest};
+        use crate::spotify::player::{PlayerDevice, PlayerSnapshot, PlayerTrack};
+        use crate::web::player_hub::{HubPartyAdapter, PlayerHub};
+
+        let player = Arc::new(PlayerHub::new(true));
+        let party = Arc::new(PartyManager::new(
+            Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+            PartyNetworkInfo::default(),
+        ));
+
+        let unanchored = PlayerSnapshot {
+            connected: true,
+            updated_at_ms: 1_700_000_010_000,
+            active_device_id: Some("dev-1".to_string()),
+            devices: vec![PlayerDevice {
+                id: "dev-1".to_string(),
+                name: "Desk".to_string(),
+                device_type: "computer".to_string(),
+                is_active: true,
+                is_private_session: false,
+                is_social_connect: false,
+                is_restricted: false,
+                is_offline: false,
+                volume_percent: 50,
+                volume_raw: 32_767,
+                supports_volume: true,
+                volume_steps: 64,
+                is_soloist: false,
+            }],
+            is_playing: true,
+            is_paused: false,
+            is_buffering: false,
+            playback_speed: 1.0,
+            position_ms: 10_000,
+            position_timestamp_ms: 0,
+            duration_ms: 180_000,
+            track: Some(PlayerTrack {
+                uri: "spotify:track:aaa".to_string(),
+                name: "Track A".to_string(),
+                ..PlayerTrack::default()
+            }),
+            ..PlayerSnapshot::default()
+        };
+        player.publish(unanchored.clone()).await;
+
+        let started = party
+            .start(StartPartyRequest::default(), Some("Host".to_string()))
+            .await
+            .unwrap();
+        let code = started.code.expect("party code");
+
+        let party_rx = party.subscribe_guest_updates();
+        let player_rx = player.subscribe();
+        let initial = party
+            .guest_room_snapshot_for_stream(&code, None, None)
+            .await
+            .expect("room snapshot");
+        let mut updates = Box::pin(party_guest_update_stream(
+            Arc::clone(&party),
+            code.clone(),
+            None,
+            None,
+            party_rx,
+            player_rx,
+            Some(initial.clone()),
+            false,
+        ));
+
+        // Transitioning position_timestamp_ms from 0 -> >0 along the exact same timeline must NOT
+        // be suppressed (otherwise guestPositionMs stays frozen at position_ms).
+        let mut anchored = unanchored.clone();
+        anchored.updated_at_ms = 1_700_000_020_000;
+        anchored.position_ms = 20_000;
+        anchored.position_timestamp_ms = 1_700_000_020_000;
+        player.publish(anchored).await;
+
+        let next_snap = party
+            .guest_room_snapshot_for_stream(&code, None, None)
+            .await
+            .expect("anchored room snapshot");
+        assert!(
+            !initial.same_state(&next_snap),
+            "0 -> >0 position_timestamp_ms transition must not compare equal"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), updates.next())
+                .await
+                .is_ok(),
+            "0 -> >0 position_timestamp_ms transition must emit a guest party_room update"
+        );
+    }
 }

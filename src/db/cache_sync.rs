@@ -27,10 +27,30 @@ pub(crate) trait CacheObserver: Send + Sync {
 }
 
 type ObserverMap = HashMap<PathBuf, Vec<Weak<dyn CacheObserver>>>;
+type CommitLockMap = HashMap<PathBuf, Weak<Mutex<()>>>;
 
 fn registry() -> &'static Mutex<ObserverMap> {
     static OBSERVERS: OnceLock<Mutex<ObserverMap>> = OnceLock::new();
     OBSERVERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn commit_locks() -> &'static Mutex<CommitLockMap> {
+    static LOCKS: OnceLock<Mutex<CommitLockMap>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Returns the shared in-process commit mutex for `canonical_path`, serializing disjoint-table
+/// commits against non-disjoint data commits so `note_disjoint_commit` can never swallow a
+/// concurrent data write's `PRAGMA data_version` bump.
+pub(crate) fn commit_lock(canonical_path: &Path) -> Arc<Mutex<()>> {
+    let mut map = commit_locks().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = map.get(canonical_path).and_then(Weak::upgrade) {
+        return existing;
+    }
+    map.retain(|_, w| w.strong_count() > 0);
+    let lock = Arc::new(Mutex::new(()));
+    map.insert(canonical_path.to_path_buf(), Arc::downgrade(&lock));
+    lock
 }
 
 /// Normalizes a SQLite path so symlinks (e.g. `/var` vs `/private/var` on macOS) map to the same

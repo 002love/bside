@@ -724,12 +724,9 @@ impl LibraryHub {
         .map_err(anyhow::Error::from)
         .flatten()
         .map_err(not_kept)?;
-        self.shelves
-            .write()
-            .expect("library shelves")
-            .insert(account.to_string(), shelf);
-        self.shelf_gen
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let mut shelves = self.shelves.write().expect("library shelves");
+        shelves.0 = shelves.0.wrapping_add(1);
+        shelves.1.insert(account.to_string(), shelf);
         Ok(answer)
     }
 

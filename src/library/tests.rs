@@ -1696,3 +1696,43 @@ async fn shelf_is_cached_in_memory_and_updated_on_mutations() {
             .all(|e| matches!(e, LibraryEntry::Playlist(_)))
     );
 }
+
+#[tokio::test]
+async fn stale_shelf_load_cannot_overwrite_mutation_or_forget() {
+    let setup = Setup::new("shelf-stale-race");
+    setup.source.fill(&[("one", "a"), ("two", "b")]);
+    let hub = setup.hub();
+
+    // Simulate a cache-miss shelf() load that sampled gen0 before a concurrent create_folder().
+    let gen0 = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect_err("shelf cache starts empty");
+    let _ = hub.create_folder("Focus", None).await.expect("folder");
+    let mutated = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect("mutated shelf should be cached");
+    assert_ne!(mutated, Shelf::default());
+
+    // Stale load finishes after mutation -> must NOT overwrite the cached "Focus" shelf.
+    let returned = hub.cache_loaded_shelf("sam", gen0, Shelf::default());
+    assert_eq!(
+        returned, mutated,
+        "stale load must return the newer cached shelf instead of stale data"
+    );
+    let cached = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect("mutated shelf remains cached");
+    assert_eq!(cached, mutated);
+
+    // Simulate a cache-miss load that sampled gen1 right before forget_account().
+    hub.forget_account().await;
+    let gen1 = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect_err("cache cleared by forget_account");
+    hub.forget_account().await;
+    let _ = hub.cache_loaded_shelf("sam", gen1, cached);
+    assert!(
+        hub.shelf_cache_lookup_or_gen("sam").is_err(),
+        "stale load must not repopulate cache after forget_account"
+    );
+}

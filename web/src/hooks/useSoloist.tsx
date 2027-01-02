@@ -103,6 +103,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
 
     const controller = new AbortController();
     let timer: number | undefined;
+    let latestRunId = 0;
 
     const clearTimer = () => {
       window.clearTimeout(timer);
@@ -118,10 +119,12 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
+      const runId = ++latestRunId;
+      clearTimer();
       const changes = changesRef.current;
       try {
         const next = await fetchSoloistStatus(controller.signal);
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && runId === latestRunId) {
           hasFetchedStatusRef.current = true;
           if (changes === changesRef.current) commitStatus(next);
         }
@@ -130,10 +133,12 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
         if (!controller.signal.aborted) hasFetchedStatusRef.current = true;
       }
       if (
+        runId === latestRunId &&
         pollMs &&
         !controller.signal.aborted &&
         (typeof document === 'undefined' || document.visibilityState !== 'hidden')
       ) {
+        clearTimer();
         timer = window.setTimeout(look, pollMs);
       }
     };
@@ -141,6 +146,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     const handleVisibility = () => {
       if (controller.signal.aborted || !pollMs) return;
       if (document.visibilityState === 'hidden') {
+        latestRunId += 1;
         clearTimer();
       } else {
         clearTimer();
@@ -161,6 +167,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     }
 
     return () => {
+      latestRunId += 1;
       controller.abort();
       clearTimer();
       if (typeof document !== 'undefined') {

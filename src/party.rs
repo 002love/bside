@@ -520,7 +520,7 @@ impl From<&PlayerSnapshot> for GuestPlayerSummary {
 }
 
 impl GuestPlayerSummary {
-    pub fn same_state(&self, other: &Self, updated_a: i64, updated_b: i64) -> bool {
+    pub fn same_state(&self, other: &Self) -> bool {
         if self.connected != other.connected
             || self.is_playing != other.is_playing
             || self.is_paused != other.is_paused
@@ -538,23 +538,16 @@ impl GuestPlayerSummary {
             return false;
         }
         let is_advancing = self.is_playing && !self.is_paused && !self.is_buffering;
-        let anchor_a = if self.position_timestamp_ms > 0 {
-            self.position_timestamp_ms
-        } else {
-            updated_a
-        };
-        let anchor_b = if other.position_timestamp_ms > 0 {
-            other.position_timestamp_ms
-        } else {
-            updated_b
-        };
+        // Pass `position_timestamp_ms` directly (without falling back to `updated_at_ms`), because
+        // the guest client only interpolates progress when `position_timestamp_ms > 0`; a `0 -> >0`
+        // transition must emit so the guest progress bar starts advancing.
         crate::spotify::player::same_playback_position(
             is_advancing,
             self.playback_speed,
             self.position_ms,
-            anchor_a,
+            self.position_timestamp_ms,
             other.position_ms,
-            anchor_b,
+            other.position_timestamp_ms,
         )
     }
 }
@@ -600,9 +593,7 @@ impl PartyGuestRoomSnapshot {
             && self.requests == other.requests
             && self.you == other.you
             && self.jam == other.jam
-            && self
-                .player
-                .same_state(&other.player, self.updated_at_ms, other.updated_at_ms)
+            && self.player.same_state(&other.player)
     }
 }
 

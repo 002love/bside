@@ -9,13 +9,14 @@
 //!
 //! This file tells GTK the refresh rate, and on Wayland it lets a window that nobody sees rest.
 
+use std::time::{Duration, Instant};
+
 #[cfg(target_os = "linux")]
 use std::{
     cell::Cell,
     ffi::{c_int, c_void},
     ptr,
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 #[cfg(target_os = "linux")]
@@ -31,6 +32,12 @@ use tauri::WebviewWindow;
 /// that show nothing of a window do not answer until it is visible again.
 #[cfg(target_os = "linux")]
 const HIDDEN_AFTER: Duration = Duration::from_secs(1);
+
+/// How often to re-check the window's monitor refresh rate when painted, so Wayland's async
+/// `wl_surface.enter` and cross-monitor drags between same-scale displays converge without
+/// querying GDK on every frame.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// `struct _GdkFrameTimings` of GTK 3, which has a getter for the refresh interval and no setter.
 /// The same in 3.24.33 and 3.24.52, and [`FrameTimings::agrees_with`] notices if yours differs.
@@ -89,6 +96,18 @@ fn interval_us(rate_mhz: i32) -> Option<i64> {
         .then(|| 1_000_000_000 / i64::from(rate_mhz))
 }
 
+/// Whether `keep_pace` should refresh the cached monitor interval now.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn should_refresh_interval(
+    interval: Option<i64>,
+    last_checked: Option<Instant>,
+    now: Instant,
+) -> bool {
+    interval.is_none()
+        || last_checked
+            .is_none_or(|checked| now.saturating_duration_since(checked) >= REFRESH_CHECK_INTERVAL)
+}
+
 /// Makes the window paint as often as its screen shows pictures, and only while it is visible. The
 /// window has to exist.
 #[cfg(target_os = "linux")]
@@ -107,6 +126,7 @@ pub fn follow_the_screen(window: &WebviewWindow) {
 struct Frames {
     window: glib::WeakRef<gdk::Window>,
     interval: Cell<Option<i64>>,
+    last_checked: Cell<Option<Instant>>,
     is_unknown_gtk: Cell<bool>,
     /// When the desktop was asked to tell that a picture is on the screen, until it does.
     asked: Cell<Option<Instant>>,
@@ -127,6 +147,7 @@ impl Frames {
         let frames = Rc::new(Self {
             window: toplevel_window.downgrade(),
             interval: Cell::new(initial_interval),
+            last_checked: Cell::new(Some(Instant::now())),
             is_unknown_gtk: Cell::new(false),
             asked: Cell::new(None),
             is_resting: Cell::new(false),
@@ -177,12 +198,16 @@ impl Frames {
     fn refresh_screen_interval(&self) {
         self.interval
             .set(self.window.upgrade().as_ref().and_then(screen_interval));
+        self.last_checked.set(Some(Instant::now()));
     }
 
     /// Tells GTK the cached refresh rate after each painted frame.
     fn keep_pace(&self, clock: &gdk::FrameClock) {
         if self.is_unknown_gtk.get() {
             return;
+        }
+        if should_refresh_interval(self.interval.get(), self.last_checked.get(), Instant::now()) {
+            self.refresh_screen_interval();
         }
         if let (Some(timings), Some(interval)) = (clock.current_timings(), self.interval.get()) {
             self.is_unknown_gtk
@@ -419,5 +444,26 @@ mod tests {
             std::mem::offset_of!(FrameTimings, predicted_presentation_time),
             64
         );
+    }
+
+    #[test]
+    fn refresh_check_reprobes_when_missing_or_after_interval() {
+        let start = Instant::now();
+        // Missing interval (e.g. before Wayland wl_surface.enter) always re-checks.
+        assert!(should_refresh_interval(None, Some(start), start));
+        // Missing timestamp always re-checks.
+        assert!(should_refresh_interval(Some(16_666), None, start));
+        // Within 1s window skips per-frame monitor lookup.
+        assert!(!should_refresh_interval(
+            Some(16_666),
+            Some(start),
+            start + Duration::from_millis(500),
+        ));
+        // At >=1s re-checks so cross-monitor Wayland drags converge.
+        assert!(should_refresh_interval(
+            Some(16_666),
+            Some(start),
+            start + REFRESH_CHECK_INTERVAL,
+        ));
     }
 }

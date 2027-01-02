@@ -4038,3 +4038,70 @@ fn feed_new_artists_batched_sql_preserves_semantics_and_tie_breaking() {
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn query_history_paginated_with_known_total_handles_shrunk_rolling_window() {
+    let dir = std::env::temp_dir().join(format!(
+        "bside_history_known_total_test_{}_{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Database::open(&dir.join("test.db")).unwrap();
+
+    let now = Utc::now().timestamp_millis();
+    for i in 0..7 {
+        let act = sample_activity(
+            now - i * 60_000,
+            &format!("spotify:track:t{i}"),
+            &format!("Track {i}"),
+        );
+        db.insert_listen(&act).unwrap();
+    }
+
+    // Simulate a rolling `days` window where page 0 saw 8 rows (`known_total = Some(8)`), then 1
+    // row aged out before page 1 (`offset = 5, limit = 5`) returns only 2 rows (< limit).
+    // Must compute exact `total = 7` and `has_more = false` instead of reusing stale `8`.
+    let last_page = db
+        .query_history_paginated_with_known_total(&[], Some(7), None, ListenKind::All, 5, 5, Some(8))
+        .unwrap();
+    assert_eq!(last_page.items.len(), 2);
+    assert_eq!(last_page.total, 7);
+    assert!(!last_page.has_more);
+
+    // If an entire page aged out (`offset = 8` empty while stale `known_total = Some(10)` > offset),
+    // must fall back to COUNT(*) and return exact `total = 7, has_more = false`.
+    let empty_under_cached = db
+        .query_history_paginated_with_known_total(
+            &[],
+            Some(7),
+            None,
+            ListenKind::All,
+            5,
+            8,
+            Some(10),
+        )
+        .unwrap();
+    assert!(empty_under_cached.items.is_empty());
+    assert_eq!(empty_under_cached.total, 7);
+    assert!(!empty_under_cached.has_more);
+
+    // Full page (`items.len() == limit`) with `end_offset <= cached` reuses `known_total`.
+    let full_page = db
+        .query_history_paginated_with_known_total(&[], Some(7), None, ListenKind::All, 5, 0, Some(7))
+        .unwrap();
+    assert_eq!(full_page.items.len(), 5);
+    assert_eq!(full_page.total, 7);
+    assert!(full_page.has_more);
+
+    // Empty page at/past `known_total` (`offset >= cached`) reuses `known_total` with `has_more = false`.
+    let past_end = db
+        .query_history_paginated_with_known_total(&[], Some(7), None, ListenKind::All, 5, 7, Some(7))
+        .unwrap();
+    assert!(past_end.items.is_empty());
+    assert_eq!(past_end.total, 7);
+    assert!(!past_end.has_more);
+
+    drop(db);
+    let _ = std::fs::remove_dir_all(dir);
+}
