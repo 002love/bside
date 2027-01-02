@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils';
 
 /**
  * A strip that opens to the height of what is in it and closes again, inside `AnimatePresence`. The
- * row of a grid grows exactly as an animated `height: auto` does, border included, but nothing has
- * to be measured for it.
+ * row of a grid grows exactly as an animated `height: auto` does, but nothing has to be measured for
+ * it. The line below is not a part of the row, as it was never a part of what grows.
  */
 export function StripReveal({ className, children }: { className?: string; children: ReactNode }) {
   // Motion knows by itself that a height must not move then, but not that rows are one.
@@ -24,9 +24,9 @@ export function StripReveal({ className, children }: { className?: string; child
         opacity: 0,
         transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT, ...rows },
       }}
-      className="grid grid-cols-[minmax(0,1fr)]"
+      className={cn('grid grid-cols-[minmax(0,1fr)] border-b', className)}
     >
-      <div className={cn('min-h-0 overflow-hidden border-b', className)}>{children}</div>
+      <div className="min-h-0 overflow-hidden">{children}</div>
     </motion.div>
   );
 }

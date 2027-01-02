@@ -949,7 +949,7 @@ describe('PlayerBar', () => {
       pointer(slider, 'pointermove', 30);
       pointer(slider, 'pointermove', 20);
       expect(slider.getAttribute('aria-valuenow')).toBe('20');
-      expect(slider.querySelector<HTMLElement>('[style]')!.style.transform).toBe('translateX(-80%)');
+      expect(slider.querySelector<HTMLElement>('[style]')!.style.width).toBe('20%');
       pointer(slider, 'pointermove', 0);
       expect(byLabel('Unmute')).not.toBeNull();
       expect(barRenders).toBe(before);

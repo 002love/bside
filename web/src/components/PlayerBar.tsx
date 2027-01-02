@@ -581,9 +581,6 @@ const MuteTooltip = memo(function MuteTooltip({ volume }: { volume: VolumeContro
   );
 });
 
-/** Under this it is narrower than its own round ends, which then take their shape from its width. */
-const NARROW_VOLUME = 10;
-
 /** One in the dock and one in the phone's volume popover. They move together. */
 const VolumeSlider = memo(function VolumeSlider({
   volume,
@@ -597,7 +594,6 @@ const VolumeSlider = memo(function VolumeSlider({
   const isDragged = useShownVolume(volume, isVolumeDragged);
   const heldRef = useRef<{ pointerId: number; deviceId: string; rect: DOMRect } | null>(null);
   const lastCommitAtRef = useRef(0);
-  const isNarrow = percent < NARROW_VOLUME;
 
   const letGo = useCallback(() => {
     heldRef.current = null;
@@ -684,32 +680,21 @@ const VolumeSlider = memo(function VolumeSlider({
     >
       {/* Plain, not in the cover's color: the only colored line in the bar is the song. */}
       <div className="relative h-1 w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-1.5 group-focus-visible/vol:h-1.5">
-        <div className={cn('absolute inset-0', !isNarrow && 'overflow-hidden rounded-full')}>
-          <div
-            className="h-full w-full rounded-full bg-[var(--ink-secondary)] transition-colors duration-150 group-hover/vol:bg-white"
-            style={
-              isNarrow
-                ? { width: `${percent}%` }
-                : { transform: `translateX(${percent - 100}%)` }
-            }
-          />
-        </div>
+        {/* A width and not a transform: that would put its end between two pixels of the screen. */}
+        <div
+          className="h-full rounded-full bg-[var(--ink-secondary)] transition-colors duration-150 group-hover/vol:bg-white"
+          style={{ width: `${percent}%` }}
+        />
         {isSupported && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{ transform: `translateX(${percent}%)` }}
-          >
-            <span
-              className={cn(
-                SLIDER_THUMB,
-                'left-0',
-                isDragged
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
-              )}
-            />
-          </div>
+          <span
+            className={cn(
+              SLIDER_THUMB,
+              isDragged
+                ? 'opacity-100'
+                : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
+            )}
+            style={{ left: `${percent}%` }}
+          />
         )}
       </div>
     </div>
