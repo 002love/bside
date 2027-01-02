@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import { Face, FaceStack } from '@/components/library/Faces';
-import { useAvatarMap, useLibraryNav } from '@/components/library/LibraryNav';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useAvatarMap } from '@/components/library/libraryContexts';
 import { songFans, type Fan } from '@/components/library/peopleNow';
 import { Section, TextButton } from '@/components/library/Section';
 import { useLiveColor } from '@/components/library/useLiveColor';

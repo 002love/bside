@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLibraryRefreshTick } from '@/components/library/LibraryNav';
+import { useLibraryRefreshTick } from '@/components/library/libraryContexts';
 import { appendHistoryPage, mergeHistoryRefresh } from '@/lib/historyPages';
 import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage } from '@/lib/pageRequests';
 import {
@@ -60,7 +60,6 @@ export function useOwnHistory(selfUri: string): OwnHistory & { loadMore: () => v
 
   useEffect(() => {
     const force = lastRefresh.current !== refreshTick;
-    lastRefresh.current = refreshTick;
     if (!force && !latest.current.isLoading && isResourceFresh(firstUrl)) return;
     const controller = new AbortController();
     loadResource(firstUrl, isHistoryPage, controller.signal, {
@@ -68,6 +67,7 @@ export function useOwnHistory(selfUri: string): OwnHistory & { loadMore: () => v
     })
       .then((page) => {
         if (controller.signal.aborted) return;
+        lastRefresh.current = refreshTick;
         const before = latest.current;
         const next = mergeHistoryRefresh(before, page);
         // The page that is on its way was counted from where the list no longer begins.

@@ -8,7 +8,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { tellProblem } from '@/components/library/edit/notice';
-import { useLibraryNav, useLibraryRefreshTick } from '@/components/library/LibraryNav';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useLibraryRefreshTick } from '@/components/library/libraryContexts';
 import { playlistLengths } from '@/components/library/playlistLength';
 import type { SongEdit } from '@/components/library/songEdits';
 import { createPartLoader, partsOf, type PartLoader } from '@/components/library/songParts';

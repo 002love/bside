@@ -190,13 +190,14 @@ function useLibraryResource<T>(url: string | null, validate: Validator<T[]>, ref
   useEffect(() => {
     if (!url) return;
     const force = lastRefresh.current !== refreshTick;
-    lastRefresh.current = refreshTick;
     if (!force && initial.data && isResourceFresh(url)) return;
     const controller = new AbortController();
     const { signal } = controller;
     loadResource(url, validate, signal, { staleTimeMs: force ? 0 : DEFAULT_STALE_TIME_MS })
       .then((data) => {
-        if (!signal.aborted) setResult({ url, data });
+        if (signal.aborted) return;
+        lastRefresh.current = refreshTick;
+        setResult((prev) => (prev.url === url && prev.data === data ? prev : { url, data }));
       })
       .catch(() => {
         if (!signal.aborted) setResult((prev) => prev.data ? prev : { url, data: [] });

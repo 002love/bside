@@ -40,21 +40,19 @@ let renders: Record<string, number>;
 let status: Record<string, string>;
 let actions: PlayActions;
 
-function SongProbe({ uri }: { uri: string }) {
-  status[uri] = useSongStatus(uri);
+const noteStatus = (uri: string, now: string) => {
+  status[uri] = now;
   renders[uri] = (renders[uri] ?? 0) + 1;
   return null;
-}
-function ThingProbe({ uri }: { uri: string }) {
-  status[uri] = useThingStatus(uri);
-  renders[uri] = (renders[uri] ?? 0) + 1;
-  return null;
-}
-function ActionsProbe() {
-  actions = usePlayActions();
+};
+const noteActions = (now: PlayActions) => {
+  actions = now;
   renders.actions = (renders.actions ?? 0) + 1;
   return null;
-}
+};
+const SongProbe = ({ uri }: { uri: string }) => noteStatus(uri, useSongStatus(uri));
+const ThingProbe = ({ uri }: { uri: string }) => noteStatus(uri, useThingStatus(uri));
+const ActionsProbe = () => noteActions(usePlayActions());
 
 // The same elements every time, so that only what they subscribe to can draw them again.
 const probes = (

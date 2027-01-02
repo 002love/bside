@@ -10,11 +10,8 @@ import { LIVE_GRID_CLASS, LiveCard, LiveCardSkeleton } from '@/components/friend
 import { LiveNoticeStrip } from '@/components/friends/LiveNoticeStrip';
 import { quietFriends } from '@/components/friends/quietFriends';
 import { useFriendMenu } from '@/components/friends/useFriendMenu';
-import {
-  useLibraryNav,
-  useLibraryPeople,
-  useLibraryRefreshTick,
-} from '@/components/library/LibraryNav';
+import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { useLibraryRefreshTick } from '@/components/library/libraryContexts';
 import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { lookupAvatar } from '@/components/UserAvatar';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';

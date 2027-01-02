@@ -1,4 +1,11 @@
-import { createContext, use, useContext, useMemo, type ReactNode } from 'react';
+import { useContext, useMemo, type ReactNode } from 'react';
+import {
+  AvatarMapContext,
+  NavContext,
+  PeopleContext,
+  RefreshTickContext,
+  type IndexedPeople,
+} from '@/components/library/libraryContexts';
 import { canonicalLiveContextUri } from '@/lib/pageRequests';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 
@@ -38,14 +45,6 @@ export interface LibraryPeople {
   /** Pre-indexed live friends by lowercase album name for O(1) album listener lookup. */
   liveByAlbumName?: ReadonlyMap<string, readonly LiveFriendItem[]>;
 }
-
-/** With everybody indexed, as the provider hands it out. */
-type IndexedPeople = Required<LibraryPeople>;
-
-const NavContext = createContext<LibraryNav | null>(null);
-const RefreshTickContext = createContext<number | null>(null);
-const PeopleContext = createContext<IndexedPeople | null>(null);
-const AvatarMapContext = createContext<AvatarMap | null>(null);
 
 export function LibraryProvider({
   nav,
@@ -123,34 +122,6 @@ export function useLibraryNav(): LibraryNav {
   const nav = useOptionalLibraryNav();
   if (!nav) throw new Error('useLibraryNav needs a LibraryProvider');
   return nav;
-}
-
-export function useOptionalLibraryRefreshTick(): number | null {
-  return useContext(RefreshTickContext);
-}
-
-export function useLibraryRefreshTick(): number {
-  const tick = useOptionalLibraryRefreshTick();
-  if (tick === null) throw new Error('useLibraryRefreshTick needs a LibraryProvider');
-  return tick;
-}
-
-export function useOptionalAvatarMap(): AvatarMap | null {
-  return useContext(AvatarMapContext);
-}
-
-export function useAvatarMap(): AvatarMap {
-  const map = useOptionalAvatarMap();
-  if (!map) throw new Error('useAvatarMap needs a LibraryProvider');
-  return map;
-}
-
-const NOBODY: readonly LiveFriendItem[] = [];
-
-/** Who plays right now, for a page that has to know it only in rare cases. Otherwise nobody. */
-export function useLiveFriendsIf(isAsked: boolean): readonly LiveFriendItem[] {
-  // Not asked, it is not drawn again with every song somebody starts.
-  return isAsked ? (use(PeopleContext)?.liveFriends ?? NOBODY) : NOBODY;
 }
 
 export function useLibraryPeople(): IndexedPeople {

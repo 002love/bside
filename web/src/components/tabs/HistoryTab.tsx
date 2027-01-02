@@ -487,7 +487,6 @@ export const HistoryTab = memo(function HistoryTab({
 
   useEffect(() => {
     const force = lastRefresh.current !== refreshTick;
-    lastRefresh.current = refreshTick;
     if (!force && !historyRef.current.loading && isResourceFresh(firstPageUrl)) return;
 
     const controller = new AbortController();
@@ -499,6 +498,7 @@ export const HistoryTab = memo(function HistoryTab({
         });
     request.then((page) => {
       if (signal.aborted) return;
+      lastRefresh.current = refreshTick;
       const prev = historyRef.current;
       const refreshed = mergeHistoryRefresh(prev, page);
       if (refreshed.offset === 0 && (prev.offset > 0 || page.total !== prev.firstPageTotal)) {

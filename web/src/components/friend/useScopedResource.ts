@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useOptionalLibraryRefreshTick } from '@/components/library/LibraryNav';
+import { useRefreshTickOr } from '@/components/library/libraryContexts';
 import {
   cachedResource,
   DEFAULT_STALE_TIME_MS,
-  isResourceFresh,
   loadResource,
   type Validator,
 } from '@/lib/resourceCache';
@@ -72,7 +71,7 @@ export interface ScopedResourceOptions<T> {
   owner: string;
   url: string;
   days?: number | null;
-  /** Defaults to `useOptionalLibraryRefreshTick() ?? 0` when omitted. */
+  /** That of the app when omitted. */
   refreshTick?: number;
   /** Reuse fresh cached data on mount / Activity reactivation when not invalidated or forced. */
   staleTimeMs?: number;
@@ -97,50 +96,38 @@ export function useScopedResource<T>({
   enabled = true,
   isValid,
 }: ScopedResourceOptions<T>): ResourceView<T> & { retry: () => void } {
-  const contextRefreshTick = useOptionalLibraryRefreshTick();
-  const effectiveRefreshTick = refreshTick ?? contextRefreshTick ?? 0;
+  const effectiveRefreshTick = useRefreshTickOr(refreshTick);
   const [state, setState] = useState<ResourceState<T> | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const lastRunRef = useRef<{
-    owner: string;
-    url: string;
-    days: number | null;
-    refreshTick: number;
-    attempt: number;
-  } | null>(null);
+  /** What was answered last, and when it was asked. */
+  const answered = useRef<{ url: string; refreshTick: number; attempt: number } | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
-    const prev = lastRunRef.current;
-    const isSameQuery =
-      prev !== null && prev.owner === owner && prev.url === url && prev.days === days;
-    const forced =
-      prev !== null && (prev.refreshTick !== effectiveRefreshTick || prev.attempt !== attempt);
-    const isReactivation = isSameQuery && !forced;
-    lastRunRef.current = {
-      owner,
-      url,
-      days,
-      refreshTick: effectiveRefreshTick,
-      attempt,
-    };
-
-    const effectiveStaleTimeMs = forced
-      ? 0
-      : (staleTimeMs ?? (isReactivation ? DEFAULT_STALE_TIME_MS : 0));
-    if (effectiveStaleTimeMs > 0 && isResourceFresh(url, effectiveStaleTimeMs)) {
-      const known = cachedResource(url, isValid);
-      if (known !== null) return;
-    }
+    const last = answered.current?.url === url ? answered.current : null;
+    // Another tick or attempt means that what is known is out of date. Without one, only a page that
+    // was hidden and is shown again comes here with the same address.
+    const isForced =
+      last !== null && (last.refreshTick !== effectiveRefreshTick || last.attempt !== attempt);
+    const maxAgeMs = isForced ? 0 : (staleTimeMs ?? (last === null ? 0 : DEFAULT_STALE_TIME_MS));
 
     const controller = new AbortController();
-
-    loadResource(url, isValid, controller.signal, { staleTimeMs: effectiveStaleTimeMs })
+    loadResource(url, isValid, controller.signal, { staleTimeMs: maxAgeMs })
       .then((json) => {
-        if (!controller.signal.aborted) setState(resourceLoaded(owner, url, days, json));
+        if (controller.signal.aborted) return;
+        answered.current = { url, refreshTick: effectiveRefreshTick, attempt };
+        setState((prev) => {
+          const isKnown =
+            prev?.owner === owner &&
+            prev.data === json &&
+            prev.loadedUrl === url &&
+            prev.loadedDays === days &&
+            prev.failedUrl === null;
+          return isKnown ? prev : resourceLoaded(owner, url, days, json);
+        });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState((prevState) => resourceFailed(prevState, owner, url));
+        if (!controller.signal.aborted) setState((prev) => resourceFailed(prev, owner, url));
       });
 
     return () => controller.abort();

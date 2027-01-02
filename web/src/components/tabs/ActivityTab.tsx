@@ -4,11 +4,8 @@ import { LIST_ROW_CLASS, LoadError, SkeletonRows } from '@/components/friend/par
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import { ChangesList } from '@/components/friends/ChangesList';
 import { groupFollows } from '@/components/friends/follows';
-import {
-  useAvatarMap,
-  useLibraryNav,
-  useLibraryRefreshTick,
-} from '@/components/library/LibraryNav';
+import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useAvatarMap, useLibraryRefreshTick } from '@/components/library/libraryContexts';
 import { Section } from '@/components/library/Section';
 import { lookupAvatar, UserAvatar } from '@/components/UserAvatar';
 import { buildApiUrl, isArrayOf } from '@/lib/pageRequests';
