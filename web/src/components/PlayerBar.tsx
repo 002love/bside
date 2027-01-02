@@ -2,12 +2,15 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
@@ -15,7 +18,8 @@ import { AlertCircle, ArrowUpRight, Loader2 } from 'lucide-react';
 import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { PopoverSurface } from '@/components/ui/popover';
 import { TooltipSuppressed } from '@/components/ui/tooltip';
-import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { MOTION_DURATION } from '@/components/ui/motion';
+import { StripReveal } from '@/components/ui/StripReveal';
 import { CoverArt } from '@/components/CoverArt';
 import { DjCoverArt } from '@/components/DjCoverArt';
 import { rerouteDj } from '@/components/dj/useDj';
@@ -25,6 +29,7 @@ import { useOpenedPicker } from '@/components/library/edit/picker';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { ListenAlongPopover } from '@/components/ListenAlongPopover';
 import { SleepTimerPopover } from '@/components/SleepTimerPopover';
+import { SleepTimerRemaining } from '@/components/SleepTimerRemaining';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { PixelEq } from '@/components/PixelEq';
 import { SIDE_PANEL_ID } from '@/components/side/panelId';
@@ -63,7 +68,11 @@ import type {
 } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
 import { usePreloadCovers } from '@/hooks/usePreloadCovers';
-import { useSleepTimer } from '@/hooks/useSleepTimer';
+import {
+  useSleepTimer,
+  useSleepTimerRemaining,
+  type UseSleepTimerResult,
+} from '@/hooks/useSleepTimer';
 import { useSoloist } from '@/hooks/useSoloist';
 import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
@@ -215,6 +224,18 @@ const SEEK_TIME = 'min-w-8 shrink-0 text-[12px] tabular-nums text-[var(--ink-mut
 const SLIDER_THUMB =
   'pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white transition-opacity duration-150';
 
+/** No plates behind the icons, in any state: hovering, or an open popover, turns the icon white. */
+function barButtonClass(onColor: boolean, active = false, shape = BAR_BUTTON): string {
+  return cn(
+    shape,
+    active
+      ? 'text-white'
+      : onColor
+        ? 'text-white/60 hover:text-white'
+        : 'text-[var(--ink-secondary)] hover:text-white',
+  );
+}
+
 function PlayToggleGlyph({
   busy,
   playing,
@@ -288,6 +309,8 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const scrubTrackUriRef = useRef<string | null>(null);
+  // Measured once per drag: it cannot move under the pointer, and asking on every move costs a layout.
+  const dragRectRef = useRef<DOMRect | null>(null);
   const scrubMs = scrub && scrub.trackUri === trackUri ? scrub.ms : null;
   const thumbActive = hovered || focused || scrubMs != null;
 
@@ -295,14 +318,14 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
   const displayProgress =
     durationMs > 0 ? Math.min(1, Math.max(0, displayPositionMs / durationMs)) : 0;
 
-  positionMsRef.current = displayPositionMs;
+  useLayoutEffect(() => {
+    positionMsRef.current = displayPositionMs;
+  }, [positionMsRef, displayPositionMs]);
 
   const positionFromClientX = useCallback(
     (clientX: number): number => {
-      const el = seekTrackRef.current;
-      if (!el || durationMs <= 0) return 0;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0) return 0;
+      const rect = dragRectRef.current ?? seekTrackRef.current?.getBoundingClientRect();
+      if (!rect || durationMs <= 0 || rect.width <= 0) return 0;
       const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       return Math.round(ratio * durationMs);
     },
@@ -315,6 +338,7 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       scrubTrackUriRef.current = trackUri;
+      dragRectRef.current = e.currentTarget.getBoundingClientRect();
       setScrub({ trackUri, ms: positionFromClientX(e.clientX) });
     },
     [canSeek, trackUri, positionFromClientX],
@@ -331,16 +355,18 @@ const PlayerSeekBar = memo(function PlayerSeekBar({
   const onPointerUp = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       const wasScrubbing = trackUri !== null && scrubTrackUriRef.current === trackUri;
+      const landedMs = wasScrubbing && canSeek ? positionFromClientX(e.clientX) : null;
       scrubTrackUriRef.current = null;
+      dragRectRef.current = null;
       setScrub(null);
-      if (!wasScrubbing || !canSeek) return;
-      onSeek(positionFromClientX(e.clientX));
+      if (landedMs !== null) onSeek(landedMs);
     },
     [trackUri, canSeek, onSeek, positionFromClientX],
   );
 
   const onPointerCancel = useCallback(() => {
     scrubTrackUriRef.current = null;
+    dragRectRef.current = null;
     setScrub(null);
   }, []);
 
@@ -457,6 +483,304 @@ const MiniProgressLine = memo(function MiniProgressLine({
   );
 });
 
+interface VolumeDrag {
+  deviceId: string;
+  value: number;
+}
+
+/** Where a volume slider is dragged to right now. The bar itself is not drawn anew for it. */
+function createVolumeDrag() {
+  let drag: VolumeDrag | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => drag,
+    set: (next: VolumeDrag | null) => {
+      if (next === drag) return;
+      drag = next;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
+interface VolumeControl {
+  drag: ReturnType<typeof createVolumeDrag>;
+  deviceId: string | undefined;
+  /** What the device reports. */
+  percent: number;
+  isSupported: boolean;
+  set: (percent: number) => void;
+  /** Sets it and keeps it as the level to come back to after a mute. */
+  choose: (percent: number) => void;
+  toggleMute: () => void;
+}
+
+/** What to show of the volume, the dragged value first. */
+function shownVolume({ drag, deviceId, percent }: VolumeControl): number {
+  const dragged = drag.get();
+  return dragged && dragged.deviceId === deviceId ? dragged.value : percent;
+}
+
+function shownVolumeLevel(volume: VolumeControl): 0 | 1 | 2 {
+  const percent = shownVolume(volume);
+  return !volume.isSupported || percent === 0 ? 0 : percent < 50 ? 1 : 2;
+}
+
+function useShownVolume<T extends number | boolean>(
+  volume: VolumeControl,
+  pick: (volume: VolumeControl) => T,
+): T {
+  return useSyncExternalStore(volume.drag.subscribe, () => pick(volume));
+}
+
+const isMuted = (volume: VolumeControl) => shownVolume(volume) === 0;
+const isVolumeDragged = (volume: VolumeControl) =>
+  volume.drag.get() !== null && volume.drag.get()?.deviceId === volume.deviceId;
+
+const ShownVolumeIcon = memo(function ShownVolumeIcon({ volume }: { volume: VolumeControl }) {
+  return <VolumeIcon level={useShownVolume(volume, shownVolumeLevel)} />;
+});
+
+const ShownVolumePercent = memo(function ShownVolumePercent({ volume }: { volume: VolumeControl }) {
+  return <>{useShownVolume(volume, shownVolume)}%</>;
+});
+
+const MuteButton = memo(function MuteButton({
+  volume,
+  className,
+}: {
+  volume: VolumeControl;
+  className: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={volume.toggleMute}
+      disabled={!volume.isSupported}
+      aria-label={useShownVolume(volume, isMuted) ? 'Unmute' : 'Mute'}
+      className={className}
+    >
+      <ShownVolumeIcon volume={volume} />
+    </button>
+  );
+});
+
+const MuteTooltip = memo(function MuteTooltip({ volume }: { volume: VolumeControl }) {
+  const percent = useShownVolume(volume, shownVolume);
+  return (
+    <>
+      {!volume.isSupported
+        ? 'Volume control not supported on this device'
+        : percent === 0
+          ? 'Unmute'
+          : `Mute (${percent}%)`}
+    </>
+  );
+});
+
+/** Under this it is narrower than its own round ends, which then take their shape from its width. */
+const NARROW_VOLUME = 10;
+
+/** One in the dock and one in the phone's volume popover. They move together. */
+const VolumeSlider = memo(function VolumeSlider({
+  volume,
+  className,
+}: {
+  volume: VolumeControl;
+  className: string;
+}) {
+  const { drag, deviceId, isSupported, set, choose } = volume;
+  const percent = useShownVolume(volume, shownVolume);
+  const isDragged = useShownVolume(volume, isVolumeDragged);
+  const heldRef = useRef<{ pointerId: number; deviceId: string; rect: DOMRect } | null>(null);
+  const lastCommitAtRef = useRef(0);
+  const isNarrow = percent < NARROW_VOLUME;
+
+  const letGo = useCallback(() => {
+    heldRef.current = null;
+    drag.set(null);
+  }, [drag]);
+  useEffect(
+    () => () => {
+      if (heldRef.current) letGo();
+    },
+    [letGo],
+  );
+
+  const percentAt = (clientX: number, rect: DOMRect): number => {
+    if (rect.width <= 0) return 0;
+    return Math.round(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * 100);
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isSupported || !deviceId || e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    heldRef.current = { pointerId: e.pointerId, deviceId, rect };
+    drag.set({ deviceId, value: percentAt(e.clientX, rect) });
+  };
+
+  const handlePointer = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const held = heldRef.current;
+    if (!held || e.pointerId !== held.pointerId) return;
+    const finished = e.type === 'pointerup';
+    if (
+      !isSupported || deviceId !== held.deviceId ||
+      !e.currentTarget.hasPointerCapture(e.pointerId) ||
+      (!finished && !(e.buttons & 1))
+    ) {
+      letGo();
+      return;
+    }
+    const next = percentAt(e.clientX, held.rect);
+    if (finished) letGo();
+    else drag.set({ deviceId, value: next });
+    const now = Date.now();
+    // Overshooting the end while dragging should not briefly blast the output.
+    if (finished || (next < 100 && now - lastCommitAtRef.current >= 140)) {
+      lastCommitAtRef.current = now;
+      if (finished) choose(next);
+      else set(next);
+    }
+  };
+
+  const handlePointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (heldRef.current?.pointerId === e.pointerId) letGo();
+  };
+
+  return (
+    <div
+      role="slider"
+      tabIndex={isSupported ? 0 : -1}
+      aria-label="Volume"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-disabled={!isSupported}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointer}
+      onPointerUp={handlePointer}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
+      onKeyDown={(e) => {
+        if (!isSupported) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          choose(Math.min(100, percent + 5));
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          choose(Math.max(0, percent - 5));
+        }
+      }}
+      className={cn(
+        'group/vol relative flex h-5 items-center touch-none focus-visible:outline-none',
+        className,
+        isSupported ? 'cursor-pointer' : 'cursor-default opacity-35',
+      )}
+    >
+      {/* Plain, not in the cover's color: the only colored line in the bar is the song. */}
+      <div className="relative h-1 w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-1.5 group-focus-visible/vol:h-1.5">
+        <div className={cn('absolute inset-0', !isNarrow && 'overflow-hidden rounded-full')}>
+          <div
+            className="h-full w-full rounded-full bg-[var(--ink-secondary)] transition-colors duration-150 group-hover/vol:bg-white"
+            style={
+              isNarrow
+                ? { width: `${percent}%` }
+                : { transform: `translateX(${percent - 100}%)` }
+            }
+          />
+        </div>
+        {isSupported && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{ transform: `translateX(${percent}%)` }}
+          >
+            <span
+              className={cn(
+                SLIDER_THUMB,
+                'left-0',
+                isDragged
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
+              )}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+/** The button counts down in its label and its tooltip as well, so it is drawn anew as a whole. */
+const SleepTimerTrigger = memo(function SleepTimerTrigger({
+  sleepTimer,
+  isOpen,
+  onToggle,
+  buttonRef,
+  inTopSlot,
+  onColor,
+  activeColor,
+}: {
+  sleepTimer: UseSleepTimerResult;
+  isOpen: boolean;
+  onToggle: () => void;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  inTopSlot: boolean;
+  onColor: boolean;
+  activeColor: string;
+}) {
+  const remainingMs = useSleepTimerRemaining();
+  const { active } = sleepTimer;
+  const left =
+    sleepTimer.mode === 'duration' && remainingMs != null
+      ? formatSleepTimerRemaining(remainingMs)
+      : null;
+  return (
+    <InfoTooltip
+      content={
+        !active
+          ? 'Sleep timer'
+          : left
+            ? `Sleep timer · ${left} remaining`
+            : 'Sleep timer · End of track'
+      }
+      side={inTopSlot ? 'bottom' : 'top'}
+      className={cn('shrink-0', !inTopSlot && 'hidden @dock/bar:inline-flex')}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onToggle}
+        aria-label={
+          !active
+            ? 'Sleep timer'
+            : left
+              ? `Sleep timer, ${left} remaining`
+              : 'Sleep timer, end of track'
+        }
+        aria-expanded={isOpen}
+        style={active && !onColor ? { color: activeColor } : undefined}
+        className={cn(
+          barButtonClass(onColor, isOpen || active, active ? BAR_BUTTON_LABELED : BAR_BUTTON),
+          'shrink-0 gap-1.5',
+        )}
+      >
+        <SleepTimerIcon bold={active} className="h-5 w-5 shrink-0" />
+        {active && (
+          <span className="text-[13px] font-medium tabular-nums">
+            <SleepTimerRemaining sleepTimer={sleepTimer} end="End" />
+          </span>
+        )}
+      </button>
+    </InfoTooltip>
+  );
+});
+
 /** Matches `--container-dock: 45rem` (720px) in index.css. */
 const DOCK_MIN_PX = 720;
 
@@ -500,18 +824,27 @@ export const PlayerBar = memo(function PlayerBar({
   const soloist = useSoloist(devicesOpen);
   // Match the server's preference for a ready local player when Connect is idle.
   // Otherwise only preselect an output when the choice is unambiguous.
-  const availableDevices = player.devices.filter((d) => !d.is_offline && !d.is_restricted);
+  const { devices } = player;
+  const availableDevices = useMemo(
+    () => devices.filter((d) => !d.is_offline && !d.is_restricted),
+    [devices],
+  );
   const localId = soloist.status?.phase === 'ready' ? soloist.status.device_id : null;
   const selectedDevice = activeDevice ?? (player.connected && !player.snapshot?.active_device_id
     ? availableDevices.find((d) => d.id === localId) ??
       (availableDevices.length === 1 ? availableDevices[0] : null)
     : null);
+  const builtInId = soloist.status?.device_id;
+  const sortedDevices = useMemo(
+    () =>
+      devicesOpen
+        ? [...devices].sort((a, b) => Number(b.id === builtInId) - Number(a.id === builtInId))
+        : [],
+    [devicesOpen, devices, builtInId],
+  );
   const volumePercent = selectedDevice?.volume_percent;
   const volumeDeviceId = selectedDevice?.id;
-  const setVolume = useCallback(
-    (percent: number) => player.setVolume(percent, volumeDeviceId),
-    [player, volumeDeviceId],
-  );
+  const { seek, previous, setVolume: setPlayerVolume } = player;
   const canSeek = Boolean(
     canMove && track && player.durationMs > 0 && player.restrictions.can_seek,
   );
@@ -524,9 +857,9 @@ export const PlayerBar = memo(function PlayerBar({
 
   const handleSeek = useCallback(
     (positionMs: number) => {
-      void player.seek(positionMs);
+      void seek(positionMs);
     },
-    [player.seek],
+    [seek],
   );
 
   const isEpisode = track?.uri.startsWith('spotify:episode:');
@@ -537,11 +870,11 @@ export const PlayerBar = memo(function PlayerBar({
   const handlePrevious = useCallback(() => {
     const currentPositionMs = positionMsRef.current;
     if (currentPositionMs >= PREVIOUS_RESTART_THRESHOLD_MS && canSeek) {
-      void player.seek(0);
+      void seek(0);
     } else {
-      void player.previous();
+      void previous();
     }
-  }, [player.seek, player.previous, canSeek]);
+  }, [seek, previous, canSeek]);
 
   const footerRef = useRef<HTMLElement>(null);
   const [isMiniBar, setIsMiniBar] = useState(false);
@@ -584,8 +917,11 @@ export const PlayerBar = memo(function PlayerBar({
   const volumeBtnRef = useRef<HTMLButtonElement>(null);
   const textBtnRef = useRef<HTMLButtonElement>(null);
 
-  const refreshPlayerRef = useRef(player.refresh);
-  refreshPlayerRef.current = player.refresh;
+  const { refresh } = player;
+  const refreshPlayerRef = useRef(refresh);
+  useLayoutEffect(() => {
+    refreshPlayerRef.current = refresh;
+  }, [refresh]);
 
   // Silently refresh the devices when their popover opens
   useEffect(() => {
@@ -594,15 +930,7 @@ export const PlayerBar = memo(function PlayerBar({
     }
   }, [devicesOpen]);
 
-  // Volume drag state
-  const [volumeDrag, setVolumeDrag] = useState<{
-    deviceId: string;
-    pointerId: number;
-    value: number;
-  } | null>(null);
-  const dragVolume = volumeDrag && volumeDrag.deviceId === volumeDeviceId ? volumeDrag.value : null;
   const lastNonZeroVolumeRef = useRef(new Map<string, number>());
-  const lastVolumeCommitAtRef = useRef<number>(0);
 
   const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
   const hostPalette = useCoverAccent(
@@ -626,90 +954,51 @@ export const PlayerBar = memo(function PlayerBar({
     return () => window.clearTimeout(timer);
   }, [volumeDeviceId, volumePercent]);
 
-  const chooseVolume = (level: number) => {
-    if (volumeDeviceId && level > 0) lastNonZeroVolumeRef.current.set(volumeDeviceId, level);
-    void setVolume(level);
-  };
-
   const { togglePlay } = player;
   const showSetup = !track && !activeDevice && player.connected && offerBuiltInPlayer &&
     availableDevices.length === 0;
   const canPlayPause = canPause && Boolean(track || activeDevice || showSetup);
-  const handlePlay = () => {
+  const handlePlay = useCallback(() => {
     if (showSetup) onOpenPlayerSettings?.();
     else void togglePlay();
-  };
+  }, [showSetup, onOpenPlayerSettings, togglePlay]);
   useSpaceKey(handlePlay, canPlayPause);
 
   const supportsVolume = Boolean(selectedDevice?.supports_volume);
-  const currentVolume = dragVolume ?? volumePercent ?? 0;
-
-  // Measures the slider that received the event: there is one in the dock and one in the
-  // phone volume popover.
-  const volumeFromPointer = useCallback((e: ReactPointerEvent<HTMLDivElement>): number => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return 0;
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    return Math.round(ratio * 100);
-  }, []);
-
-  const handleVolumePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!supportsVolume || !volumeDeviceId || e.button !== 0 || !e.isPrimary) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setVolumeDrag({
+  const [volumeDrag] = useState(createVolumeDrag);
+  const volume = useMemo<VolumeControl>(() => {
+    const set = (percent: number) => void setPlayerVolume(percent, volumeDeviceId);
+    const control: VolumeControl = {
+      drag: volumeDrag,
       deviceId: volumeDeviceId,
-      pointerId: e.pointerId,
-      value: volumeFromPointer(e),
-    });
-  };
-
-  const handleVolumePointer = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!volumeDrag || e.pointerId !== volumeDrag.pointerId) return;
-    const finished = e.type === 'pointerup';
-    if (
-      !supportsVolume || volumeDeviceId !== volumeDrag.deviceId ||
-      !e.currentTarget.hasPointerCapture(e.pointerId) ||
-      (!finished && !(e.buttons & 1))
-    ) {
-      setVolumeDrag(null);
-      return;
-    }
-    const next = volumeFromPointer(e);
-    setVolumeDrag(finished ? null : { ...volumeDrag, value: next });
-    const now = Date.now();
-    // Overshooting the end while dragging should not briefly blast the output.
-    if (finished || (next < 100 && now - lastVolumeCommitAtRef.current >= 140)) {
-      lastVolumeCommitAtRef.current = now;
-      if (finished) chooseVolume(next);
-      else void setVolume(next);
-    }
-  };
-
-  const handleVolumePointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (volumeDrag?.pointerId === e.pointerId) setVolumeDrag(null);
-  };
-
-  const handleToggleMute = () => {
-    if (!supportsVolume || !volumeDeviceId) return;
-    if (currentVolume > 0) {
-      void setVolume(0);
-    } else {
-      void setVolume(lastNonZeroVolumeRef.current.get(volumeDeviceId) ?? 65);
-    }
-  };
-
-  const volumeLevel = !supportsVolume || currentVolume === 0 ? 0 : currentVolume < 50 ? 1 : 2;
+      percent: volumePercent ?? 0,
+      isSupported: supportsVolume,
+      set,
+      choose: (percent) => {
+        if (volumeDeviceId && percent > 0) lastNonZeroVolumeRef.current.set(volumeDeviceId, percent);
+        set(percent);
+      },
+      toggleMute: () => {
+        if (!supportsVolume || !volumeDeviceId) return;
+        set(shownVolume(control) > 0 ? 0 : (lastNonZeroVolumeRef.current.get(volumeDeviceId) ?? 65));
+      },
+    };
+    return control;
+  }, [volumeDrag, volumeDeviceId, volumePercent, supportsVolume, setPlayerVolume]);
 
   // What failed because bside was gone is over once it is back.
   const isServerGone = useServerGone();
+  const isPlayerCutOff = player.error?.code === 'network_error';
+  const isAlongCutOff = listenAlong.error?.code === 'network_error';
+  const { clearError: clearPlayerError } = player;
+  const { clearError: clearAlongError } = listenAlong;
   const clearErrorsRef = useRef(() => {});
   useEffect(() => {
     clearErrorsRef.current = () => {
-      if (player.error?.code === 'network_error') player.clearError();
-      if (listenAlong.error?.code === 'network_error') listenAlong.clearError();
+      if (isPlayerCutOff) clearPlayerError();
+      if (isAlongCutOff) clearAlongError();
     };
-  });
+  }, [isPlayerCutOff, isAlongCutOff, clearPlayerError, clearAlongError]);
   const wasServerGone = useRef(false);
   useEffect(() => {
     if (wasServerGone.current && !isServerGone) clearErrorsRef.current();
@@ -801,64 +1090,17 @@ export const PlayerBar = memo(function PlayerBar({
 
   const contextLabel = getContextLabel(effectiveContext);
 
-  const renderVolumeSlider = (widthClass: string) => (
-    <div
-      role="slider"
-      tabIndex={supportsVolume ? 0 : -1}
-      aria-label="Volume"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={currentVolume}
-      aria-disabled={!supportsVolume}
-      onPointerDown={handleVolumePointerDown}
-      onPointerMove={handleVolumePointer}
-      onPointerUp={handleVolumePointer}
-      onPointerCancel={handleVolumePointerCancel}
-      onLostPointerCapture={handleVolumePointerCancel}
-      onKeyDown={(e) => {
-        if (!supportsVolume) return;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          chooseVolume(Math.min(100, currentVolume + 5));
-        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-          e.preventDefault();
-          chooseVolume(Math.max(0, currentVolume - 5));
-        }
-      }}
-      className={cn(
-        'group/vol relative flex h-5 items-center touch-none focus-visible:outline-none',
-        widthClass,
-        supportsVolume ? 'cursor-pointer' : 'cursor-default opacity-35',
-      )}
-    >
-      {/* Plain, not in the cover's color: the only colored line in the bar is the song. */}
-      <div className="relative h-1 w-full rounded-full bg-white/[0.14] transition-[height] duration-150 group-hover/vol:h-1.5 group-focus-visible/vol:h-1.5">
-        <div
-          className="h-full rounded-full bg-[var(--ink-secondary)] transition-colors duration-150 group-hover/vol:bg-white"
-          style={{ width: `${currentVolume}%` }}
-        />
-        {supportsVolume && (
-          <span
-            className={cn(
-              SLIDER_THUMB,
-              dragVolume != null
-                ? 'opacity-100'
-                : 'opacity-0 group-hover/vol:opacity-100 group-focus-visible/vol:opacity-100',
-            )}
-            style={{ left: `${currentVolume}%` }}
-          />
-        )}
-      </div>
-    </div>
+  const savedSong = useMemo(
+    () =>
+      track &&
+      canSave(track.uri) && {
+        uri: track.uri,
+        name: track.name,
+        artistNames: track.artists.map((artist) => artist.name).join(', '),
+        coverUrl: track.cover_url,
+      },
+    [track],
   );
-
-  const savedSong = track &&
-    canSave(track.uri) && {
-      uri: track.uri,
-      name: track.name,
-      artistNames: track.artists.map((artist) => artist.name).join(', '),
-      coverUrl: track.cover_url,
-    };
 
   // The one of the plus is in here as well, so that the fullscreen view keeps its bar under it.
   const isPickerOpen = useOpenedPicker() !== null;
@@ -883,23 +1125,23 @@ export const PlayerBar = memo(function PlayerBar({
   // corner (rendered there through a portal, so their state and popovers stay here). That corner
   // is outside the bar, so what shows there can't depend on the bar's own width.
   const onColor = immersive;
-  // No plates behind the icons, in any state: hovering, or an open popover, turns the icon white.
-  const barButton = (active = false, shape = BAR_BUTTON) =>
-    cn(
-      shape,
-      active
-        ? 'text-white'
-        : onColor
-          ? 'text-white/60 hover:text-white'
-          : 'text-[var(--ink-secondary)] hover:text-white',
-    );
-  const closePopovers = () => {
-    setDevicesOpen(false);
-    setLaPopoverOpen(false);
-    setSleepTimerOpen(false);
-    setVolumeOpen(false);
-    setTextOpen(false);
-  };
+  const barButton = (active = false, shape = BAR_BUTTON) => barButtonClass(onColor, active, shape);
+  const closeDevices = useCallback(() => setDevicesOpen(false), []);
+  const closeLa = useCallback(() => setLaPopoverOpen(false), []);
+  const closeSleepTimer = useCallback(() => setSleepTimerOpen(false), []);
+  const closeVolume = useCallback(() => setVolumeOpen(false), []);
+  const closeText = useCallback(() => setTextOpen(false), []);
+  const closePopovers = useCallback(() => {
+    closeDevices();
+    closeLa();
+    closeSleepTimer();
+    closeVolume();
+    closeText();
+  }, [closeDevices, closeLa, closeSleepTimer, closeVolume, closeText]);
+  const toggleSleepTimer = useCallback(() => {
+    closePopovers();
+    setSleepTimerOpen(!sleepTimerOpen);
+  }, [closePopovers, sleepTimerOpen]);
 
   const volumeButton = (visibility: string) => (
     <button
@@ -914,7 +1156,7 @@ export const PlayerBar = memo(function PlayerBar({
       aria-expanded={volumeOpen}
       className={cn(barButton(volumeOpen), visibility)}
     >
-      <VolumeIcon level={volumeLevel} />
+      <ShownVolumeIcon volume={volume} />
     </button>
   );
 
@@ -1012,56 +1254,15 @@ export const PlayerBar = memo(function PlayerBar({
 
       {/* Keep the bottom bar quiet while no timer is running; fullscreen always shows it. */}
       {(actionsInTopSlot || sleepTimer.active || sleepTimerOpen) && (
-        <InfoTooltip
-          content={
-            sleepTimer.active
-              ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                ? `Sleep timer · ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
-                : 'Sleep timer · End of track'
-              : 'Sleep timer'
-          }
-          side={sideTooltipSide}
-          className={cn('shrink-0', !actionsInTopSlot && 'hidden @dock/bar:inline-flex')}
-        >
-          <button
-            ref={sleepTimerBtnRef}
-            type="button"
-            onClick={() => {
-              const next = !sleepTimerOpen;
-              closePopovers();
-              setSleepTimerOpen(next);
-            }}
-            aria-label={
-              sleepTimer.active
-                ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                  ? `Sleep timer, ${formatSleepTimerRemaining(sleepTimer.remainingMs)} remaining`
-                  : 'Sleep timer, end of track'
-                : 'Sleep timer'
-            }
-            aria-expanded={sleepTimerOpen}
-            style={
-              sleepTimer.active && !onColor
-                ? { color: switchedOnColor(palette.rgb) }
-                : undefined
-            }
-            className={cn(
-              barButton(
-                sleepTimerOpen || sleepTimer.active,
-                sleepTimer.active ? BAR_BUTTON_LABELED : BAR_BUTTON,
-              ),
-              'shrink-0 gap-1.5',
-            )}
-          >
-            <SleepTimerIcon bold={sleepTimer.active} className="h-5 w-5 shrink-0" />
-            {sleepTimer.active && (
-              <span className="text-[13px] font-medium tabular-nums">
-                {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                  ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-                  : 'End'}
-              </span>
-            )}
-          </button>
-        </InfoTooltip>
+        <SleepTimerTrigger
+          sleepTimer={sleepTimer}
+          isOpen={sleepTimerOpen}
+          onToggle={toggleSleepTimer}
+          buttonRef={sleepTimerBtnRef}
+          inTopSlot={actionsInTopSlot}
+          onColor={onColor}
+          activeColor={switchedOnColor(palette.rgb)}
+        />
       )}
 
       {onToggleQueue && (
@@ -1214,25 +1415,13 @@ export const PlayerBar = memo(function PlayerBar({
       {/* Listen along: who, how it is going, and the way out, always on one line */}
       <AnimatePresence initial={false}>
         {listenAlong.active && (
-          <motion.div
+          <StripReveal
             key="listen-along-strip"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{
-              height: 'auto',
-              opacity: 1,
-              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
-            }}
-            exit={{
-              height: 0,
-              opacity: 0,
-              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
-            }}
-            className={cn(
-              'overflow-hidden border-b',
+            className={
               immersive
                 ? 'border-white/[0.08]'
-                : 'border-[var(--hairline)] bg-[var(--surface-overlay)]',
-            )}
+                : 'border-[var(--hairline)] bg-[var(--surface-overlay)]'
+            }
           >
             <div
               className={cn(
@@ -1351,27 +1540,16 @@ export const PlayerBar = memo(function PlayerBar({
                 </button>
               </div>
             </div>
-          </motion.div>
+          </StripReveal>
         )}
       </AnimatePresence>
 
       {/* Inline Error Banner */}
       <AnimatePresence initial={false}>
         {activeError && (
-          <motion.div
+          <StripReveal
             key="player-error-strip"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{
-              height: 'auto',
-              opacity: 1,
-              transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
-            }}
-            exit={{
-              height: 0,
-              opacity: 0,
-              transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
-            }}
-            className="overflow-hidden border-b border-[var(--danger)]/25 bg-[var(--danger-soft)]"
+            className="border-[var(--danger)]/25 bg-[var(--danger-soft)]"
           >
             <div className="flex min-h-11 items-center gap-2.5 px-3 text-[13px] @dock/bar:px-4 @wide/bar:px-5">
               <AlertCircle className="h-[18px] w-[18px] shrink-0 text-[var(--danger)]" />
@@ -1411,7 +1589,7 @@ export const PlayerBar = memo(function PlayerBar({
                 <CloseIcon className="h-[18px] w-[18px]" />
               </button>
             </div>
-          </motion.div>
+          </StripReveal>
         )}
       </AnimatePresence>
 
@@ -1715,28 +1893,11 @@ export const PlayerBar = memo(function PlayerBar({
               immersive ? 'hidden sm:flex' : 'hidden @wide/bar:flex',
             )}
           >
-            <InfoTooltip
-              content={
-                !supportsVolume
-                  ? 'Volume control not supported on this device'
-                  : currentVolume === 0
-                    ? 'Unmute'
-                    : `Mute (${currentVolume}%)`
-              }
-              side="top"
-            >
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                disabled={!supportsVolume}
-                aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
-                className={barButton()}
-              >
-                <VolumeIcon level={volumeLevel} />
-              </button>
+            <InfoTooltip content={<MuteTooltip volume={volume} />} side="top">
+              <MuteButton volume={volume} className={barButton()} />
             </InfoTooltip>
 
-            {renderVolumeSlider('mr-2 w-18 @min-[100rem]/bar:w-24')}
+            <VolumeSlider volume={volume} className="mr-2 w-18 @min-[100rem]/bar:w-24" />
           </div>
 
           {canOpenMini() && (
@@ -1831,7 +1992,7 @@ export const PlayerBar = memo(function PlayerBar({
       {/* Volume popover, where the slider doesn't fit in the bar */}
       <PopoverSurface
         open={volumeOpen}
-        onClose={() => setVolumeOpen(false)}
+        onClose={closeVolume}
         anchorRef={volumeBtnRef}
         sideOffset={popoverOffset}
         preferredWidth={240}
@@ -1842,20 +2003,13 @@ export const PlayerBar = memo(function PlayerBar({
         {volumeOpen &&
           (supportsVolume ? (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                aria-label={currentVolume === 0 ? 'Unmute' : 'Mute'}
-                className={cn(
-                  BAR_BUTTON,
-                  'text-[var(--ink-secondary)] hover:text-white',
-                )}
-              >
-                <VolumeIcon level={volumeLevel} />
-              </button>
-              {renderVolumeSlider('flex-1 h-8')}
+              <MuteButton
+                volume={volume}
+                className={cn(BAR_BUTTON, 'text-[var(--ink-secondary)] hover:text-white')}
+              />
+              <VolumeSlider volume={volume} className="h-8 flex-1" />
               <span className="w-8 shrink-0 text-right text-[12px] tabular-nums text-[var(--ink-muted)]">
-                {currentVolume}%
+                <ShownVolumePercent volume={volume} />
               </span>
             </div>
           ) : (
@@ -1869,7 +2023,7 @@ export const PlayerBar = memo(function PlayerBar({
 
       <LyricsOptionsPopover
         open={textOpen && lyricsOpen}
-        onClose={() => setTextOpen(false)}
+        onClose={closeText}
         anchorRef={textBtnRef}
         isFullscreen
       />
@@ -1877,7 +2031,7 @@ export const PlayerBar = memo(function PlayerBar({
       {/* Devices Popover */}
       <PopoverSurface
         open={devicesOpen}
-        onClose={() => setDevicesOpen(false)}
+        onClose={closeDevices}
         anchorRef={devicesBtnRef}
         sideOffset={popoverOffset}
         preferredWidth={292}
@@ -1924,9 +2078,7 @@ export const PlayerBar = memo(function PlayerBar({
                 )
               ) : (
                 <div className="space-y-0.5">
-                  {[...player.devices].sort((a, b) =>
-                    Number(b.id === soloist.status?.device_id) - Number(a.id === soloist.status?.device_id)
-                  ).map((device) => {
+                  {sortedDevices.map((device) => {
                     const isActive =
                       device.id === activeDevice?.id || device.is_active;
                     const selected = device.id === selectedDevice?.id;
@@ -2022,7 +2174,7 @@ export const PlayerBar = memo(function PlayerBar({
 
       <SleepTimerPopover
         open={sleepTimerOpen}
-        onClose={() => setSleepTimerOpen(false)}
+        onClose={closeSleepTimer}
         anchorRef={sleepTimerBtnRef}
         sideOffset={popoverOffset}
         sleepTimer={sleepTimer}
@@ -2032,7 +2184,7 @@ export const PlayerBar = memo(function PlayerBar({
 
       <ListenAlongPopover
         open={laPopoverOpen}
-        onClose={() => setLaPopoverOpen(false)}
+        onClose={closeLa}
         anchorRef={laTriggerBtnRef}
         sideOffset={popoverOffset}
         listenAlong={listenAlong}

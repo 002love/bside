@@ -17,6 +17,7 @@ import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
 import { PickIcon, SleepTimerIcon } from '@/components/playerIcons';
 import { SleepTimerPopover } from '@/components/SleepTimerPopover';
+import { SleepTimerRemaining } from '@/components/SleepTimerRemaining';
 import { Caption, EmptyLine, SONG_ROW_PX, Scroller, SongRow } from '@/components/side/parts';
 import { playsFrom } from '@/components/side/playsFrom';
 import { queueLanding, reorderKeys, useQueueDrag } from '@/components/side/queueDrag';
@@ -29,7 +30,6 @@ import { usePlayerState } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
 import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { useCoverAccent } from '@/lib/extractColor';
-import { formatSleepTimerRemaining } from '@/lib/sleepTimerApi';
 import { unsavedOrder } from '@/lib/songOrders';
 import { cn } from '@/lib/utils';
 import type { PartyHostState, PartyQueueEntry } from '@/types/party';
@@ -47,9 +47,6 @@ export interface QueuePanelProps {
 export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelProps) {
   const { snapshot, track, queueNext, context, play, refresh, removeFromQueue, clearQueue, moveInQueue } =
     usePlayerState();
-  const [sleepTimerOpen, setSleepTimerOpen] = useState(false);
-  const sleepTimer = useSleepTimer(true, { fetchOnMount: sleepTimerOpen });
-  const sleepTimerBtnRef = useRef<HTMLButtonElement>(null);
   const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
   const { selfUri, open } = useLibraryNav();
   const { avatarMap } = useLibraryPeople();
@@ -350,43 +347,57 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
             )}
           </RoomButton>
         )}
-        <button
-          ref={sleepTimerBtnRef}
-          type="button"
-          aria-expanded={sleepTimerOpen}
-          onClick={() => setSleepTimerOpen((open) => !open)}
-          className={cn(
-            'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none',
-            sleepTimer.active ? 'text-white' : 'text-[var(--ink-secondary)]',
-          )}
-        >
-          <SleepTimerIcon
-            bold={sleepTimer.active}
-            className="h-4 w-4 shrink-0"
-          />
-          <span className="flex-1">Sleep timer</span>
-          {sleepTimer.active && (
-            <span className="tabular-nums" style={{ color: palette.accent }}>
-              {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-                : 'End of track'}
-            </span>
-          )}
-        </button>
+        <QueueSleepTimer hasTrack={Boolean(track)} accentColor={palette.accent} />
       </div>
-      <SleepTimerPopover
-        open={sleepTimerOpen}
-        onClose={() => setSleepTimerOpen(false)}
-        anchorRef={sleepTimerBtnRef}
-        sideOffset={8}
-        sleepTimer={sleepTimer}
-        hasTrack={Boolean(track)}
-        accentColor={palette.accent}
-      />
       {contextMenu}
     </>
   );
 }
+
+/** Counts down by itself, so that the queue above it is not drawn anew every second. */
+const QueueSleepTimer = memo(function QueueSleepTimer({
+  hasTrack,
+  accentColor,
+}: {
+  hasTrack: boolean;
+  accentColor: string;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const sleepTimer = useSleepTimer(true, { fetchOnMount: isOpen });
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setIsOpen(false), []);
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((open) => !open)}
+        className={cn(
+          'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none',
+          sleepTimer.active ? 'text-white' : 'text-[var(--ink-secondary)]',
+        )}
+      >
+        <SleepTimerIcon bold={sleepTimer.active} className="h-4 w-4 shrink-0" />
+        <span className="flex-1">Sleep timer</span>
+        {sleepTimer.active && (
+          <span className="tabular-nums" style={{ color: accentColor }}>
+            <SleepTimerRemaining sleepTimer={sleepTimer} />
+          </span>
+        )}
+      </button>
+      <SleepTimerPopover
+        open={isOpen}
+        onClose={close}
+        anchorRef={buttonRef}
+        sideOffset={8}
+        sleepTimer={sleepTimer}
+        hasTrack={hasTrack}
+        accentColor={accentColor}
+      />
+    </>
+  );
+});
 
 function Songs({
   caption,

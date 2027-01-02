@@ -41,9 +41,15 @@ let player: Partial<UsePlayerResult>;
 let listenAlong: Record<string, unknown>;
 let soloistStatus: Record<string, unknown> | null = null;
 
+let barRenders = 0;
+
 vi.mock('@/headless', () => ({
   usePlayerContext: () => player,
-  useListenAlongContext: () => listenAlong,
+  // Only the bar itself asks for this, so it counts how often the bar is drawn.
+  useListenAlongContext: () => {
+    barRenders += 1;
+    return listenAlong;
+  },
 }));
 vi.mock('@/hooks/useSoloist', () => ({
   useSoloist: () => ({ status: soloistStatus, watch: () => () => undefined }),
@@ -874,5 +880,114 @@ describe('PlayerBar', () => {
     click('Listen along settings');
     expect(onOpenListenAlongSettings).toHaveBeenCalledOnce();
     expect(byLabel('Listen along')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  describe('what changes often', () => {
+    const pointer = (el: Element, type: string, clientX: number, buttons = 1) =>
+      act(() => {
+        el.dispatchEvent(
+          new PointerEvent(type, { bubbles: true, clientX, buttons, pointerId: 1, isPrimary: true }),
+        );
+      });
+    const grip = (label: string) => {
+      const slider = byLabel(label) as HTMLElement;
+      const measure = vi.fn(() => new DOMRect(0, 0, 100, 10));
+      slider.setPointerCapture = vi.fn();
+      slider.hasPointerCapture = () => true;
+      slider.getBoundingClientRect = measure;
+      return { slider, measure };
+    };
+
+    it('counts a sleep timer down without drawing the bar anew', async () => {
+      vi.useFakeTimers();
+      try {
+        const now = Date.now();
+        vi.stubGlobal('fetch', async (path: string) =>
+          Response.json(
+            path === '/api/player/sleep-timer'
+              ? {
+                  active: true,
+                  mode: 'duration',
+                  ends_at_ms: now + 90_000,
+                  remaining_ms: 90_000,
+                  duration_ms: 90_000,
+                  track_uri: null,
+                  track_name: null,
+                  updated_at_ms: now,
+                }
+              : { saved: [] },
+          ),
+        );
+        render();
+        await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+        const button = () => byLabel('Sleep timer, 1:27 remaining');
+        expect(container.textContent).toContain('1:30');
+
+        const before = barRenders;
+        await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+        expect(button()?.textContent).toBe('1:27');
+        expect(barRenders).toBe(before);
+
+        act(() => (button() as HTMLElement).click());
+        expect(popover('Sleep timer')?.textContent).toContain('1:27');
+        const open = barRenders;
+        await act(async () => void (await vi.advanceTimersByTimeAsync(7_000)));
+        expect(popover('Sleep timer')?.textContent).toContain('1:20');
+        expect(barRenders).toBe(open);
+      } finally {
+        act(() => root.render(null));
+        vi.useRealTimers();
+      }
+    });
+
+    it('drags the volume by itself, and measures the slider once', () => {
+      player = { ...player, setVolume: vi.fn() };
+      render();
+      const { slider, measure } = grip('Volume');
+      const before = barRenders;
+      pointer(slider, 'pointerdown', 40);
+      pointer(slider, 'pointermove', 30);
+      pointer(slider, 'pointermove', 20);
+      expect(slider.getAttribute('aria-valuenow')).toBe('20');
+      expect(slider.querySelector<HTMLElement>('[style]')!.style.transform).toBe('translateX(-80%)');
+      pointer(slider, 'pointermove', 0);
+      expect(byLabel('Unmute')).not.toBeNull();
+      expect(barRenders).toBe(before);
+      expect(measure).toHaveBeenCalledOnce();
+
+      pointer(slider, 'pointerup', 50, 0);
+      expect(player.setVolume).toHaveBeenLastCalledWith(50, DEVICE.id);
+      expect(slider.getAttribute('aria-valuenow')).toBe('60');
+      pointer(slider, 'pointerdown', 40);
+      expect(measure).toHaveBeenCalledTimes(2);
+    });
+
+    it('measures the seek line once per drag', () => {
+      const seek = vi.fn();
+      player = { ...player, seek };
+      render();
+      const { slider, measure } = grip('Seek position');
+      pointer(slider, 'pointerdown', 10);
+      pointer(slider, 'pointermove', 20);
+      pointer(slider, 'pointermove', 30);
+      pointer(slider, 'pointerup', 50, 0);
+      expect(seek.mock.calls).toEqual([[90_000]]);
+      expect(measure).toHaveBeenCalledOnce();
+      pointer(slider, 'pointerdown', 10);
+      expect(measure).toHaveBeenCalledTimes(2);
+      pointer(slider, 'pointercancel', 10);
+      pointer(slider, 'pointerdown', 10);
+      expect(measure).toHaveBeenCalledTimes(3);
+    });
+
+    it('leaves an open popover listening when the player reports something new', () => {
+      render();
+      click('Spotify devices');
+      const add = vi.spyOn(document, 'addEventListener');
+      player = { ...player, devices: [{ ...DEVICE, volume_percent: 30 }] };
+      render();
+      expect(add.mock.calls.map(([type]) => type)).not.toContain('pointerdown');
+      add.mockRestore();
+    });
   });
 });

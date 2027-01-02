@@ -1,5 +1,6 @@
 import { canOpenMini, openMini } from '@/lib/miniPlayer';
 import { MiniIcon } from '@/components/playerIcons';
+import { SleepTimerRemaining } from '@/components/SleepTimerRemaining';
 import { useMemo, type ReactNode } from 'react';
 import {
   AudioLines,
@@ -40,7 +41,7 @@ import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { setAppLook, type AppLook } from '@/lib/appLook';
 import { plainText } from '@/lib/plainText';
 import { currentSettingsShortcutLabel } from '@/lib/settingsUi';
-import { SLEEP_TIMER_MAX_MINUTES, formatSleepTimerRemaining } from '@/lib/sleepTimerApi';
+import { SLEEP_TIMER_MAX_MINUTES } from '@/lib/sleepTimerApi';
 import {
   DJ_URI,
   LIKED_SONGS_URI,
@@ -71,7 +72,7 @@ interface Command {
   id: string;
   name: string;
   icon: ReactNode;
-  detail?: string;
+  detail?: ReactNode;
   hint?: string;
   keywords?: string;
   run: () => void;
@@ -170,10 +171,7 @@ export function usePaletteCommands(
         name: 'Cancel sleep timer',
         keywords: 'off stop clear',
         icon: <X />,
-        detail:
-          sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-            ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-            : 'End of track',
+        detail: <SleepTimerRemaining sleepTimer={sleepTimer} />,
         run: () => void sleepTimer.cancel(),
       });
     }
@@ -342,11 +340,7 @@ export function usePaletteCommands(
       name: 'Sleep timer',
       keywords: 'stop pause timer moon bed',
       icon: <Moon />,
-      detail: sleepTimer.active
-        ? sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-          ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-          : 'End of track'
-        : undefined,
+      detail: sleepTimer.active ? <SleepTimerRemaining sleepTimer={sleepTimer} /> : undefined,
       keepOpen: true,
       run: () => showSublist('sleep'),
     },
