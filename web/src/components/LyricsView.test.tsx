@@ -320,8 +320,9 @@ describe('LyricsView', () => {
       ],
     };
     const nextFrames: FrameRequestCallback[] = [];
+    vi.spyOn(performance, 'now').mockReturnValue(1_000);
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => nextFrames.push(frame));
-    await renderView(defaultProps({ lyrics, positionMs: 1_300 }));
+    await renderView(defaultProps({ lyrics, positionMs: 1_300, isActivelyPlaying: true }));
     const line = container.querySelector('[aria-current]')!;
     expect(line.textContent).toBe('Midnight sun');
     // 1.3 s and the lead of 0.11 s: the second syllable has just begun, the third has not.
@@ -329,5 +330,193 @@ describe('LyricsView', () => {
     expect(places()).toEqual(['0%', '98%', '100%']);
     await act(async () => nextFrames.splice(0).forEach((frame) => frame(0)));
     expect(places()).toEqual(['0%', '0%', '100%']);
+  });
+
+  it('keeps SungText accurate across paused seeks (same-line & cross-line), mid-syllable pause, mid-syllable resume, and null-entry restart', async () => {
+    vi.useFakeTimers();
+    const syllableLyrics: TrackLyrics = {
+      ...SYNCED_LYRICS,
+      lines: [
+        {
+          start_time_ms: 1_000,
+          text: 'Midnight sun',
+          syllables: [
+            { start_time_ms: 1_000, end_time_ms: 1_400, text: 'Mid' },
+            { start_time_ms: 1_400, end_time_ms: 1_900, text: 'night ' },
+            { start_time_ms: 1_900, end_time_ms: 2_500, text: 'sun' },
+          ],
+        },
+        {
+          start_time_ms: 5_000,
+          text: 'Bright dawn',
+          syllables: [
+            { start_time_ms: 5_000, end_time_ms: 5_400, text: 'Bright ' },
+            { start_time_ms: 5_400, end_time_ms: 5_900, text: 'dawn' },
+          ],
+        },
+      ],
+    };
+
+    const nextFrames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => nextFrames.push(frame));
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      nextFrames.length = 0;
+    });
+
+    const readSpans = () => {
+      const line = container.querySelector('[aria-current]')!;
+      return {
+        text: line.textContent,
+        places: [...line.querySelectorAll('span')].map((s) => s.style.backgroundPositionX),
+        transitions: [...line.querySelectorAll('span')].map((s) => s.style.transition),
+      };
+    };
+
+    try {
+      // 1. Seek while paused (same-line and cross-line) via real useSungLine + useSongClock.
+      // 1_090 + WORD_LEAD_MS (110) = 1_200 => 50% through "Mid" [1000, 1400].
+      await renderView(
+        defaultProps({ lyrics: syllableLyrics, positionMs: 1_090, isActivelyPlaying: false }),
+      );
+      expect(nextFrames).toHaveLength(0);
+      expect(readSpans()).toEqual({
+        text: 'Midnight sun',
+        places: ['50%', '100%', '100%'],
+        transitions: ['', '', ''],
+      });
+
+      // Same-line seek while paused: 1_490 + 110 = 1_600 => 40% through "night " [1400, 1900].
+      await renderView(
+        defaultProps({ lyrics: syllableLyrics, positionMs: 1_490, isActivelyPlaying: false }),
+      );
+      expect(nextFrames).toHaveLength(0);
+      expect(readSpans()).toEqual({
+        text: 'Midnight sun',
+        places: ['0%', '60%', '100%'],
+        transitions: ['', '', ''],
+      });
+
+      // Cross-line seek while paused: 5_540 + 110 = 5_650 => 50% through "dawn" [5400, 5900].
+      await renderView(
+        defaultProps({ lyrics: syllableLyrics, positionMs: 5_540, isActivelyPlaying: false }),
+      );
+      expect(nextFrames).toHaveLength(0);
+      expect(readSpans()).toEqual({
+        text: 'Bright dawn',
+        places: ['0%', '50%'],
+        transitions: ['', ''],
+      });
+
+      // 2. Pause mid-syllable with updated positionMs: freezes at exact new position without lag.
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 1_290,
+          positionAt: performance.now(),
+          isActivelyPlaying: true,
+        }),
+      );
+      await act(async () => nextFrames.splice(0).forEach((frame) => frame(performance.now())));
+      expect(readSpans().places).toEqual(['0%', '0%', '100%']);
+
+      // Pause with updated positionMs 1_540 (+110 = 1_650 => 50% through "night ").
+      nextFrames.length = 0;
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 1_540,
+          positionAt: performance.now(),
+          isActivelyPlaying: false,
+        }),
+      );
+      expect(nextFrames).toHaveLength(0);
+      expect(readSpans()).toEqual({
+        text: 'Midnight sun',
+        places: ['0%', '50%', '100%'],
+        transitions: ['', '', ''],
+      });
+
+      // 3. Uncover/resume mid-syllable after elapsed time (same positionMs/positionAt anchor):
+      // Start covered at pos=1_000, advance +590ms => live pos 1_590 (+110 = 1_700 => 60% through
+      // "night " [1400, 1900], exact remaining restMs = 200ms).
+      const anchorAt = performance.now();
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 1_000,
+          positionAt: anchorAt,
+          isActivelyPlaying: false,
+        }),
+      );
+      await act(async () => vi.advanceTimersByTime(590));
+      nextFrames.length = 0;
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 1_000,
+          positionAt: anchorAt,
+          isActivelyPlaying: true,
+        }),
+      );
+      // Frame 0 (before rAF): already at 60% fill (40% posX), NOT backwards at 100%.
+      expect(readSpans()).toEqual({
+        text: 'Midnight sun',
+        places: ['0%', '40%', '100%'],
+        transitions: ['', '', ''],
+      });
+      // Frame 1 (after rAF): fills to 100% over exact remaining 200ms (not full 500ms).
+      await act(async () => nextFrames.splice(0).forEach((frame) => frame(performance.now())));
+      expect(readSpans()).toEqual({
+        text: 'Midnight sun',
+        places: ['0%', '0%', '100%'],
+        transitions: ['', 'background-position-x 200ms linear', ''],
+      });
+
+      // 4. entry === null -> play all syllables -> pause -> seek back before syllable 0 -> resume:
+      // 750 + LINE_LEAD_MS (280) = 1_030 >= 1_000 (Line 0 active), while 750 + 110 = 860 < 1_000 (entry === null).
+      const restartAnchor = performance.now();
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 750,
+          positionAt: restartAnchor,
+          isActivelyPlaying: true,
+        }),
+      );
+      await act(async () => nextFrames.splice(0).forEach((frame) => frame(performance.now())));
+      expect(readSpans().places).toEqual(['100%', '100%', '100%']);
+
+      // Play through all 3 syllables (750 + 1_600 = 2_350).
+      await act(async () => vi.advanceTimersByTime(1_600));
+      expect(readSpans().places).toEqual(['0%', '0%', '0%']);
+
+      // Pause and seek back before syllable 0 (same activeIndex = 0, SungText stays mounted).
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 750,
+          positionAt: performance.now(),
+          isActivelyPlaying: false,
+        }),
+      );
+      expect(readSpans().places).toEqual(['100%', '100%', '100%']);
+
+      // Resume before syllable 0: Frame 0 MUST stay at begun=0 (['100%', '100%', '100%']),
+      // never colliding on null === null and flashing syllables 0..2 to 100% white.
+      nextFrames.length = 0;
+      await renderView(
+        defaultProps({
+          lyrics: syllableLyrics,
+          positionMs: 750,
+          positionAt: performance.now(),
+          isActivelyPlaying: true,
+        }),
+      );
+      expect(readSpans().places).toEqual(['100%', '100%', '100%']);
+      await act(async () => nextFrames.splice(0).forEach((frame) => frame(performance.now())));
+      expect(readSpans().places).toEqual(['100%', '100%', '100%']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

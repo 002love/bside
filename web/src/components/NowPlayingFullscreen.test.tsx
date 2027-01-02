@@ -275,3 +275,44 @@ describe('NowPlayingFullscreen context menu', () => {
     }
   });
 });
+
+describe('NowPlayingFullscreen layout & idle chrome optimizations', () => {
+  it('transitions cover and lyrics panes via LeaveInPlace without injecting <style> tags', async () => {
+    updateLyricsPrefs({ look: 'lines', layout: 'cover' });
+    const addedTags: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const { addedNodes } of records) {
+        addedTags.push(...[...addedNodes].map((node) => node.nodeName));
+      }
+    });
+    observer.observe(document.head, { childList: true });
+    try {
+      await show({ lyricsOpen: true });
+      await act(async () => updateLyricsPrefs({ layout: 'text' }));
+      await act(async () => updateLyricsPrefs({ layout: 'cover' }));
+      await show({ lyricsOpen: true, side: 'beside' });
+      await show({ lyricsOpen: false, side: null });
+      expect(addedTags.filter((tag) => tag === 'STYLE')).toEqual([]);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it('toggles data-chrome-hidden via ChromeActivityWatcher on idle and pointer wake', async () => {
+    const onChromeVisibleChange = vi.fn();
+    await show({ lyricsOpen: false, onChromeVisibleChange });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.dataset.chromeHidden).toBeUndefined();
+    expect(onChromeVisibleChange).toHaveBeenLastCalledWith(true);
+
+    await play(3_100);
+    expect(dialog.dataset.chromeHidden).toBe('true');
+    expect(onChromeVisibleChange).toHaveBeenLastCalledWith(false);
+
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 50, clientY: 60 }));
+    });
+    expect(dialog.dataset.chromeHidden).toBeUndefined();
+    expect(onChromeVisibleChange).toHaveBeenLastCalledWith(true);
+  });
+});

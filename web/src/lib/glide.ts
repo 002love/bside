@@ -34,22 +34,31 @@ export interface GlidingLine {
   to: number;
   /** How many lines below the first one that moves. */
   order: number;
+  /** Pre-measured `offsetHeight` to avoid an extra layout read. */
+  height?: number;
+}
+
+export interface PreparedGlide {
+  el: HTMLElement;
+  delta: number;
+  delay: number;
 }
 
 /**
- * Lets lines that already are at their new place arrive there from their old one, each a little
- * after the one above it. The browser moves them, so it stays smooth while the page is busy.
+ * Pass 1 (READS ONLY): reads geometry and computed `translate` before any DOM writes
+ * (`scrollTo`, transforms) so callers never interleave write→read forced layouts.
  */
-export function glide(lines: readonly GlidingLine[], roomHeight: number): void {
-  if (prefersReducedMotion()) return;
-  // Pass 1: read geometry and computed translate for every line before starting any animations
-  // so DOM reads and writes never interleave into forced synchronous layouts.
-  const pending: { el: HTMLElement; delta: number; delay: number }[] = [];
+export function prepareGlide(
+  lines: readonly GlidingLine[],
+  roomHeight: number,
+): PreparedGlide[] {
+  if (prefersReducedMotion()) return [];
+  const pending: PreparedGlide[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const { el, from, to, order } = lines[i];
-    if (typeof el.animate !== 'function') return;
+    const { el, from, to, order, height: preMeasuredHeight } = lines[i];
+    if (typeof el.animate !== 'function') return [];
     if (from === to) continue;
-    const height = el.offsetHeight;
+    const height = preMeasuredHeight ?? el.offsetHeight;
     const isSeen = (top: number) => top < roomHeight && top + height > 0;
     if (!isSeen(from) && !isSeen(to)) continue;
     const left = offsetNow(el);
@@ -60,7 +69,11 @@ export function glide(lines: readonly GlidingLine[], roomHeight: number): void {
       delay: left === 0 ? Math.min(MAX_STAGGERED, Math.max(0, order)) * STAGGER_MS : 0,
     });
   }
-  // Pass 2: write all animations after all reads have completed.
+  return pending;
+}
+
+/** Pass 2 (WRITES ONLY): starts animations computed by `prepareGlide`. */
+export function playGlide(pending: readonly PreparedGlide[]): void {
   for (let i = 0; i < pending.length; i++) {
     const { el, delta, delay } = pending[i];
     el.animate([{ translate: `0 ${delta}px` }, { translate: '0 0' }], {
@@ -70,6 +83,14 @@ export function glide(lines: readonly GlidingLine[], roomHeight: number): void {
       fill: 'backwards',
     });
   }
+}
+
+/**
+ * Lets lines that already are at their new place arrive there from their old one, each a little
+ * after the one above it. The browser moves them, so it stays smooth while the page is busy.
+ */
+export function glide(lines: readonly GlidingLine[], roomHeight: number): void {
+  playGlide(prepareGlide(lines, roomHeight));
 }
 
 /** For places too far apart to glide between, and for text that got another size. */

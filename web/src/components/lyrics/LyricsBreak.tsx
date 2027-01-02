@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Ref } from 'react';
+import { memo, useEffect, useRef, type Ref } from 'react';
 import { breakProgress } from '@/lib/lyrics';
 import { cn } from '@/lib/utils';
 
@@ -6,11 +6,12 @@ const TICK_MS = 100;
 const DOTS = [0, 1, 2];
 
 /** Nobody sings here. Three dots fill up one after the other until somebody does again. */
-export function LyricsBreak({
+export const LyricsBreak = memo(function LyricsBreak({
   ref,
   startMs,
   endMs,
   isActive,
+  isRunning = true,
   getPositionMs,
   className,
 }: {
@@ -20,6 +21,8 @@ export function LyricsBreak({
   endMs: number | null;
   /** Any other time there is only a gap between two verses. */
   isActive: boolean;
+  /** False while paused, buffering, or covered: renders current fill without polling. */
+  isRunning?: boolean;
   getPositionMs: () => number;
   className?: string;
 }) {
@@ -27,16 +30,51 @@ export function LyricsBreak({
 
   useEffect(() => {
     if (!isActive) return;
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
     const update = () => {
       const progress = breakProgress(startMs, endMs, getPositionMs());
       fillRefs.current.forEach((fill, dot) => {
         if (fill) fill.style.opacity = `${Math.min(1, Math.max(0, progress * DOTS.length - dot))}`;
       });
+      if (progress >= 1) stop();
+      return progress;
     };
-    update();
-    const timer = window.setInterval(update, TICK_MS);
-    return () => window.clearInterval(timer);
-  }, [isActive, startMs, endMs, getPositionMs]);
+    const start = () => {
+      if (!isRunning || timer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (update() >= 1) return;
+      timer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        update();
+      }, TICK_MS);
+    };
+
+    if (isRunning) start();
+    else update();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [isActive, isRunning, startMs, endMs, getPositionMs]);
 
   return (
     <div
@@ -61,4 +99,4 @@ export function LyricsBreak({
         ))}
     </div>
   );
-}
+});

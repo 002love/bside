@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { fieldFromPixels, glowPixels, lampColors, oklabToRgb, rgbToOklab } from './coverColors';
+import {
+  WEIGHT_TABLE_CACHE_LIMIT,
+  blurCoverFromOklab,
+  blurCoverOklab,
+  fieldFromOklab,
+  fieldFromPixels,
+  glowPixels,
+  lampColors,
+  lampColorsFromOklab,
+  oklabToRgb,
+  pixelsToOklab,
+  rgbToOklab,
+  weightTableCacheSize,
+} from './coverColors';
 
 type Rgb = [number, number, number];
 
@@ -148,5 +161,28 @@ describe('lampColors', () => {
   it('has a light even for a black or an empty picture', () => {
     expect(lampColors(picture(8, () => [0, 0, 0]))).toHaveLength(4);
     expect(lampColors(new Uint8ClampedArray(64))).toHaveLength(4);
+  });
+});
+
+describe('shared single-pass OKLab and bounded weight table cache', () => {
+  it('produces identical outputs from shared pixelsToOklab across field, blur, and lamps', () => {
+    const sample = picture(24, (x, y) => [
+      (x * 11) % 256,
+      (y * 9 + 40) % 256,
+      ((x + y) * 7 + 80) % 256,
+    ]);
+    const oklab = pixelsToOklab(sample);
+
+    expect(fieldFromOklab(oklab)).toEqual(fieldFromPixels(sample));
+    expect(blurCoverFromOklab(oklab, 24, 32)).toEqual(blurCoverOklab(sample, 24, 32));
+    expect(lampColorsFromOklab(oklab)).toEqual(lampColors(sample));
+  });
+
+  it('bounds weightTableCache to WEIGHT_TABLE_CACHE_LIMIT entries', () => {
+    const sample = picture(8, () => [120, 80, 200]);
+    for (let size = 4; size < 4 + WEIGHT_TABLE_CACHE_LIMIT + 12; size += 1) {
+      blurCoverOklab(sample, 8, size);
+    }
+    expect(weightTableCacheSize()).toBeLessThanOrEqual(WEIGHT_TABLE_CACHE_LIMIT);
   });
 });

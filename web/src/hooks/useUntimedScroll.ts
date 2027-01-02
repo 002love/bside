@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
-import { fadeIn, glide, useReducedMotion } from '@/lib/glide';
+import { fadeIn, playGlide, prepareGlide, useReducedMotion } from '@/lib/glide';
 import {
   RETURN_AFTER_MS,
   maxScrollTop,
@@ -85,8 +85,9 @@ export function useUntimedScroll({
 
   /** Takes the text as it is, wherever the reader or the browser has moved it. */
   const settle = useCallback(() => {
-    if (columnRef.current) columnRef.current.style.transform = '';
+    // Read scrollTop BEFORE clearing transform so we never trigger a write→read forced layout.
     const top = scrollRef.current?.scrollTop ?? 0;
+    if (columnRef.current) columnRef.current.style.transform = '';
     topRef.current = { wanted: top, shown: top, scrolled: top };
   }, [scrollRef, columnRef]);
 
@@ -128,16 +129,34 @@ export function useUntimedScroll({
       const top = Math.round(wanted / STEP_PX) * STEP_PX;
       if (top === from) return isOnItsWay;
       topRef.current.shown = top;
-      if (Math.round(top) !== Math.round(from)) {
-        container.scrollTo({ top: Math.round(top), behavior: 'instant' });
-        topRef.current.scrolled = container.scrollTop;
+
+      const shouldScroll = Math.round(top) !== Math.round(from);
+      const maxInt = Math.floor(maxScrollTop(size));
+      const nextScrolled = Math.min(maxInt, Math.max(0, Math.round(top)));
+      const shouldAnimate = (glides || wasHeld) && Math.abs(top - from) >= 1;
+      const shouldFade = shouldAnimate && Math.abs(top - from) > size.roomHeight;
+
+      // Pass 1 (READS ONLY): read computed translate before mutating scrollTop/transform.
+      const pendingGlide =
+        shouldAnimate && !shouldFade
+          ? prepareGlide(
+              [{ el: column, from: -from, to: -top, order: 0, height: size.contentHeight }],
+              size.roomHeight,
+            )
+          : null;
+
+      // Pass 2 (WRITES ONLY): apply scroll and sub-pixel transform without reading back scrollTop.
+      if (shouldScroll) {
+        topRef.current.scrolled = nextScrolled;
+        container.scrollTo({ top: nextScrolled, behavior: 'instant' });
       }
       // Browsers scroll by whole pixels, and this slowly each of them would be seen as a jerk.
       column.style.transform = `translateY(${topRef.current.scrolled - top}px)`;
 
-      if ((glides || wasHeld) && Math.abs(top - from) >= 1) {
-        if (Math.abs(top - from) > size.roomHeight) fadeIn(container);
-        else glide([{ el: column, from: -from, to: -top, order: 0 }], size.roomHeight);
+      if (shouldFade) {
+        fadeIn(container);
+      } else if (pendingGlide && pendingGlide.length > 0) {
+        playGlide(pendingGlide);
       }
       return isOnItsWay;
     },
@@ -266,6 +285,8 @@ export function useUntimedScroll({
   const isMoving = isOn && isRunning && !isHidden;
   useEffect(() => {
     if (!isMoving) return;
+    const column = columnRef.current;
+    if (column) column.style.willChange = 'transform';
     let frame = 0;
     let timer = 0;
     const step = () => {
@@ -277,8 +298,9 @@ export function useUntimedScroll({
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
       settle();
+      if (column) column.style.willChange = '';
     };
-  }, [isMoving, trackUri, settle]);
+  }, [isMoving, trackUri, settle, columnRef]);
 
   return isOn;
 }

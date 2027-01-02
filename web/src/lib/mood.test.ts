@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MoodKind, TrackMood } from '@/types/player';
-import { CHORD_COUNT, NOTE_COUNT, STILL, readMood } from '@/lib/mood';
+import { CHORD_COUNT, NOTE_COUNT, STILL, createMoodFrameBuffer, readMood, readMoodInto } from '@/lib/mood';
 
 const KINDS: MoodKind[] = ['dance', 'hard', 'rap', 'soft', 'warm'];
 const DROP_MS = 20_000;
@@ -266,6 +266,25 @@ describe('readMood', () => {
             expect(light).toBeLessThanOrEqual(1);
           }
         }
+      }
+    }
+  });
+
+  it('readMoodInto produces identical frames to readMood while reusing buffers across frames', () => {
+    for (const kind of KINDS) {
+      for (const calm of [false, true]) {
+        const track = song(kind);
+        const pure = readMood(track, calm);
+        const pooled = readMoodInto(track, calm);
+        const buffer = createMoodFrameBuffer();
+        const firstRef = pooled(5_100, buffer);
+        expect(firstRef).toEqual(pure(5_100));
+        const secondRef = pooled(DROP_MS + 100, buffer);
+        expect(secondRef).toBe(firstRef);
+        expect(secondRef.chords).toBe(firstRef.chords);
+        expect(secondRef.notes).toBe(firstRef.notes);
+        expect(secondRef.rings).toBe(firstRef.rings);
+        expect(secondRef).toEqual(pure(DROP_MS + 100));
       }
     }
   });

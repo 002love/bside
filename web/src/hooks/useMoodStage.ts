@@ -26,6 +26,8 @@ export interface MoodStageHandle {
   hasRings: boolean;
   /** The listener chose it, so what turns and drifts does so even if the system wants less motion. */
   movesAnyway: boolean;
+  /** Marks cached stage geometry dirty (e.g. once an animated ancestor transform finishes). */
+  invalidateLayout: () => void;
 }
 
 export const MoodStageContext = createContext<MoodStageHandle | null>(null);
