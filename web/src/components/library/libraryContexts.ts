@@ -26,12 +26,9 @@ export function useLibraryRefreshTick(): number {
   return tick;
 }
 
-export function useOptionalAvatarMap(): AvatarMap | null {
-  return useContext(AvatarMapContext);
-}
-
+/** Faces by address and by name, which stay the same while friends go from song to song. */
 export function useAvatarMap(): AvatarMap {
-  const map = useOptionalAvatarMap();
+  const map = useContext(AvatarMapContext);
   if (!map) throw new Error('useAvatarMap needs a LibraryProvider');
   return map;
 }
