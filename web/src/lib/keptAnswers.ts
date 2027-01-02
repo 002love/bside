@@ -58,7 +58,7 @@ export interface Shelf {
     gone: readonly string[],
     previous: ReadonlyMap<string, ShelfAnswer>,
   ) => Promise<void | false>;
-  clear: () => Promise<void>;
+  clear: (owner?: string | null, previous?: ReadonlyMap<string, ShelfAnswer>) => Promise<void>;
 }
 
 const DATABASE = 'bside-pages';
@@ -141,6 +141,42 @@ async function onStore<T>(
   }
 }
 
+function clearKnown(
+  owner: string | null,
+  previous: ReadonlyMap<string, ShelfAnswer>,
+): Promise<void> {
+  return onStore(
+    'readwrite',
+    (store) => {
+      const request = store.get(OWNER);
+      request.onsuccess = () => {
+        const current = request.result === undefined ? null : String(request.result);
+        if (current !== owner) return;
+        const finish = () => {
+          if (owner === null) return;
+          const keys = store.getAllKeys();
+          keys.onsuccess = () => {
+            if (keys.result.length === 1 && keys.result[0] === OWNER) store.delete(OWNER);
+          };
+        };
+        if (previous.size === 0) {
+          finish();
+          return;
+        }
+        let left = previous.size;
+        for (const [url, { text, at }] of previous) {
+          const row = store.get(url);
+          row.onsuccess = () => {
+            if (row.result?.at === at && row.result?.text === text) store.delete(url);
+            if ((left -= 1) === 0) finish();
+          };
+        }
+      };
+    },
+    false,
+  );
+}
+
 const disk: Shelf = {
   read: async () => {
     const [keys, values] = await onStore('readonly', (store) => [
@@ -180,7 +216,24 @@ const disk: Shelf = {
     }, false);
     if (changedOwner) return false;
   },
-  clear: () => onStore('readwrite', (store) => void store.clear()),
+  clear: async (owner, previous) => {
+    let started = false;
+    try {
+      await onStore(
+        'readwrite',
+        (store) => {
+          started = true;
+          store.clear();
+        },
+        false,
+      );
+    } catch (err) {
+      // Never repeat a full clear after it started: another window may have written since.
+      // Remove only matching rows if the store still belongs to the same owner.
+      if (!started || owner === undefined || (owner === null && !previous?.size)) throw err;
+      await clearKnown(owner, previous ?? new Map());
+    }
+  },
 };
 
 const canKeep = (url: string) => KEPT.has(url.split('?')[0]) && !/[?&]q=/.test(url);
@@ -195,8 +248,8 @@ let reading: Promise<void> | null = null;
 let found: { owner: string | null; answers: ShelfAnswer[] } | null = null;
 
 interface Seen {
-  /** As {@link knownAnswers} tells answers apart. */
-  data: unknown;
+  /** Identifies one answer in {@link knownAnswers}, even if its raw text was dropped. */
+  id: number | undefined;
   length: number;
   fits: boolean;
   /** Do not offer this version again, even if it falls out of the size limit and back in. */
@@ -205,6 +258,7 @@ interface Seen {
 
 /** A failed replacement was seen, but the row to remove is still the previous one. */
 const newSession = () => ({
+  owner: null as string | null,
   seen: new Map<string, Seen>(),
   committed: new Map<string, ShelfAnswer>(),
 });
@@ -242,7 +296,10 @@ export function restoreKept(account: string): void {
   const { owner, answers } = found;
   found = null;
   if (owner !== ownerOf(account)) {
-    if (owner !== null || answers.length > 0) void inTurn(() => shelf.clear());
+    if (owner !== null || answers.length > 0) {
+      const previous = new Map(answers.map((answer) => [answer.url, answer]));
+      void inTurn(() => shelf.clear(owner, previous));
+    }
     return;
   }
   const oldest = Date.now() - LONGEST_MS;
@@ -250,27 +307,29 @@ export function restoreKept(account: string): void {
     .filter(({ url, at }) => at > oldest && canKeep(url))
     .sort((a, b) => a.at - b.at);
   // Also those that are too old: they are gone from the disk with the next change.
-  session = newSession();
+  const nextSession = newSession();
+  nextSession.owner = owner;
+  session = nextSession;
+  const restored = restoreAnswers(own);
   for (const answer of answers) {
     const { url, text } = answer;
-    session.seen.set(url, { data: text, length: text.length, fits: true });
-    session.committed.set(url, answer);
+    nextSession.seen.set(url, { id: restored.get(url), length: text.length, fits: true });
+    nextSession.committed.set(url, answer);
   }
-  restoreAnswers(own);
 }
 
 async function writeKnown(own: typeof session, owner: string): Promise<void> {
   const put: ShelfAnswer[] = [];
   const next = new Map<string, Seen>();
   let room = MOST;
-  for (const { url, data, text } of knownAnswers()) {
+  for (const { url, id, text } of knownAnswers()) {
     if (!canKeep(url)) continue;
     const last = own.seen.get(url);
-    const same = last?.data === data ? last : null;
+    const same = last?.id === id ? last : null;
     const words = same ? '' : text();
     const { length } = same ?? words;
     const fits = length <= LONGEST && length <= room;
-    next.set(url, { data, length, fits, failed: same?.failed });
+    next.set(url, { id, length, fits, failed: same?.failed });
     if (!fits) continue;
     room -= length;
     if (!same?.fits && !same?.failed) put.push({ url, text: words || text(), at: Date.now() });
@@ -291,6 +350,7 @@ async function writeKnown(own: typeof session, owner: string): Promise<void> {
       for (const { url } of put) next.get(url)!.failed = true;
       return;
     }
+    if (put.length > 0) own.owner = owner;
     for (const answer of put) committed.set(answer.url, answer);
   } catch {
     // Never replay puts. Give just the conditional removals one more try.
@@ -346,11 +406,24 @@ export function keepAnswersOf(account: string): () => void {
 export function forgetKept(): Promise<void> {
   window.clearTimeout(timer);
   timer = undefined;
+  const previous = session;
+  const unread = found;
   found = null;
   session = newSession();
   reading = Promise.resolve();
   if (!isOnThisComputer()) return Promise.resolve();
-  return inTurn(() => shelf.clear());
+  return inTurn(() => {
+    if (previous.owner !== null || previous.committed.size > 0) {
+      return shelf.clear(previous.owner, previous.committed);
+    }
+    if (unread) {
+      return shelf.clear(
+        unread.owner,
+        new Map(unread.answers.map((answer) => [answer.url, answer])),
+      );
+    }
+    return shelf.clear();
+  });
 }
 
 /** Only meant for tests. */

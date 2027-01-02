@@ -129,6 +129,40 @@ it('makes text only of what has changed, also if it is too long to be kept', asy
   expect(kept.get(ALBUM)?.text).toContain('Homework');
 });
 
+it('does not reserialize unchanged or oversize fetched answers after raw text eviction', async () => {
+  const radioBody = JSON.stringify({ name: 'x'.repeat(80_000) });
+  const oversizeBody = JSON.stringify({ name: 'y'.repeat(700_000) });
+  const albumBodies = [
+    JSON.stringify({ name: 'Discovery' }),
+    JSON.stringify({ name: 'Homework' }),
+  ];
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === ALBUM) return new Response(albumBodies.shift()!);
+    if (url === '/api/overview') return new Response(oversizeBody);
+    return new Response(radioBody);
+  });
+
+  await loadResource(ALBUM, isThing);
+  await loadResource('/api/overview', isThing);
+  await wait();
+  expect(writes).toBe(1);
+  expect([...kept.keys()]).toEqual([ALBUM]);
+
+  for (let i = 0; i < 100; i += 1) {
+    await loadResource(`/api/radio?uri=${i}`, isThing);
+  }
+  const stringify = vi.spyOn(JSON, 'stringify');
+  await wait();
+  expect(stringify).not.toHaveBeenCalled();
+  expect(writes).toBe(1);
+  stringify.mockRestore();
+
+  await loadResource(ALBUM, isThing);
+  await wait();
+  expect(writes).toBe(2);
+  expect(kept.get(ALBUM)?.text).toContain('Homework');
+});
+
 it('does not put an old answer over a newer one', async () => {
   putResource(ALBUM, { name: 'old' });
   await wait();

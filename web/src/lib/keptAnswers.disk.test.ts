@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { forgetKept, keepAnswersOf, setShelf } from '@/lib/keptAnswers';
+import { forgetKept, keepAnswersOf, readKept, restoreKept, setShelf } from '@/lib/keptAnswers';
 import {
   cachedResource,
   clearResourceCache,
   forgetResource,
+  loadResource,
   putResource,
   touchResources,
 } from '@/lib/resourceCache';
@@ -256,6 +257,55 @@ it('does not replace or forget a newer answer saved by another window', async ()
   expect(nameOf(ALBUM)).toBe('newer');
 });
 
+it('does not replay a failed loadResource write after unrelated radio loads evict its raw text', async () => {
+  const radioBody = JSON.stringify({ name: 'x'.repeat(80_000) });
+  const albumBodies = [JSON.stringify({ name: 'old' }), JSON.stringify({ name: 'changed' })];
+  vi.stubGlobal('fetch', async (url: string) =>
+    new Response(url === ALBUM ? albumBodies.shift()! : radioBody),
+  );
+
+  failures = 1;
+  await loadResource(ALBUM, isThing);
+  await wait();
+  expect(textOf(ALBUM)).toBeNull();
+
+  saveOutside(ROBIN, ALBUM, 'newer');
+  for (let i = 0; i < 100; i += 1) {
+    await loadResource(`/api/radio?uri=${i}`, isThing);
+  }
+  await wait();
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'newer' }));
+
+  putResource(ARTIST, { name: 'two' });
+  await wait();
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'newer' }));
+  expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'two' }));
+
+  await loadResource(ALBUM, isThing);
+  await wait();
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'changed' }));
+});
+
+it('does not overwrite a newer disk answer with a restored row after raw text eviction', async () => {
+  const radioBody = JSON.stringify({ name: 'x'.repeat(80_000) });
+  vi.stubGlobal('fetch', async () => new Response(radioBody));
+
+  putResource(ALBUM, { name: 'original' });
+  await wait();
+  await restart();
+  expect(nameOf(ALBUM)).toBe('original');
+
+  saveOutside(ROBIN, ALBUM, 'newer');
+  for (let i = 0; i < 100; i += 1) {
+    await loadResource(`/api/radio?uri=${i}`, isThing);
+  }
+  const stringify = vi.spyOn(JSON, 'stringify');
+  await wait();
+  expect(stringify).not.toHaveBeenCalled();
+  stringify.mockRestore();
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'newer' }));
+});
+
 it.each([ROBIN, KIKI])('forgets a queued answer for %s after the first write aborts', async (account) => {
   failures = 1;
   delay = 5_000;
@@ -397,6 +447,88 @@ it('deletes everything at sign-out also when that is lost halfway', async () => 
   void forgetKept();
   await wait(20);
   expect(rows!.size).toBe(0);
+});
+
+it('deletes everything at sign-out when the open connection turns out to be dead', async () => {
+  putResource(ALBUM, { name: 'one' });
+  await wait();
+  connections[0].close();
+  void forgetKept();
+  await wait(20);
+  expect(rows!.size).toBe(0);
+  expect(opened).toBe(2);
+  expect(connections).toHaveLength(1);
+});
+
+it('keeps a newer same-owner write committed while a sign-out clear aborts', async () => {
+  putResource(ALBUM, { name: 'old' });
+  putResource(HISTORY, { name: 'stale' });
+  await wait();
+  failures = 1;
+  afterAbort = () => {
+    saveOutside(ROBIN, ALBUM, 'newer');
+    saveOutside(ROBIN, ARTIST, 'fresh');
+  };
+  void forgetKept();
+  await wait(20);
+  expect(rows!.get('owner')).toBe(`${ROBIN}  ${__APP_VERSION__}`);
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'newer' }));
+  expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'fresh' }));
+  expect(textOf(HISTORY)).toBeNull();
+  await restart(ROBIN);
+  expect(nameOf(ALBUM)).toBe('newer');
+  expect(nameOf(ARTIST)).toBe('fresh');
+  expect(nameOf(HISTORY)).toBeNull();
+});
+
+it('keeps another account’s data committed while a sign-out clear aborts', async () => {
+  putResource(ALBUM, { name: 'old' });
+  await wait();
+  failures = 1;
+  afterAbort = () => {
+    rows!.clear();
+    saveOutside(KIKI, HISTORY, 'private');
+    saveOutside(KIKI, ALBUM, 'old');
+  };
+  void forgetKept();
+  await wait(20);
+  expect(rows!.get('owner')).toBe(`${KIKI}  ${__APP_VERSION__}`);
+  expect(textOf(HISTORY)).toBe(JSON.stringify({ name: 'private' }));
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'old' }));
+  await restart(KIKI);
+  expect(nameOf(HISTORY)).toBe('private');
+  expect(nameOf(ALBUM)).toBe('old');
+});
+
+it('stops after one sign-out recovery attempt when the retry also aborts', async () => {
+  putResource(ALBUM, { name: 'one' });
+  await wait();
+  failures = 2;
+  void forgetKept();
+  await wait(20);
+  expect(failures).toBe(0);
+  expect(opened).toBe(2);
+  expect(connections).toHaveLength(0);
+});
+
+it('keeps a newer write committed while an account-mismatch clear aborts', async () => {
+  putResource(ALBUM, { name: 'robin' });
+  await wait();
+  stop();
+  clearResourceCache();
+  setShelf(null);
+  const reading = readKept();
+  await wait(10);
+  await reading;
+  failures = 1;
+  afterAbort = () => {
+    rows!.clear();
+    saveOutside(KIKI, HISTORY, 'fresh');
+  };
+  restoreKept(KIKI);
+  await wait(20);
+  expect(rows!.get('owner')).toBe(`${KIKI}  ${__APP_VERSION__}`);
+  expect(textOf(HISTORY)).toBe(JSON.stringify({ name: 'fresh' }));
 });
 
 it('deletes everything at sign-out while another window has it open too', async () => {
