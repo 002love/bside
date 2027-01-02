@@ -279,6 +279,48 @@ it.each([ROBIN, KIKI])('forgets a queued answer for %s after the first write abo
   expect(nameOf(ALBUM)).toBeNull();
 });
 
+it('keeps only the latest update while a previous write is blocked', async () => {
+  delay = 30_000;
+  putResource(ALBUM, { name: 'first' });
+  await wait();
+  const serialized: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    putResource(ALBUM, {
+      toJSON() {
+        serialized.push(i);
+        return { name: String(i) };
+      },
+    });
+    await wait();
+  }
+  expect(textOf(ALBUM)).toBeNull();
+  await wait(12_000);
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: '9' }));
+  expect(serialized).toEqual([9]);
+});
+
+it('drops queued work on sign-out before it can read the next account’s answers', async () => {
+  delay = 10_000;
+  putResource(ALBUM, { name: 'first' });
+  await wait();
+  const stale = vi.fn(() => ({ name: 'stale' }));
+  putResource(ALBUM, { toJSON: stale });
+  await wait();
+
+  stop();
+  clearResourceCache();
+  void forgetKept();
+  stop = keepAnswersOf(KIKI);
+  const current = vi.fn(() => ({ name: 'current' }));
+  putResource(HISTORY, { toJSON: current });
+  await wait(12_000);
+  expect(stale).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledOnce();
+  await restart(KIKI);
+  expect(nameOf(ALBUM)).toBeNull();
+  expect(nameOf(HISTORY)).toBe('current');
+});
+
 it('forgets the previous row after its replacement aborts', async () => {
   putResource(ALBUM, { name: 'original' });
   await wait();

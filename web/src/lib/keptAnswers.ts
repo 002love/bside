@@ -259,15 +259,11 @@ export function restoreKept(account: string): void {
   restoreAnswers(own);
 }
 
-async function writeKnown(
-  own: typeof session,
-  owner: string,
-  answers: ReturnType<typeof knownAnswers>,
-): Promise<void> {
+async function writeKnown(own: typeof session, owner: string): Promise<void> {
   const put: ShelfAnswer[] = [];
   const next = new Map<string, Seen>();
   let room = MOST;
-  for (const { url, data, text } of answers) {
+  for (const { url, data, text } of knownAnswers()) {
     if (!canKeep(url)) continue;
     const last = own.seen.get(url);
     const same = last?.data === data ? last : null;
@@ -309,12 +305,18 @@ export function keepAnswersOf(account: string): () => void {
   if (!isOnThisComputer()) return () => undefined;
   const owner = ownerOf(account);
   let isOver = false;
+  let queuedFor: typeof session | undefined;
   const write = () => {
     window.clearTimeout(timer);
     timer = undefined;
+    // A slow disk needs only one follow-up. Read the current answers when that turn comes.
     const own = session;
-    const answers = knownAnswers();
-    void inTurn(() => writeKnown(own, owner, answers));
+    if (queuedFor === own) return;
+    queuedFor = own;
+    void inTurn(async () => {
+      if (queuedFor === own) queuedFor = undefined;
+      if (!isOver && own === session) await writeKnown(own, owner);
+    });
   };
   const writeSoon = () => {
     timer ??= window.setTimeout(write, WRITE_AFTER_MS);
