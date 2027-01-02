@@ -193,3 +193,36 @@ describe('a tab that was left', () => {
     }
   });
 });
+
+describe('document visibility', () => {
+  it('toggles data-page-hidden on the root element as the tab hides and returns', async () => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    try {
+      await start('/library', []);
+      expect(document.documentElement.dataset.pageHidden).toBeUndefined();
+
+      hidden = true;
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(document.documentElement.dataset.pageHidden).toBe('1');
+
+      hidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(document.documentElement.dataset.pageHidden).toBeUndefined();
+
+      hidden = true;
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(document.documentElement.dataset.pageHidden).toBe('1');
+      await act(async () => root.unmount());
+      expect(document.documentElement.dataset.pageHidden).toBeUndefined();
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    }
+  });
+});

@@ -224,11 +224,11 @@ describe('VirtualGrid', () => {
     expectPageFull(all);
   });
 
-  it('has everything when it is made on a hidden page, until that is shown', () => {
+  it('keeps rendering bounded when made on a hidden page, then virtualizes when shown', () => {
     const all = items(300);
     isHidden = true;
     render(all);
-    expect(ids()).toHaveLength(300);
+    expect(ids()).toHaveLength(12);
     isHidden = false;
     act(() => observers.forEach((run) => run()));
     expect(ids().length).toBeLessThan(30);

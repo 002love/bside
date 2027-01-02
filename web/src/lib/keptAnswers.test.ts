@@ -17,6 +17,7 @@ import {
   loadResource,
   putResource,
 } from '@/lib/resourceCache';
+import { textHash } from '@/lib/textFingerprint';
 
 const ROBIN = 'spotify:user:robin';
 const ALBUM = '/api/album?uri=a';
@@ -37,7 +38,19 @@ const shelf: Shelf = {
     if (owner !== null && owner !== whose) return false;
     owner = whose;
     for (const answer of put) kept.set(answer.url, answer);
-    for (const url of gone) if (kept.get(url) === previous.get(url)) kept.delete(url);
+    for (const url of gone) {
+      const row = kept.get(url);
+      const prev = previous.get(url);
+      if (
+        row &&
+        prev &&
+        row.at === prev.at &&
+        row.text.length === prev.length &&
+        textHash(row.text) === prev.hash
+      ) {
+        kept.delete(url);
+      }
+    }
   },
   clear: async () => {
     owner = null;

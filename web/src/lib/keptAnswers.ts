@@ -6,6 +6,7 @@ import {
   type KeptAnswer,
 } from '@/lib/resourceCache';
 import { connectedServer } from '@/lib/server';
+import { textHash } from '@/lib/textFingerprint';
 
 /**
  * Keeps the pages that were open on the disk of this computer, so that they are there at once when
@@ -48,6 +49,29 @@ export interface ShelfAnswer extends KeptAnswer {
   at: number;
 }
 
+/** Lightweight fingerprint of a row committed to disk, avoiding pinning full JSON strings in RAM. */
+export interface CommittedMeta {
+  /** When it was written. */
+  at: number;
+  length: number;
+  hash: string;
+}
+
+function metaOf({ at, text }: { at: number; text: string }): CommittedMeta {
+  return { at, length: text.length, hash: textHash(text) };
+}
+
+function sameRow(row: unknown, meta: CommittedMeta): boolean {
+  if (!row || typeof row !== 'object') return false;
+  const { at, text } = row as { at?: unknown; text?: unknown };
+  return (
+    at === meta.at &&
+    typeof text === 'string' &&
+    text.length === meta.length &&
+    textHash(text) === meta.hash
+  );
+}
+
 /** Where the answers are kept. Whoever reads them has to look whose they are. */
 export interface Shelf {
   read: () => Promise<{ owner: string | null; answers: ShelfAnswer[] }>;
@@ -56,9 +80,9 @@ export interface Shelf {
     owner: string,
     put: readonly ShelfAnswer[],
     gone: readonly string[],
-    previous: ReadonlyMap<string, ShelfAnswer>,
+    previous: ReadonlyMap<string, CommittedMeta>,
   ) => Promise<void | false>;
-  clear: (owner?: string | null, previous?: ReadonlyMap<string, ShelfAnswer>) => Promise<void>;
+  clear: (owner?: string | null, previous?: ReadonlyMap<string, CommittedMeta>) => Promise<void>;
 }
 
 const DATABASE = 'bside-pages';
@@ -143,7 +167,7 @@ async function onStore<T>(
 
 function clearKnown(
   owner: string | null,
-  previous: ReadonlyMap<string, ShelfAnswer>,
+  previous: ReadonlyMap<string, CommittedMeta>,
 ): Promise<void> {
   return onStore(
     'readwrite',
@@ -164,10 +188,10 @@ function clearKnown(
           return;
         }
         let left = previous.size;
-        for (const [url, { text, at }] of previous) {
+        for (const [url, meta] of previous) {
           const row = store.get(url);
           row.onsuccess = () => {
-            if (row.result?.at === at && row.result?.text === text) store.delete(url);
+            if (sameRow(row.result, meta)) store.delete(url);
             if ((left -= 1) === 0) finish();
           };
         }
@@ -205,11 +229,11 @@ const disk: Shelf = {
         if (request.result === undefined && put.length > 0) store.put(owner, OWNER);
         for (const { url, text, at } of put) store.put({ text, at }, url);
         for (const url of gone) {
-          const { text, at } = previous.get(url)!;
+          const meta = previous.get(url)!;
           const row = store.get(url);
           row.onsuccess = () => {
             // Even the same account may have saved a newer answer in another window.
-            if (row.result?.at === at && row.result?.text === text) store.delete(url);
+            if (sameRow(row.result, meta)) store.delete(url);
           };
         }
       };
@@ -260,7 +284,7 @@ interface Seen {
 const newSession = () => ({
   owner: null as string | null,
   seen: new Map<string, Seen>(),
-  committed: new Map<string, ShelfAnswer>(),
+  committed: new Map<string, CommittedMeta>(),
 });
 let session = newSession();
 /** Until what has changed is written. */
@@ -297,7 +321,7 @@ export function restoreKept(account: string): void {
   found = null;
   if (owner !== ownerOf(account)) {
     if (owner !== null || answers.length > 0) {
-      const previous = new Map(answers.map((answer) => [answer.url, answer]));
+      const previous = new Map(answers.map((answer) => [answer.url, metaOf(answer)]));
       void inTurn(() => shelf.clear(owner, previous));
     }
     return;
@@ -314,7 +338,7 @@ export function restoreKept(account: string): void {
   for (const answer of answers) {
     const { url, text } = answer;
     nextSession.seen.set(url, { id: restored.get(url), length: text.length, fits: true });
-    nextSession.committed.set(url, answer);
+    nextSession.committed.set(url, metaOf(answer));
   }
 }
 
@@ -351,7 +375,7 @@ async function writeKnown(own: typeof session, owner: string): Promise<void> {
       return;
     }
     if (put.length > 0) own.owner = owner;
-    for (const answer of put) committed.set(answer.url, answer);
+    for (const answer of put) committed.set(answer.url, metaOf(answer));
   } catch {
     // Never replay puts. Give just the conditional removals one more try.
     for (const { url } of put) next.get(url)!.failed = true;
@@ -419,7 +443,7 @@ export function forgetKept(): Promise<void> {
     if (unread) {
       return shelf.clear(
         unread.owner,
-        new Map(unread.answers.map((answer) => [answer.url, answer])),
+        new Map(unread.answers.map((answer) => [answer.url, metaOf(answer)])),
       );
     }
     return shelf.clear();

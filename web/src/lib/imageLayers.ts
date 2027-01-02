@@ -14,8 +14,10 @@ export interface ImageLayer {
   src: string | null;
   /** Loaded and decoded, so it may be shown. */
   ready: boolean;
-  /** Fade in once ready. False only for a first layer that was ready on mount. */
+  /** Fade in once ready. Cleared when settled so `.animate-cover-in` is not left attached. */
   fade: boolean;
+  /** True only for a first layer that was ready on mount; keeps `loading`/`decoding` stable after settle. */
+  eager: boolean;
 }
 
 export interface LayerState {
@@ -29,7 +31,7 @@ export function initLayers(src: string | null, ready: boolean): LayerState {
   const isReady = src === null || ready;
   return {
     target: src,
-    layers: [{ id: 0, src, ready: isReady, fade: !isReady }],
+    layers: [{ id: 0, src, ready: isReady, fade: !isReady, eager: isReady }],
     nextId: 1,
   };
 }
@@ -51,7 +53,10 @@ export function showSource(state: LayerState, src: string | null, ready: boolean
 
   return {
     target: src,
-    layers: [...settled, { id: state.nextId, src, ready: src === null || ready, fade: true }],
+    layers: [
+      ...settled,
+      { id: state.nextId, src, ready: src === null || ready, fade: true, eager: false },
+    ],
     nextId: state.nextId + 1,
   };
 }
@@ -70,15 +75,19 @@ export function markFailed(state: LayerState, id: number): LayerState {
   const index = state.layers.findIndex((layer) => layer.id === id);
   if (index === -1 || state.layers[index].src === null) return state;
   const layers = state.layers.slice();
-  layers[index] = { id: state.nextId, src: null, ready: true, fade: true };
+  layers[index] = { id: state.nextId, src: null, ready: true, fade: true, eager: false };
   return { ...state, layers, nextId: state.nextId + 1 };
 }
 
-/** The layer has fully faded in: the layers under it are hidden now and can go. */
+/** The layer has fully faded in: drop layers under it and clear its fade state. */
 export function settle(state: LayerState, id: number): LayerState {
   const index = state.layers.findIndex((layer) => layer.id === id);
-  if (index <= 0 || !state.layers[index].ready) return state;
-  return { ...state, layers: state.layers.slice(index) };
+  if (index === -1) return state;
+  const layer = state.layers[index];
+  if (!layer.ready || (index === 0 && !layer.fade)) return state;
+  const layers = state.layers.slice(index);
+  if (layer.fade) layers[0] = { ...layer, fade: false };
+  return { ...state, layers };
 }
 
 /** The topmost layer that's ready, i.e. the picture currently on screen (or fading in). */

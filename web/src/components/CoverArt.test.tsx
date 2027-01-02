@@ -87,10 +87,11 @@ describe('CoverArt', () => {
     expect(visibleSrcs()).toEqual(['/a.jpg', '/b.jpg']);
     expect(imgFor('/b.jpg').classList.contains('animate-cover-in')).toBe(true);
 
-    // Fade done: only now does the old cover go.
+    // Fade done: only now does the old cover go, and the fade class is cleared.
     await finishFade('/b.jpg');
     expect(visibleSrcs()).toEqual(['/b.jpg']);
     expect(imgFor('/b.jpg').getAttribute('alt')).toBe('cover');
+    expect(imgFor('/b.jpg').classList.contains('animate-cover-in')).toBe(false);
   });
 
   it('keeps the old cover through several quick changes', async () => {
@@ -145,8 +146,57 @@ describe('CoverArt', () => {
         vi.advanceTimersByTime(1000);
       });
       expect(visibleSrcs()).toEqual(['/b.jpg']);
+      expect(imgFor('/b.jpg').classList.contains('animate-cover-in')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('clears animate-cover-in on layer 0 without mutating loading or decoding attributes', async () => {
+    await render('/a.jpg');
+    const img = imgFor('/a.jpg');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('decoding')).toBe('async');
+
+    await finishLoading('/a.jpg');
+    expect(img.classList.contains('animate-cover-in')).toBe(true);
+
+    await finishFade('/a.jpg');
+    expect(img.classList.contains('animate-cover-in')).toBe(false);
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('decoding')).toBe('async');
+  });
+
+  it('settles layer 0 via fallback timer when animationend does not fire', async () => {
+    vi.useFakeTimers();
+    try {
+      await render('/a.jpg');
+      await finishLoading('/a.jpg');
+      expect(imgFor('/a.jpg').classList.contains('animate-cover-in')).toBe(true);
+
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(imgFor('/a.jpg').classList.contains('animate-cover-in')).toBe(false);
+      expect(imgFor('/a.jpg').getAttribute('loading')).toBe('lazy');
+      expect(imgFor('/a.jpg').getAttribute('decoding')).toBe('async');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps preloaded initial images eager and sync without animate-cover-in', async () => {
+    const preload = loadImage('/ready.jpg');
+    const fake = FakeImage.requests.find((img) => img.src === '/ready.jpg')!;
+    await act(async () => {
+      fake.onload?.();
+      await preload;
+    });
+
+    await render('/ready.jpg');
+    const img = imgFor('/ready.jpg');
+    expect(img.classList.contains('animate-cover-in')).toBe(false);
+    expect(img.getAttribute('loading')).toBe('eager');
+    expect(img.getAttribute('decoding')).toBe('sync');
   });
 });

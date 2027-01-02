@@ -260,6 +260,70 @@ describe('resourceCache', () => {
     parseSpy.mockRestore();
   });
 
+  it('preserves object identity and skips JSON.parse on unchanged refresh even after rawText eviction', async () => {
+    const isPayload = (value: unknown): value is { tag: string; pad?: string } =>
+      typeof value === 'object' && value !== null && typeof (value as { tag?: unknown }).tag === 'string';
+
+    const firstReq = loadResource('/polled', isPayload);
+    answers.at(-1)!({ tag: 'steady' });
+    const first = await firstReq;
+
+    // Evict /polled's rawText by loading payloads exceeding RESOURCE_TEXT_LIMIT.
+    const filler = 'z'.repeat(Math.ceil(RESOURCE_TEXT_LIMIT / 2));
+    for (let i = 0; i < 3; i += 1) {
+      const req = loadResource(`/filler-${i}`, isPayload);
+      answers.at(-1)!({ tag: `f${i}`, pad: filler });
+      await req;
+    }
+
+    // Confirm /polled's rawText was evicted (knownAnswers falls back to JSON.stringify).
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    knownAnswers().find(({ url }) => url === '/polled')!.text();
+    expect(stringifySpy).toHaveBeenCalledTimes(1);
+    stringifySpy.mockRestore();
+
+    // Unchanged refresh must STILL skip JSON.parse and preserve exact object identity via hash+length.
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    const refreshReq = loadResource('/polled', isPayload);
+    answers.at(-1)!({ tag: 'steady' });
+    const refreshed = await refreshReq;
+    expect(refreshed).toBe(first);
+    expect(cachedResource('/polled', isPayload)).toBe(first);
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    // Changed payload of the same length still parses and updates.
+    const changedReq = loadResource('/polled', isPayload);
+    answers.at(-1)!({ tag: 'change' });
+    const changed = await changedReq;
+    expect(changed).not.toBe(first);
+    expect(changed).toEqual({ tag: 'change' });
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    parseSpy.mockRestore();
+  });
+
+  it('drops rawText after lazily parsing a restored entry while keeping fingerprint dedup intact', async () => {
+    const isPayload = (value: unknown): value is { name: string } =>
+      typeof value === 'object' && value !== null && 'name' in value;
+
+    restoreAnswers([{ url: '/from-disk', text: JSON.stringify({ name: 'Restored' }) }]);
+    const parsed = cachedResource('/from-disk', isPayload);
+    expect(parsed).toEqual({ name: 'Restored' });
+
+    // rawText was dropped upon lazy read, so knownAnswers().text() serializes on demand.
+    const stringifySpy = vi.spyOn(JSON, 'stringify');
+    expect(knownAnswers().find(({ url }) => url === '/from-disk')!.text()).toBe('{"name":"Restored"}');
+    expect(stringifySpy).toHaveBeenCalledTimes(1);
+    stringifySpy.mockRestore();
+
+    // Background refresh with identical payload still skips JSON.parse and preserves object reference.
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    const refreshReq = loadResource('/from-disk', isPayload);
+    answers.at(-1)!({ name: 'Restored' });
+    expect(await refreshReq).toBe(parsed);
+    expect(parseSpy).not.toHaveBeenCalled();
+    parseSpy.mockRestore();
+  });
+
   it('falls back to res.json() when response mock omits text()', async () => {
     vi.stubGlobal(
       'fetch',

@@ -387,11 +387,10 @@ const HistoryVirtualList = memo(function HistoryVirtualList({
         const y = offsets[windowStart + idx] ?? 0;
         const rowStyle = {
           position: 'absolute' as const,
-          top: 0,
+          top: y,
           left: 0,
           right: 0,
           height: row.height,
-          transform: `translateY(${y}px)`,
           contain: 'layout style' as const,
         };
 
