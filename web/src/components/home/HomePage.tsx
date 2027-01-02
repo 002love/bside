@@ -43,7 +43,7 @@ export interface HomePageProps {
 }
 
 /** Music to go on with, friends playing now and new music to try. */
-export function HomePage({
+export const HomePage = memo(function HomePage({
   live,
   summaries,
   onOpenFriends,
@@ -82,7 +82,7 @@ export function HomePage({
       </div>
     </div>
   );
-}
+});
 
 const JumpBackIn = memo(function JumpBackIn({ onOpenLibrary }: { onOpenLibrary: () => void }) {
   const { selfUri } = useLibraryNav();

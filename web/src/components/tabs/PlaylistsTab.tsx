@@ -328,8 +328,12 @@ const GalleryTile = memo(function GalleryTile({
   const showPrivateLock = isPrivate && !isPersonalPrivate;
   const ownerName = ctx.context_owner || ctx.user_name;
   const isLive = liveHere.length > 0;
-  const listeners = resolveContextListeners(ctx).filter((l) =>
-    matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+  const listeners = useMemo(
+    () =>
+      resolveContextListeners(ctx).filter((l) =>
+        matchesSelectedUsers(selectedUsers, l.user_uri, l.user_name),
+      ),
+    [ctx, selectedUsers],
   );
   const people = isLive
     ? liveHere.map((person) => person.user_name).join(', ')
@@ -448,7 +452,7 @@ interface GalleryProps extends Omit<GalleryTileProps, 'entry' | 'liveHere' | 'ti
   listeners: Map<string, LiveFriendItem[]>;
 }
 
-function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
+const Gallery = memo(function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: GalleryProps) {
   const container = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<string | null>(null);
   const restoreFocus = useCallback((tile: HTMLButtonElement | null) => {
@@ -531,7 +535,7 @@ function Gallery({ entries, listeners, selectedUsers, avatarMap, onSelect }: Gal
       />
     </div>
   );
-}
+});
 
 /** Number, song, album, the plus, plays and length. Narrow pages leave out the album, phones the length too. */
 const SONG_COLUMNS =

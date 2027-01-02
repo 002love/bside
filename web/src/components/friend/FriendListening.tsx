@@ -1,5 +1,5 @@
 import { ArtistCredit, TrackLink } from '@/components/library/MusicLinks';
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { ArrowRight, Lock } from 'lucide-react';
 import {
   findUsualHours,
@@ -31,6 +31,7 @@ import { placesOfRecord } from '@/lib/songPlaces';
 import type { ListenRecord, OverviewResponse, StatsSummary, TopTrackStat } from '@/types/api';
 
 const COLLAPSED_ROWS = 5;
+const NO_TRACKS: TopTrackStat[] = [];
 const TITLE_CLASS = 'block truncate text-[14px] font-medium text-white';
 const SUBTITLE_CLASS = 'truncate text-[13px] text-[var(--ink-secondary)]';
 const COVER_CLASS = 'h-10 w-10';
@@ -86,7 +87,7 @@ export function FriendListening({
       <ListeningSummary stats={stats} days={overview.dataDays} />
 
       <div className="grid grid-cols-1 gap-x-12 gap-y-8 @min-[850px]/page:grid-cols-2">
-        <TopTracks tracks={stats.top_tracks_detailed ?? []} accentColor={accentColor} />
+        <TopTracks tracks={stats.top_tracks_detailed ?? NO_TRACKS} accentColor={accentColor} />
         <TopArtists stats={stats} />
       </div>
 
@@ -204,7 +205,13 @@ function ListeningSummary({ stats, days }: { stats: StatsSummary; days: number |
   );
 }
 
-export function TopTracks({ tracks, accentColor }: { tracks: TopTrackStat[]; accentColor: string }) {
+export const TopTracks = memo(function TopTracks({
+  tracks,
+  accentColor,
+}: {
+  tracks: TopTrackStat[];
+  accentColor: string;
+}) {
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   return (
     <>
@@ -233,9 +240,9 @@ export function TopTracks({ tracks, accentColor }: { tracks: TopTrackStat[]; acc
       {contextMenu}
     </>
   );
-}
+});
 
-export function TopArtists({ stats }: { stats: StatsSummary }) {
+export const TopArtists = memo(function TopArtists({ stats }: { stats: StatsSummary }) {
   return (
     <TopList
       title="Top artists"
@@ -258,7 +265,7 @@ export function TopArtists({ stats }: { stats: StatsSummary }) {
       )}
     />
   );
-}
+});
 
 function TopList<T>({
   title,

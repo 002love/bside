@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRefreshTickOr } from '@/components/library/libraryContexts';
 import {
   cachedResource,
@@ -140,6 +140,8 @@ export function useScopedResource<T>({
 
   const isCurrent = state?.owner === owner && state.loadedUrl === url;
   const cached = isCurrent ? null : cachedResource(url, isValid);
-  const shown = cached === null ? state : resourceLoaded(owner, url, days, cached);
-  return { ...viewResource(shown, owner, url), retry };
+  return useMemo(() => {
+    const shown = cached === null ? state : resourceLoaded(owner, url, days, cached);
+    return { ...viewResource(shown, owner, url), retry };
+  }, [cached, state, owner, url, days, retry]);
 }

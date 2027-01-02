@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { buildPeople } from '@/components/friend/people';
 import { EarlierRow } from '@/components/friends/EarlierList';
 import { LiveCard, LiveCardSkeleton } from '@/components/friends/LiveCard';
@@ -22,7 +22,7 @@ const ON_PHONES = 3;
  * Friends in one row: the records of those who play, and next to them who played last. So the row is
  * full whether one friend plays, ten, or none.
  */
-export function FriendsRow({
+export const FriendsRow = memo(function FriendsRow({
   snapshot,
   isWaiting,
   summaries,
@@ -107,4 +107,4 @@ export function FriendsRow({
       {menu}
     </Section>
   );
-}
+});

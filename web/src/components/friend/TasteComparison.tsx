@@ -47,7 +47,7 @@ function scoreDetail(pair: FriendPairOverlap) {
 }
 
 /** One comparison lives on the page, both in Taste match and inside a friend's listening history. */
-export function TasteComparison({
+export const TasteComparison = memo(function TasteComparison({
   pair,
   avatarA,
   avatarB,
@@ -160,7 +160,7 @@ export function TasteComparison({
       </div>
     </section>
   );
-}
+});
 
 function GenreMirror({
   rows,
