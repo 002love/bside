@@ -203,9 +203,16 @@ pub(super) async fn resolve_host_image_url(state: &AppState) -> Option<String> {
 
 /// The saved way, or the default if nobody has chosen yet. A choice that cannot be read may have been
 /// one against the relay, so it does not become the relay.
+#[allow(dead_code)]
 pub(in crate::web) fn load_guests_via(db_path: &std::path::Path) -> GuestsVia {
-    let saved = Database::open(db_path)
-        .and_then(|db| db.get_setting_json::<serde_json::Value>(GUESTS_VIA_KEY));
+    match Database::open(db_path) {
+        Ok(db) => load_guests_via_from_db(&db),
+        Err(_) => GuestsVia::Local,
+    }
+}
+
+pub(in crate::web) fn load_guests_via_from_db(db: &Database) -> GuestsVia {
+    let saved = db.get_setting_json::<serde_json::Value>(GUESTS_VIA_KEY);
     match saved {
         Ok(None) => GuestsVia::default(),
         Ok(Some(value)) => serde_json::from_value(value).unwrap_or(GuestsVia::Local),
@@ -582,42 +589,21 @@ pub(in crate::web) async fn api_party_guest_stream(
         .guest_room_snapshot_for_stream(&code, guest_id.as_deref(), remote_ip.as_deref())
         .await;
 
-    let initial_event = match initial_snapshot {
-        Some(snap) => guest_room_to_sse_event(&snap),
-        None => guest_closed_sse_event(),
+    let (initial_event, initial_last, initial_closed) = match initial_snapshot {
+        Some(snap) => (guest_room_to_sse_event(&snap), Some(snap), false),
+        None => (guest_closed_sse_event(), None, true),
     };
     let initial_stream = stream::once(async move { Ok::<Event, Infallible>(initial_event) });
 
-    let updates_stream = stream::unfold(
-        (party, code, guest_id, remote_ip, party_rx, player_rx, false),
-        |(party, code, guest_id, remote_ip, mut party_rx, mut player_rx, closed)| async move {
-            if closed {
-                return None;
-            }
-            // Any party or player change (a lagged receiver counts as one) sends a fresh
-            // snapshot; a closed channel ends the stream.
-            let res = tokio::select! {
-                res = party_rx.recv() => res.map(|_| ()),
-                res = player_rx.recv() => res.map(|_| ()),
-            };
-            if let Err(broadcast::error::RecvError::Closed) = res {
-                return None;
-            }
-            let snapshot = party
-                .guest_room_snapshot_for_stream(&code, guest_id.as_deref(), remote_ip.as_deref())
-                .await;
-            let closed = snapshot.is_none();
-            let ev = match snapshot {
-                Some(snap) => guest_room_to_sse_event(&snap),
-                None => guest_closed_sse_event(),
-            };
-            Some((
-                Ok::<Event, Infallible>(ev),
-                (
-                    party, code, guest_id, remote_ip, party_rx, player_rx, closed,
-                ),
-            ))
-        },
+    let updates_stream = party_guest_update_stream(
+        party,
+        code,
+        guest_id,
+        remote_ip,
+        party_rx,
+        player_rx,
+        initial_last,
+        initial_closed,
     );
 
     Sse::new(initial_stream.chain(updates_stream)).keep_alive(
@@ -625,4 +611,175 @@ pub(in crate::web) async fn api_party_guest_stream(
             .interval(Duration::from_secs(SSE_KEEP_ALIVE_SECS))
             .text("keep-alive"),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn party_guest_update_stream(
+    party: Arc<crate::party::PartyManager>,
+    code: String,
+    guest_id: Option<String>,
+    remote_ip: Option<String>,
+    party_rx: broadcast::Receiver<i64>,
+    player_rx: broadcast::Receiver<crate::spotify::PlayerSnapshot>,
+    initial_last: Option<PartyGuestRoomSnapshot>,
+    initial_closed: bool,
+) -> impl Stream<Item = std::result::Result<Event, Infallible>> {
+    stream::unfold(
+        (
+            party,
+            code,
+            guest_id,
+            remote_ip,
+            party_rx,
+            player_rx,
+            initial_last,
+            initial_closed,
+        ),
+        |(party, code, guest_id, remote_ip, mut party_rx, mut player_rx, mut last, closed)| async move {
+            if closed {
+                return None;
+            }
+            loop {
+                // Any party or player change (a lagged receiver counts as one) re-checks the room
+                // snapshot and emits only when guest-visible state actually changed.
+                let res = tokio::select! {
+                    res = party_rx.recv() => res.map(|_| ()),
+                    res = player_rx.recv() => res.map(|_| ()),
+                };
+                if let Err(broadcast::error::RecvError::Closed) = res {
+                    return None;
+                }
+                let snapshot = party
+                    .guest_room_snapshot_for_stream(
+                        &code,
+                        guest_id.as_deref(),
+                        remote_ip.as_deref(),
+                    )
+                    .await;
+                match snapshot {
+                    Some(snap) => {
+                        if last.as_ref().is_some_and(|prev| prev.same_state(&snap)) {
+                            continue;
+                        }
+                        let ev = guest_room_to_sse_event(&snap);
+                        last = Some(snap);
+                        return Some((
+                            Ok::<Event, Infallible>(ev),
+                            (
+                                party, code, guest_id, remote_ip, party_rx, player_rx, last, false,
+                            ),
+                        ));
+                    }
+                    None => {
+                        return Some((
+                            Ok::<Event, Infallible>(guest_closed_sse_event()),
+                            (
+                                party, code, guest_id, remote_ip, party_rx, player_rx, None, true,
+                            ),
+                        ));
+                    }
+                }
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::party::{PartyManager, PartyNetworkInfo, StartPartyRequest};
+    use crate::spotify::{PlayerDevice, PlayerSnapshot, PlayerTrack};
+    use crate::web::player_hub::{HubPartyAdapter, PlayerHub};
+
+    #[tokio::test]
+    async fn party_guest_stream_deduplicates_unchanged_player_heartbeats() {
+        let player = Arc::new(PlayerHub::new(true));
+        let party = Arc::new(PartyManager::new(
+            Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
+            PartyNetworkInfo::default(),
+        ));
+
+        let base = PlayerSnapshot {
+            connected: true,
+            updated_at_ms: 1_700_000_010_000,
+            active_device_id: Some("dev-1".to_string()),
+            devices: vec![PlayerDevice {
+                id: "dev-1".to_string(),
+                name: "Laptop".to_string(),
+                device_type: "computer".to_string(),
+                is_active: true,
+                is_private_session: false,
+                is_social_connect: false,
+                is_restricted: false,
+                is_offline: false,
+                volume_percent: 50,
+                volume_raw: 32_767,
+                supports_volume: true,
+                volume_steps: 64,
+                is_soloist: false,
+            }],
+            is_playing: true,
+            is_paused: false,
+            is_buffering: false,
+            playback_speed: 1.0,
+            position_ms: 10_000,
+            position_timestamp_ms: 1_700_000_010_000,
+            duration_ms: 180_000,
+            track: Some(PlayerTrack {
+                uri: "spotify:track:aaa".to_string(),
+                name: "Track A".to_string(),
+                ..PlayerTrack::default()
+            }),
+            ..PlayerSnapshot::default()
+        };
+        player.publish(base.clone()).await;
+
+        let started = party
+            .start(StartPartyRequest::default(), Some("Host".to_string()))
+            .await
+            .unwrap();
+        let code = started.code.expect("party code");
+
+        let party_rx = party.subscribe_guest_updates();
+        let player_rx = player.subscribe();
+        let initial = party
+            .guest_room_snapshot_for_stream(&code, None, None)
+            .await
+            .expect("room snapshot");
+        let mut updates = Box::pin(party_guest_update_stream(
+            Arc::clone(&party),
+            code.clone(),
+            None,
+            None,
+            party_rx,
+            player_rx,
+            Some(initial),
+            false,
+        ));
+
+        // Host volume change and heartbeat bump updated_at_ms but don't change guest room state.
+        let mut vol_only = base.clone();
+        vol_only.updated_at_ms += 10_000;
+        vol_only.devices[0].volume_percent = 85;
+        player.publish(vol_only).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), updates.next())
+                .await
+                .is_err(),
+            "unchanged guest room snapshot must not re-emit"
+        );
+
+        // Real track change MUST emit.
+        let mut next_track = base.clone();
+        next_track.updated_at_ms += 15_000;
+        next_track.track.as_mut().unwrap().uri = "spotify:track:bbb".to_string();
+        next_track.track.as_mut().unwrap().name = "Track B".to_string();
+        player.publish(next_track).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), updates.next())
+                .await
+                .is_ok(),
+            "track change must emit a guest party_room update"
+        );
+    }
 }

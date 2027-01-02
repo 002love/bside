@@ -17,7 +17,8 @@ mod tests;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
@@ -234,6 +235,10 @@ pub struct LibraryHub {
     names: Remembered<String, Option<String>>,
     songs: Mutex<HashMap<String, Song>>,
     tunings: Mutex<KnownTunings>,
+    /// Per-account shelf arrangement cached in RAM to avoid opening SQLite on every `GET /api/library`.
+    shelves: RwLock<HashMap<String, Shelf>>,
+    /// Monotonic counter incremented on shelf mutations so concurrent cache-miss loads never overwrite newer writes.
+    shelf_gen: AtomicU64,
 }
 
 impl LibraryHub {
@@ -280,6 +285,8 @@ impl LibraryHub {
             ),
             songs: Mutex::new(HashMap::new()),
             tunings: Mutex::default(),
+            shelves: RwLock::new(HashMap::new()),
+            shelf_gen: AtomicU64::new(0),
         }
     }
 
@@ -661,6 +668,8 @@ impl LibraryHub {
         self.sizes.lock().expect("library sizes").clear();
         self.moved_songs.lock().expect("moved songs").clear();
         self.songs.lock().expect("library songs").clear();
+        self.shelves.write().expect("library shelves").clear();
+        self.shelf_gen.fetch_add(1, Ordering::AcqRel);
     }
 
     /// The account to answer for. What was remembered for another one is dropped.
@@ -976,13 +985,24 @@ impl LibraryHub {
     }
 
     async fn shelf(&self, account: &str) -> anyhow::Result<Shelf> {
+        if let Some(cached) = self.shelves.read().expect("library shelves").get(account) {
+            return Ok(cached.clone());
+        }
+        let generation = self.shelf_gen.load(Ordering::Acquire);
         let db_path = self.db_path.clone();
         let key = format!("{SHELF_KEY}{account}");
-        let shelf = tokio::task::spawn_blocking(move || {
+        let loaded = tokio::task::spawn_blocking(move || {
             Database::open(&db_path)?.get_setting_json::<Shelf>(&key)
         })
-        .await??;
-        Ok(shelf.unwrap_or_default())
+        .await??
+        .unwrap_or_default();
+        let mut shelves = self.shelves.write().expect("library shelves");
+        if self.shelf_gen.load(Ordering::Acquire) == generation {
+            shelves.insert(account.to_string(), loaded.clone());
+            Ok(loaded)
+        } else {
+            Ok(shelves.get(account).cloned().unwrap_or(loaded))
+        }
     }
 }
 

@@ -99,6 +99,35 @@ pub(super) fn configure_connection(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn is_schema_completely_ready(conn: &Connection) -> bool {
+    // Fast path: verify all schema migrations, repairs, read indexes, and newer tables in 1 query.
+    conn.query_row(
+        "
+        SELECT COUNT(*) = 11 AND (
+            SELECT COUNT(*) FROM sqlite_master
+            WHERE type = 'table' AND name IN ('library_pages', 'mood_pictures')
+        ) = 2
+        FROM schema_meta
+        WHERE key IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        ",
+        [
+            SCHEMA_VERSION_V2_KEY,
+            REPAIR_V3_KEY,
+            REPAIR_V4_KEY,
+            REPAIR_V5_KEY,
+            REPAIR_V6_KEY,
+            REPAIR_V7_KEY,
+            IMPORTED_COLUMN_KEY,
+            READ_INDEXES_KEY,
+            READ_INDEXES_V3_KEY,
+            READ_INDEXES_V4_KEY,
+            READ_INDEXES_V5_KEY,
+        ],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
+}
+
 fn is_schema_fully_initialized(conn: &Connection) -> bool {
     // Databases from before the library cache and DJ already have all seven flags.
     conn.query_row(
@@ -241,6 +270,10 @@ fn ensure_read_indexes(conn: &Connection) -> Result<()> {
 
 pub(super) fn initialize_schema(conn: &Connection) -> Result<()> {
     configure_connection(conn)?;
+
+    if is_schema_completely_ready(conn) {
+        return Ok(());
+    }
 
     if is_schema_fully_initialized(conn) {
         return ensure_read_indexes(conn);

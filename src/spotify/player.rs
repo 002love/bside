@@ -342,7 +342,87 @@ impl Default for PlayerSnapshot {
     }
 }
 
+/// Maximum drift (in ms) between interpolated playback position and a new snapshot before
+/// an SSE update is emitted. Small enough to keep lyric highlighting tight, large enough
+/// to absorb Spotify Connect heartbeat clock jitter.
+pub(crate) const POSITION_DRIFT_TOLERANCE_MS: i64 = 150;
+
+pub(crate) fn same_playback_position(
+    is_advancing: bool,
+    playback_speed: f64,
+    pos_a: i64,
+    anchor_a: i64,
+    pos_b: i64,
+    anchor_b: i64,
+) -> bool {
+    if !is_advancing {
+        return pos_a == pos_b;
+    }
+    if anchor_a <= 0 && anchor_b <= 0 {
+        return pos_a == pos_b;
+    }
+    if anchor_a <= 0 || anchor_b <= 0 {
+        return false;
+    }
+    if pos_a == pos_b && anchor_a == anchor_b {
+        return true;
+    }
+    let speed = if playback_speed > 0.0 && playback_speed.is_finite() {
+        playback_speed
+    } else {
+        1.0
+    };
+    let elapsed = anchor_b.saturating_sub(anchor_a);
+    let expected = pos_a.saturating_add((elapsed as f64 * speed).round() as i64);
+    pos_b.saturating_sub(expected).abs() <= POSITION_DRIFT_TOLERANCE_MS
+}
+
 impl PlayerSnapshot {
+    /// Whether `self` and `other` represent the same client-visible playback state, ignoring
+    /// heartbeat `updated_at_ms` bumps and normal playback progression along the same timeline.
+    pub fn same_state(&self, other: &Self) -> bool {
+        if self.connected != other.connected
+            || self.active_device_id != other.active_device_id
+            || self.devices != other.devices
+            || self.is_playing != other.is_playing
+            || self.is_paused != other.is_paused
+            || self.is_buffering != other.is_buffering
+            || self.playback_speed != other.playback_speed
+            || self.duration_ms != other.duration_ms
+            || self.plays_until_ms != other.plays_until_ms
+            || self.shuffle != other.shuffle
+            || self.smart_shuffle != other.smart_shuffle
+            || self.repeat_mode != other.repeat_mode
+            || self.track != other.track
+            || self.context != other.context
+            || self.queue_next != other.queue_next
+            || self.queued != other.queued
+            || self.restrictions != other.restrictions
+            || self.audio_quality != other.audio_quality
+        {
+            return false;
+        }
+        let is_advancing = self.is_playing && !self.is_paused && !self.is_buffering;
+        let anchor_a = if self.position_timestamp_ms > 0 {
+            self.position_timestamp_ms
+        } else {
+            self.updated_at_ms
+        };
+        let anchor_b = if other.position_timestamp_ms > 0 {
+            other.position_timestamp_ms
+        } else {
+            other.updated_at_ms
+        };
+        same_playback_position(
+            is_advancing,
+            self.playback_speed,
+            self.position_ms,
+            anchor_a,
+            other.position_ms,
+            anchor_b,
+        )
+    }
+
     /// The songs somebody put into the queue, in order.
     pub fn queued(&self) -> impl Iterator<Item = &PlayerQueueItem> + Clone {
         self.queue_next.iter().filter(|item| item.is_queued)
@@ -3934,5 +4014,84 @@ mod tests {
 
         let offline = no_dj(ServiceError::NoAnswer("timed out".to_string()));
         assert_eq!(offline.code, PlayerErrorCode::Offline);
+    }
+
+    #[test]
+    fn player_snapshot_same_state_deduplicates_heartbeats_and_detects_real_changes() {
+        let base = PlayerSnapshot {
+            connected: true,
+            updated_at_ms: 1_700_000_010_000,
+            active_device_id: Some("dev-1".to_string()),
+            devices: vec![PlayerDevice {
+                id: "dev-1".to_string(),
+                name: "Laptop".to_string(),
+                device_type: "computer".to_string(),
+                is_active: true,
+                is_private_session: false,
+                is_social_connect: false,
+                is_restricted: false,
+                is_offline: false,
+                volume_percent: 60,
+                volume_raw: 39_321,
+                supports_volume: true,
+                volume_steps: 64,
+                is_soloist: false,
+            }],
+            is_playing: true,
+            is_paused: false,
+            is_buffering: false,
+            playback_speed: 1.0,
+            position_ms: 10_000,
+            position_timestamp_ms: 1_700_000_010_000,
+            duration_ms: 200_000,
+            track: Some(PlayerTrack {
+                uri: "spotify:track:abc".to_string(),
+                name: "Song A".to_string(),
+                ..PlayerTrack::default()
+            }),
+            ..PlayerSnapshot::default()
+        };
+
+        // Heartbeat with only updated_at_ms changed -> same state
+        let mut heartbeat = base.clone();
+        heartbeat.updated_at_ms += 15_000;
+        assert!(base.same_state(&heartbeat));
+
+        // Normal advancing playback heartbeat with minor clock jitter (40ms) -> same state
+        let mut advancing = base.clone();
+        advancing.updated_at_ms += 15_000;
+        advancing.position_timestamp_ms += 15_000;
+        advancing.position_ms += 15_040;
+        assert!(base.same_state(&advancing));
+
+        // Seek jump (+5000ms beyond timeline) -> different state
+        let mut sought = advancing.clone();
+        sought.position_ms += 5_000;
+        assert!(!base.same_state(&sought));
+
+        // Volume change -> different state
+        let mut volume = base.clone();
+        volume.devices[0].volume_percent = 75;
+        assert!(!base.same_state(&volume));
+
+        // Pause -> different state
+        let mut paused = base.clone();
+        paused.is_playing = false;
+        paused.is_paused = true;
+        assert!(!base.same_state(&paused));
+
+        // Paused heartbeat with updated timestamps -> same state; paused seek -> different state
+        let mut paused_heartbeat = paused.clone();
+        paused_heartbeat.updated_at_ms += 30_000;
+        paused_heartbeat.position_timestamp_ms += 30_000;
+        assert!(paused.same_state(&paused_heartbeat));
+        let mut paused_seek = paused_heartbeat.clone();
+        paused_seek.position_ms += 1_000;
+        assert!(!paused.same_state(&paused_seek));
+
+        // Track change -> different state
+        let mut next_track = base.clone();
+        next_track.track.as_mut().unwrap().uri = "spotify:track:def".to_string();
+        assert!(!base.same_state(&next_track));
     }
 }

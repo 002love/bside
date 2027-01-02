@@ -1637,3 +1637,62 @@ async fn podcast_search_is_cached_and_reuses_all_search_results() {
         .expect("refetched after keep");
     assert_eq!(setup.source.podcasts_asked.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn shelf_is_cached_in_memory_and_updated_on_mutations() {
+    let setup = Setup::new("shelf-cache");
+    setup.source.fill(&[("one", "a"), ("two", "b")]);
+    let hub = setup.hub();
+
+    // First call populates both library cache and in-memory shelf cache.
+    let initial = hub.library().await.expect("initial library");
+    assert_eq!(initial.library.entries.len(), 2);
+    assert!(initial.pins.is_empty());
+
+    // Mutate shelf through LibraryHub -> updates DB and in-memory shelf cache.
+    let (folder, arranged) = hub.create_folder("Focus", None).await.expect("folder");
+    assert!(matches!(
+        &arranged.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Focus"
+    ));
+
+    // Overwrite shelf row directly in SQLite behind the hub's back to prove subsequent
+    // library() calls hit the in-memory shelf cache without re-opening SQLite.
+    let db = Database::open(&setup.dir.join("test.db")).expect("open db");
+    db.set_setting_json("library_shelf:sam", &serde_json::json!({}))
+        .expect("overwrite db shelf");
+
+    let cached_view = hub.library().await.expect("cached library");
+    assert!(matches!(
+        &cached_view.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Focus"
+    ));
+
+    // Rename folder through LibraryHub -> still sees cached shelf, writes through to DB.
+    let renamed = hub.rename_folder(&folder, "Deep Work").await.expect("rename");
+    assert!(matches!(
+        &renamed.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Deep Work"
+    ));
+
+    // A fresh hub (simulating restart) reads the updated shelf from DB.
+    let restarted = setup.hub().library().await.expect("restarted library");
+    assert!(matches!(
+        &restarted.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Deep Work"
+    ));
+
+    // forget_account clears the in-memory shelf cache so a direct DB change is picked up next time.
+    hub.forget_account().await;
+    db.set_setting_json("library_shelf:sam", &serde_json::json!({}))
+        .expect("clear db shelf");
+    let after_forget = hub.library().await.expect("after forget");
+    assert_eq!(after_forget.library.entries.len(), 2);
+    assert!(
+        after_forget
+            .library
+            .entries
+            .iter()
+            .all(|e| matches!(e, LibraryEntry::Playlist(_)))
+    );
+}

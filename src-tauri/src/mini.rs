@@ -121,7 +121,7 @@ pub fn remember(window: &WebviewWindow) {
         return;
     };
     if let Ok(pos) = window.outer_position() {
-        let _ = Database::open(&window.state::<AppState>().db_path)
+        let _ = Database::open_existing(&window.state::<AppState>().db_path)
             .and_then(|db| db.set_setting_json(&format!("mini_position_{name}"), &(pos.x, pos.y)));
     }
 }
@@ -170,21 +170,34 @@ fn layout(
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     let changed = previous.as_ref() != Some(&preset);
-    if changed {
-        remember(window);
-    }
+    let saved: Option<(i32, i32)> = if changed {
+        let db_path = &app.state::<AppState>().db_path;
+        let prev_pos = previous
+            .as_deref()
+            .and_then(|name| window.outer_position().ok().map(|p| (name, (p.x, p.y))));
+        if let Some((prev_name, pos)) = prev_pos {
+            // Save previous preset position and read the new one on a single connection.
+            Database::open_existing(db_path)
+                .ok()
+                .and_then(|db| {
+                    let _ = db.set_setting_json(&format!("mini_position_{prev_name}"), &pos);
+                    db.get_setting_json(&format!("mini_position_{preset}"))
+                        .ok()
+                        .flatten()
+                })
+        } else {
+            Database::open_read_only(db_path)
+                .and_then(|db| db.get_setting_json(&format!("mini_position_{preset}")))
+                .ok()
+                .flatten()
+        }
+    } else {
+        None
+    };
     let size = LogicalSize::new(width, height);
     #[cfg(target_os = "linux")]
     window.set_size_constraints(fixed_size(size))?;
     window.set_size(size)?;
-    let saved: Option<(i32, i32)> = if changed {
-        Database::open_read_only(&app.state::<AppState>().db_path)
-            .and_then(|db| db.get_setting_json(&format!("mini_position_{preset}")))
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
     let (x, y) = saved.unwrap_or_else(|| {
         let p = window.outer_position().unwrap_or_default();
         (p.x, p.y)

@@ -155,11 +155,11 @@ pub(super) async fn events(state: &AppState) -> Events {
     let changes = player.subscribe();
     let jam = state.jam.subscribe();
     stream::unfold(
-        (player, changes, jam, None),
+        (player, changes, jam, None::<PlayerSnapshot>),
         |(player, mut changes, mut jam, last)| async move {
             loop {
                 let snap = player.snapshot().await;
-                if last.as_ref() != Some(&snap) {
+                if !last.as_ref().is_some_and(|prev| prev.same_state(&snap)) {
                     let event = player_snapshot_to_sse_event(&snap);
                     return Some((Ok(event), (player, changes, jam, Some(snap))));
                 }
@@ -810,4 +810,147 @@ pub(in crate::web) async fn api_player_transfer(
         mode: None,
         track_uri: None,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+
+    use super::*;
+    use crate::spotify::{PlayerDevice, PlayerTrack};
+    use crate::web::live::LiveHub;
+    use crate::web::player_hub::PlayerHub;
+
+    #[tokio::test]
+    async fn player_sse_events_deduplicate_unchanged_heartbeats_and_emit_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "bside_player_sse_dedup_{}_{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.db");
+
+        let player = Arc::new(PlayerHub::new(true));
+        let live = Arc::new(LiveHub::new(15, true));
+        let listen_along = Arc::new(crate::listen_along::ListenAlongManager::new(Arc::new(
+            crate::web::player_hub::HubPlayerAdapter::new(Arc::clone(&player)),
+        )));
+        let party = Arc::new(crate::party::PartyManager::new(
+            Arc::new(crate::web::player_hub::HubPartyAdapter::new(Arc::clone(
+                &player,
+            ))),
+            crate::party::PartyNetworkInfo::default(),
+        ));
+        let jam = Arc::new(crate::jam::JamManager::new(
+            Arc::clone(&party),
+            Arc::new(crate::web::player_hub::HubPlayerAdapter::new(Arc::clone(
+                &player,
+            ))),
+        ));
+        let state = crate::web::router::AppState {
+            readers: Arc::new(crate::web::api::query::ReadPool::new(&db_path)),
+            db_path: Arc::new(db_path),
+            cache_dir: Arc::new(dir.join("cache")),
+            live,
+            player: Arc::clone(&player),
+            sleep_timer: Arc::new(crate::sleep_timer::SleepTimerManager::new(Arc::new(
+                crate::web::player_hub::HubPlayerAdapter::new(Arc::clone(&player)),
+            ))),
+            listen_along,
+            party,
+            jam,
+            embeds: Arc::new(crate::web::embed::EmbedHub::new(
+                crate::web::embed::EmbedSettings::default(),
+            )),
+            updates: Arc::new(crate::update::UpdateHub::disabled()),
+            server_choice: None,
+            autostart: None,
+            hotkeys: None,
+            soloist: None,
+            pictures: crate::pictures::PictureStore::beside(&dir.join("test.db")),
+            api_token: crate::web::guard::ApiToken::default(),
+            password: None,
+            account_profile: Arc::new(tokio::sync::RwLock::new(None)),
+            auth_in_progress: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            pending_auth: Arc::new(tokio::sync::Mutex::new(None)),
+            library: Arc::new(crate::library::LibraryHub::new(
+                Arc::new(crate::library::SpotifySource::new(Arc::clone(&player))),
+                dir.join("test.db"),
+            )),
+            dj: Arc::new(crate::dj::DjHub::new(
+                Arc::new(crate::dj::SpotifyDj::new(Arc::clone(&player))),
+                dir.join("test.db"),
+            )),
+            history_import_lock: Arc::new(tokio::sync::Semaphore::new(1)),
+            http: reqwest::Client::new(),
+        };
+
+        let base = PlayerSnapshot {
+            connected: true,
+            updated_at_ms: 1_700_000_010_000,
+            active_device_id: Some("dev-1".to_string()),
+            devices: vec![PlayerDevice {
+                id: "dev-1".to_string(),
+                name: "Laptop".to_string(),
+                device_type: "computer".to_string(),
+                is_active: true,
+                is_private_session: false,
+                is_social_connect: false,
+                is_restricted: false,
+                is_offline: false,
+                volume_percent: 50,
+                volume_raw: 32_767,
+                supports_volume: true,
+                volume_steps: 64,
+                is_soloist: false,
+            }],
+            is_playing: true,
+            is_paused: false,
+            is_buffering: false,
+            playback_speed: 1.0,
+            position_ms: 10_000,
+            position_timestamp_ms: 1_700_000_010_000,
+            duration_ms: 180_000,
+            track: Some(PlayerTrack {
+                uri: "spotify:track:one".to_string(),
+                name: "One".to_string(),
+                ..PlayerTrack::default()
+            }),
+            ..PlayerSnapshot::default()
+        };
+        player.publish(base.clone()).await;
+
+        let mut stream = events(&state).await;
+        // Initial event emitted immediately.
+        assert!(stream.next().await.is_some());
+
+        // Publish heartbeat with only updated_at_ms bumped -> must NOT emit.
+        let mut heartbeat = base.clone();
+        heartbeat.updated_at_ms += 10_000;
+        player.publish(heartbeat).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), stream.next())
+                .await
+                .is_err(),
+            "unchanged heartbeat must not emit an SSE event"
+        );
+
+        // Publish volume change -> MUST emit.
+        let mut louder = base.clone();
+        louder.updated_at_ms += 12_000;
+        louder.devices[0].volume_percent = 80;
+        player.publish(louder).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), stream.next())
+                .await
+                .is_ok(),
+            "real state change must emit an SSE event"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

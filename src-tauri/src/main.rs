@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex, PoisonError,
@@ -8,7 +8,7 @@ use std::sync::{
 
 use bside::db::Database;
 use bside::web::{
-    start_desktop_server, Autostart, EmbeddedServerHandle, Hotkeys, ServerChoice, UiConfig,
+    start_desktop_server_with_db, Autostart, EmbeddedServerHandle, Hotkeys, ServerChoice, UiConfig,
 };
 #[cfg(target_os = "macos")]
 use tauri::webview::PageLoadEvent;
@@ -192,9 +192,8 @@ fn open_window_after_restart(app: &AppHandle) {
 }
 
 /// Whether the app had a window when it restarted itself. Counts for one start.
-fn had_window_before_restart(db_path: &Path) -> bool {
+fn had_window_before_restart(db: &Database) -> bool {
     let take = || -> anyhow::Result<bool> {
-        let db = Database::open(db_path)?;
         let had_window = db.get_setting_json(OPEN_WINDOW_KEY)?.unwrap_or(false);
         if had_window {
             db.set_setting_json(OPEN_WINDOW_KEY, &false)?;
@@ -425,20 +424,25 @@ fn main() {
         .setup(move |app| {
             let config = UiConfig::desktop_default();
             let db_path = config.db_path.clone();
+            let startup_db = Database::open(&db_path)
+                .map_err(|err| std::io::Error::other(err.to_string()))?;
             let autostart = autostart::login_items(app.handle())
                 .map(|items| Arc::new(Autostart::new(db_path.clone(), items)));
-            let hotkeys = Arc::new(Hotkeys::load(
+            let hotkeys = Arc::new(Hotkeys::load_from_db(
+                &startup_db,
                 db_path.clone(),
                 hotkeys::backend(app.handle().clone(), Arc::clone(&hotkey_dispatch)),
             ));
+            let had_window = had_window_before_restart(&startup_db);
             let config = UiConfig {
                 distribution: update::distribution(),
                 autostart: autostart.clone(),
                 hotkeys: Some(hotkeys),
                 ..config
             };
-            let server = tauri::async_runtime::block_on(start_desktop_server(config))
-                .map_err(|err| std::io::Error::other(err.to_string()))?;
+            let server =
+                tauri::async_runtime::block_on(start_desktop_server_with_db(config, startup_db))
+                    .map_err(|err| std::io::Error::other(err.to_string()))?;
             let url = Url::parse(&format!("http://127.0.0.1:{}", server.addr.port()))?;
             spawn_notification_forwarder(app.handle().clone(), server.notifications.subscribe());
             let media_session = server.soloist.clone().map(|soloist| {
@@ -465,7 +469,6 @@ fn main() {
                 restart_when_chosen(app.handle().clone(), choice);
             }
 
-            let had_window = had_window_before_restart(&db_path);
             if autostart::is_quiet_start(std::env::args()) && !had_window {
                 #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);

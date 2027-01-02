@@ -9,8 +9,8 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::query::{
-    JsonResponse, cached_json, clean_opt_str, parse_bool, parse_offset_usize, parse_opt_i64,
-    parse_opt_usize, parse_users_filter, run_db_read,
+    JsonResponse, cached_json, cached_json_with_presence, clean_opt_str, parse_bool,
+    parse_offset_usize, parse_opt_i64, parse_opt_usize, parse_users_filter, run_db_read,
 };
 use crate::db::{
     Database, FriendSummary, ListenKind, ListenRecord, OverlapOptions,
@@ -279,7 +279,7 @@ pub(in crate::web) async fn api_overview(
         None
     };
 
-    cached_json(
+    cached_json_with_presence(
         state.readers,
         uri,
         &headers,
@@ -344,22 +344,40 @@ pub(in crate::web) async fn api_feed(
 
 pub(in crate::web) async fn api_history(
     State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<HistoryQuery>,
-) -> Result<Json<ApiHistoryResponse>, (StatusCode, Json<ApiError>)> {
+) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
     let days = parse_opt_i64(query.days);
     let limit = parse_opt_usize(query.limit).unwrap_or(50).min(MAX_HISTORY_PAGE);
     let offset = parse_offset_usize(query.offset);
     let q = clean_opt_str(query.q);
-    let kind = match query.kind.as_deref() {
-        Some("completed") => ListenKind::Completed,
-        Some("skipped") => ListenKind::Skipped,
-        Some("repeats") => ListenKind::Repeats,
-        _ => ListenKind::All,
+    let (kind, kind_key) = match query.kind.as_deref() {
+        Some("completed") => (ListenKind::Completed, "completed"),
+        Some("skipped") => (ListenKind::Skipped, "skipped"),
+        Some("repeats") => (ListenKind::Repeats, "repeats"),
+        _ => (ListenKind::All, "all"),
     };
+    let readers = state.readers.clone();
+    let filter_key = (users.clone(), days, q.clone(), kind_key);
 
-    let response = run_db_read(state.readers, move |db| {
-        let page = db.query_history_paginated(&users, days, q.as_deref(), kind, limit, offset)?;
+    cached_json(state.readers, uri, &headers, None, move |db| {
+        let (known_total, snapshot_gen) = readers.lookup_history_total(&filter_key, offset > 0);
+        let page = db.query_history_paginated_with_known_total(
+            &users,
+            days,
+            q.as_deref(),
+            kind,
+            limit,
+            offset,
+            known_total,
+        )?;
+        if let Some(expected_gen) = snapshot_gen
+            && (known_total.is_none() || known_total != Some(page.total))
+        {
+            readers.record_history_total(filter_key, page.total, expected_gen);
+        }
         let items = enrich_listen_records(db, page.items)?;
         Ok(ApiHistoryResponse {
             items,
@@ -369,9 +387,7 @@ pub(in crate::web) async fn api_history(
             has_more: page.has_more,
         })
     })
-    .await?;
-
-    Ok(Json(response))
+    .await
 }
 
 pub(in crate::web) async fn api_contexts(
@@ -530,30 +546,33 @@ pub(in crate::web) async fn api_public_profile(
 
 pub(in crate::web) async fn api_profiles(
     State(state): State<AppState>,
+    uri: Uri,
+    headers: HeaderMap,
     Query(query): Query<ProfilesQuery>,
-) -> Result<Json<Vec<ApiStoredProfile>>, (StatusCode, Json<ApiError>)> {
+) -> JsonResponse {
     let users = parse_users_filter(query.friend, query.users);
-    let account_uri = state
-        .account_profile
-        .read()
-        .await
-        .as_ref()
-        .map(|p| p.user_uri.clone());
+    let account_profile = state.account_profile.read().await.clone();
+    let account_uri = account_profile.as_ref().map(|p| p.user_uri.clone());
 
-    let profiles = run_db_read(state.readers, move |db| {
-        let rows = db.query_profiles_for_users(&users)?;
-        Ok(rows
-            .into_iter()
-            .map(|profile| {
-                let is_self = account_uri
-                    .as_deref()
-                    .is_some_and(|uri| profile.user_uri.eq_ignore_ascii_case(uri));
-                ApiStoredProfile { profile, is_self }
-            })
-            .collect())
-    })
-    .await?;
-    Ok(Json(profiles))
+    cached_json(
+        state.readers,
+        uri,
+        &headers,
+        account_profile.as_ref(),
+        move |db| {
+            let rows = db.query_profiles_for_users(&users)?;
+            Ok(rows
+                .into_iter()
+                .map(|profile| {
+                    let is_self = account_uri
+                        .as_deref()
+                        .is_some_and(|uri| profile.user_uri.eq_ignore_ascii_case(uri));
+                    ApiStoredProfile { profile, is_self }
+                })
+                .collect::<Vec<_>>())
+        },
+    )
+    .await
 }
 
 pub(in crate::web) async fn api_changes(

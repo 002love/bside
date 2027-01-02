@@ -67,19 +67,28 @@ impl PictureStore {
         Arc::new(Self {
             fetches: false,
             size: Mutex::new(Some(38 * MB)),
-            ..Self::open(db_path)
+            ..Self::open(db_path, None)
         })
     }
 
     /// Keeps the pictures next to the database.
     pub fn beside(db_path: &Path) -> Arc<Self> {
-        Arc::new(Self::open(db_path))
+        Arc::new(Self::open(db_path, None))
     }
 
-    fn open(db_path: &Path) -> Self {
-        let limit_mb = Database::open(db_path)
-            .ok()
-            .and_then(|db| db.get_setting_json::<Settings>(SETTINGS_KEY).ok().flatten())
+    /// Keeps the pictures next to the database, reusing an already-opened database handle.
+    pub fn beside_with_db(db: &Database, db_path: &Path) -> Arc<Self> {
+        Arc::new(Self::open(db_path, Some(db)))
+    }
+
+    fn open(db_path: &Path, startup_db: Option<&Database>) -> Self {
+        let settings = match startup_db {
+            Some(db) => db.get_setting_json::<Settings>(SETTINGS_KEY).ok().flatten(),
+            None => Database::open(db_path)
+                .ok()
+                .and_then(|db| db.get_setting_json::<Settings>(SETTINGS_KEY).ok().flatten()),
+        };
+        let limit_mb = settings
             .map(|settings| settings.limit_mb)
             .filter(|limit| LIMITS_MB.contains(limit))
             .unwrap_or(DEFAULT_LIMIT_MB);

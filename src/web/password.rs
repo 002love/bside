@@ -123,9 +123,14 @@ pub struct DashboardPassword {
 
 impl DashboardPassword {
     pub fn load(db_path: &Path) -> Result<Self> {
+        let db = Database::open(db_path)?;
+        Self::load_from_db(&db, db_path)
+    }
+
+    pub fn load_from_db(db: &Database, db_path: &Path) -> Result<Self> {
         Ok(Self {
             db_path: db_path.to_path_buf(),
-            stored: RwLock::new(read(db_path)?.map(Arc::new)),
+            stored: RwLock::new(read_from_db(db)?.map(Arc::new)),
             changes: watch::channel(()).0,
             attempts: Mutex::default(),
         })
@@ -257,7 +262,12 @@ pub fn reset_password(db_path: &Path) -> Result<bool> {
 }
 
 fn read(db_path: &Path) -> Result<Option<Stored>> {
-    Ok(Database::open(db_path)?
+    let db = Database::open(db_path)?;
+    read_from_db(&db)
+}
+
+fn read_from_db(db: &Database) -> Result<Option<Stored>> {
+    Ok(db
         .get_setting_json::<Option<Stored>>(SETTINGS_KEY)
         .context("Failed to read the dashboard password")?
         .flatten())

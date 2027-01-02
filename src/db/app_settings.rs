@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::Database;
+use super::cache_sync::DisjointTable;
 
 impl Database {
     /// Reads a JSON value stored under `key`. Missing keys and values that no longer
@@ -23,13 +24,15 @@ impl Database {
 
     pub fn set_setting_json<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
         let json = serde_json::to_string(value)?;
-        self.conn.execute(
-            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value
-             WHERE value <> excluded.value",
-            params![key, json],
-        )?;
-        Ok(())
+        self.with_disjoint_write(DisjointTable::Auxiliary, |conn| {
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                 WHERE value <> excluded.value",
+                params![key, json],
+            )?;
+            Ok(())
+        })
     }
 
     /// Replaces the stored set of the account's own Liked Songs in one transaction. Most syncs find

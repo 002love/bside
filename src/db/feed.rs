@@ -417,65 +417,63 @@ impl Database {
     /// Per user, the most played artist among those never logged for them before this week.
     fn new_artists(&self, now_ms: i64) -> Result<Vec<PlayFact>> {
         let since_ms = now_ms - WEEK_MS;
+        // Materialize this week's candidates once, then compute each user's history start and
+        // each (user, artist) first encounter in SQL (avoiding the N+1 query loop).
+        // CROSS JOIN keeps the artist's few tracks as the outer loop; otherwise SQLite walks
+        // the user's whole history. A skipped play is still a first encounter.
         // SQLite takes the bare track_id from the row holding the MAX(), i.e. the latest play.
         let mut stmt = self.conn.prepare(
             "
-            SELECT e.user_id, e.track_id, COUNT(*) AS plays, MAX(e.played_at_ms) AS last_ms,
-                   t.artist_uri
-            FROM listen_events e
-            JOIN tracks t ON t.id = e.track_id
-            WHERE e.played_at_ms BETWEEN ?1 AND ?2
-              AND COALESCE(e.was_skipped, 0) = 0
-              AND t.item_type = 'track'
-              AND t.artist_uri LIKE 'spotify:artist:%'
-            GROUP BY e.user_id, t.artist_uri
-            HAVING COUNT(*) >= ?3
-            ORDER BY plays DESC, last_ms DESC, t.artist_uri ASC
+            WITH candidates AS MATERIALIZED (
+                SELECT e.user_id, e.track_id, COUNT(*) AS plays, MAX(e.played_at_ms) AS last_ms,
+                       t.artist_uri
+                FROM listen_events e
+                JOIN tracks t ON t.id = e.track_id
+                WHERE e.played_at_ms BETWEEN ?1 AND ?2
+                  AND COALESCE(e.was_skipped, 0) = 0
+                  AND t.item_type = 'track'
+                  AND t.artist_uri LIKE 'spotify:artist:%'
+                GROUP BY e.user_id, t.artist_uri
+                HAVING COUNT(*) >= ?3
+            ),
+            user_first AS (
+                SELECT u.user_id,
+                       (SELECT MIN(e.played_at_ms)
+                        FROM listen_events e
+                        WHERE e.user_id = u.user_id) AS logged_since_ms
+                FROM (SELECT DISTINCT user_id FROM candidates) u
+            ),
+            artist_first AS (
+                SELECT c.user_id, c.artist_uri, MIN(e.played_at_ms) AS discovered_ms
+                FROM candidates c
+                JOIN tracks t ON t.artist_uri = c.artist_uri
+                CROSS JOIN listen_events e ON e.track_id = t.id AND e.user_id = c.user_id
+                GROUP BY c.user_id, c.artist_uri
+            )
+            SELECT c.user_id, c.track_id, c.plays, c.last_ms
+            FROM candidates c
+            JOIN user_first u ON u.user_id = c.user_id
+            JOIN artist_first a ON a.user_id = c.user_id AND a.artist_uri = c.artist_uri
+            WHERE a.discovered_ms >= ?1
+              AND a.discovered_ms - u.logged_since_ms >= ?4
+            ORDER BY c.plays DESC, c.last_ms DESC, c.artist_uri ASC
             ",
         )?;
-        let candidates = stmt
-            .query_map(params![since_ms, now_ms, NEW_ARTIST_MIN_PLAYS], |row| {
-                Ok((PlayFact::from_row(row)?, row.get::<_, String>(4)?))
-            })?
+        let rows = stmt
+            .query_map(
+                params![
+                    since_ms,
+                    now_ms,
+                    NEW_ARTIST_MIN_PLAYS,
+                    NEW_ARTIST_MIN_HISTORY_MS
+                ],
+                PlayFact::from_row,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        // CROSS JOIN keeps the artist's few tracks as the outer loop; otherwise SQLite walks
-        // the user's whole history. A skipped play is still a first encounter.
-        let mut first_play = self.conn.prepare(
-            "
-            SELECT MIN(e.played_at_ms)
-            FROM tracks t
-            CROSS JOIN listen_events e ON e.track_id = t.id AND e.user_id = ?1
-            WHERE t.artist_uri = ?2
-            ",
-        )?;
-        let mut first_logged = self
-            .conn
-            .prepare("SELECT MIN(played_at_ms) FROM listen_events WHERE user_id = ?1")?;
-
-        let mut first_logged_cache: HashMap<i64, i64> = HashMap::new();
         let mut found: HashMap<i64, PlayFact> = HashMap::new();
-        for (fact, artist_uri) in candidates {
-            if found.contains_key(&fact.user_id) {
-                continue;
-            }
-            let discovered_ms: i64 =
-                first_play.query_row(params![fact.user_id, artist_uri], |row| row.get(0))?;
-            if discovered_ms < since_ms {
-                continue;
-            }
-            let logged_since_ms = match first_logged_cache.get(&fact.user_id) {
-                Some(&ms) => ms,
-                None => {
-                    let ms: i64 =
-                        first_logged.query_row(params![fact.user_id], |row| row.get(0))?;
-                    first_logged_cache.insert(fact.user_id, ms);
-                    ms
-                }
-            };
-            if discovered_ms - logged_since_ms >= NEW_ARTIST_MIN_HISTORY_MS {
-                found.insert(fact.user_id, fact);
-            }
+        for fact in rows {
+            found.entry(fact.user_id).or_insert(fact);
         }
         Ok(found.into_values().collect())
     }

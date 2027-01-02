@@ -505,15 +505,17 @@ impl Database {
 
     #[allow(dead_code)]
     pub fn start_session(&self, user_uri: &str, user_name: &str, started_at_ms: i64) -> Result<i64> {
-        self.conn.execute(
-            "
-            INSERT INTO presence_sessions (
-                user_uri, user_name, started_at_ms, last_seen_ms, tracks_played
-            ) VALUES (?1, ?2, ?3, ?3, 0)
-            ",
-            params![user_uri, user_name, started_at_ms],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        self.with_disjoint_write(super::cache_sync::DisjointTable::PresenceSessions, |conn| {
+            conn.execute(
+                "
+                INSERT INTO presence_sessions (
+                    user_uri, user_name, started_at_ms, last_seen_ms, tracks_played
+                ) VALUES (?1, ?2, ?3, ?3, 0)
+                ",
+                params![user_uri, user_name, started_at_ms],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
     }
 
     /// Every write here makes the dashboard count everything again, so a session that merely goes on
@@ -526,31 +528,35 @@ impl Database {
         increment_tracks: bool,
     ) -> Result<()> {
         let inc = if increment_tracks { 1i64 } else { 0i64 };
-        self.conn.execute(
-            "
-            UPDATE presence_sessions
-            SET last_seen_ms = MAX(last_seen_ms, ?1),
-                tracks_played = tracks_played + ?2
-            WHERE id = ?3
-              AND (?2 > 0 OR last_seen_ms <= ?1 - ?4)
-            ",
-            params![last_seen_ms, inc, session_id, SESSION_TOUCH_MS],
-        )?;
-        Ok(())
+        self.with_disjoint_write(super::cache_sync::DisjointTable::PresenceSessions, |conn| {
+            conn.execute(
+                "
+                UPDATE presence_sessions
+                SET last_seen_ms = MAX(last_seen_ms, ?1),
+                    tracks_played = tracks_played + ?2
+                WHERE id = ?3
+                  AND (?2 > 0 OR last_seen_ms <= ?1 - ?4)
+                ",
+                params![last_seen_ms, inc, session_id, SESSION_TOUCH_MS],
+            )?;
+            Ok(())
+        })
     }
 
     #[allow(dead_code)]
     pub fn end_session(&self, session_id: i64, ended_at_ms: i64) -> Result<()> {
-        self.conn.execute(
-            "
-            UPDATE presence_sessions
-            SET ended_at_ms = ?1,
-                last_seen_ms = MAX(last_seen_ms, ?1)
-            WHERE id = ?2
-            ",
-            params![ended_at_ms, session_id],
-        )?;
-        Ok(())
+        self.with_disjoint_write(super::cache_sync::DisjointTable::PresenceSessions, |conn| {
+            conn.execute(
+                "
+                UPDATE presence_sessions
+                SET ended_at_ms = ?1,
+                    last_seen_ms = MAX(last_seen_ms, ?1)
+                WHERE id = ?2
+                ",
+                params![ended_at_ms, session_id],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn query_history(
@@ -691,6 +697,22 @@ impl Database {
         limit: usize,
         offset: usize,
     ) -> Result<PaginatedHistory> {
+        self.query_history_paginated_with_known_total(users, days, search, kind, limit, offset, None)
+    }
+
+    /// Like [`query_history_paginated`], skipping `SELECT COUNT(*)` when a valid `known_total` for
+    /// the same filter and database snapshot is supplied by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub fn query_history_paginated_with_known_total(
+        &self,
+        users: &[String],
+        days: Option<i64>,
+        search: Option<&str>,
+        kind: ListenKind,
+        limit: usize,
+        offset: usize,
+        known_total: Option<i64>,
+    ) -> Result<PaginatedHistory> {
         let since_ms = days
             .map(|d| (Utc::now() - Duration::days(d)).timestamp_millis())
             .unwrap_or(0);
@@ -716,15 +738,20 @@ impl Database {
         } else {
             format!("e.played_at_ms >= ? AND {user_clause} AND {kind}")
         };
-        let count_sql = format!("SELECT COUNT(*) FROM listen_events e WHERE {select_where}");
 
-        let total: i64 = self.conn.query_row(
-            &count_sql,
-            rusqlite::params_from_iter(bind_values.iter()),
-            |row| row.get(0),
-        )?;
+        let items = self.history_items(&select_where, bind_values.clone(), limit, offset)?;
+        let total = match known_total {
+            Some(cached) if (offset as i64 + items.len() as i64) <= cached => cached,
+            _ => {
+                let count_sql = format!("SELECT COUNT(*) FROM listen_events e WHERE {select_where}");
+                self.conn.query_row(
+                    &count_sql,
+                    rusqlite::params_from_iter(bind_values.iter()),
+                    |row| row.get(0),
+                )?
+            }
+        };
 
-        let items = self.history_items(&select_where, bind_values, limit, offset)?;
         let has_more = (offset as i64 + items.len() as i64) < total;
         Ok(PaginatedHistory {
             items,

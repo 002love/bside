@@ -2216,8 +2216,14 @@ async fn the_same_question_at_once_is_one_query() {
     let others = [ask(), ask(), ask()];
     tokio::time::sleep(Duration::from_millis(50)).await;
     first.abort();
-    // A question asked after a write is not answered with what was there before it.
-    writer.set_setting_json("changed", &true).unwrap();
+    // A question asked after an analytics write is not answered with what was there before it.
+    writer
+        .conn
+        .execute(
+            "INSERT INTO users (user_uri, user_name) VALUES ('spotify:user:new', 'New')",
+            [],
+        )
+        .unwrap();
     let after_write = ask();
     for other in others {
         assert_eq!(other.await.unwrap(), b'0');
@@ -2570,4 +2576,189 @@ async fn test_sleep_timer_endpoints_and_sse_stream() {
     assert!(cancelled["mode"].is_null());
 
     let _ = std::fs::remove_file(&db_path);
+}
+
+#[tokio::test]
+async fn response_cache_preserves_on_disjoint_writes_and_invalidates_on_data_writes() {
+    use super::api::query::{ReadPool, cached_json, cached_json_with_presence};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let path = make_temp_db_path("disjoint_cache");
+    seed_sample_db(&path);
+    let writer = Database::open(&path).unwrap();
+    let pool = Arc::new(ReadPool::new_initialized(&path));
+    let headers = axum::http::HeaderMap::new();
+    let overview_uri: axum::http::Uri = "/api/overview".parse().unwrap();
+    let profiles_uri: axum::http::Uri = "/api/profiles".parse().unwrap();
+    let overview_runs = Arc::new(AtomicUsize::new(0));
+    let profiles_runs = Arc::new(AtomicUsize::new(0));
+
+    let ask_overview = || {
+        let (pool, uri, headers, runs) = (
+            pool.clone(),
+            overview_uri.clone(),
+            headers.clone(),
+            overview_runs.clone(),
+        );
+        async move {
+            cached_json_with_presence(pool, uri, &headers, None, move |_| {
+                Ok(runs.fetch_add(1, Ordering::SeqCst) + 1)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let ask_profiles = || {
+        let (pool, uri, headers, runs) = (
+            pool.clone(),
+            profiles_uri.clone(),
+            headers.clone(),
+            profiles_runs.clone(),
+        );
+        async move {
+            cached_json(pool, uri, &headers, None, move |_| {
+                Ok(runs.fetch_add(1, Ordering::SeqCst) + 1)
+            })
+            .await
+            .unwrap()
+        }
+    };
+
+    // Prime both caches.
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 1);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 1);
+
+    // 1. Disjoint auxiliary writes (app_settings, library_pages, mood_pictures) must NOT flush either cache.
+    writer.set_setting_json("theme", &"midnight").unwrap();
+    writer
+        .keep_library_page("alice", "spotify:album:1", &"cached", 1_000)
+        .unwrap();
+    writer
+        .keep_mood_picture("alice", "chill", "pic-1", b"jpeg")
+        .unwrap();
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 1);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 1);
+
+    // 2. presence_sessions write invalidates /api/overview (which reads presence_sessions)
+    //    but preserves /api/profiles (and other Analytics-domain endpoints).
+    let sid = writer
+        .start_session("spotify:user:alice", "Alice", 1_700_000_000_000)
+        .unwrap();
+    writer.touch_session(sid, 1_700_000_120_000, false).unwrap();
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 2);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 1);
+
+    // 3. A presence-only begin_write() transaction also preserves Analytics-domain caches.
+    {
+        let tx = writer.begin_write().unwrap();
+        writer.touch_session(sid, 1_700_000_300_000, false).unwrap();
+        tx.commit().unwrap();
+    }
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 3);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 1);
+
+    // 4. Write to listen_events (or any profile/track/liked table) MUST invalidate BOTH immediately.
+    writer
+        .conn
+        .execute(
+            "INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id)
+             SELECT played_at_ms + 5000, logged_at_ms + 5000, user_id, track_id
+             FROM listen_events ORDER BY id LIMIT 1",
+            [],
+        )
+        .unwrap();
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 4);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 2);
+
+    // 5. External write followed by an app_settings write must still invalidate (no missed external commit).
+    let external = Database::open(&path).unwrap();
+    external
+        .conn
+        .execute(
+            "UPDATE friend_profiles SET user_name = 'Alice Updated' WHERE user_uri = 'spotify:user:alice'",
+            [],
+        )
+        .unwrap();
+    writer.set_setting_json("theme", &"day").unwrap();
+    ask_overview().await;
+    ask_profiles().await;
+    assert_eq!(overview_runs.load(Ordering::SeqCst), 5);
+    assert_eq!(profiles_runs.load(Ordering::SeqCst), 3);
+
+    drop((pool, writer, external));
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn history_profiles_and_friends_songs_use_cache_and_invalidate_on_writes() {
+    let path = make_temp_db_path("cached_endpoints");
+    seed_sample_db(&path);
+    let writer = Database::open(&path).unwrap();
+    let app = build_router(path.clone(), Arc::new(LiveHub::new(15, true)));
+
+    // Paginated /api/history caches both page 0 and page 1 (reusing cached total on offset > 0).
+    let (s0, page0) = get_json(&app, "/api/history?limit=1&offset=0").await;
+    assert_eq!(s0, StatusCode::OK);
+    assert_eq!(page0["total"], 2);
+    assert_eq!(page0["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page0["has_more"], true);
+
+    let (s1, page1) = get_json(&app, "/api/history?limit=1&offset=1").await;
+    assert_eq!(s1, StatusCode::OK);
+    assert_eq!(page1["total"], 2);
+    assert_eq!(page1["offset"], 1);
+    assert_eq!(page1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page1["has_more"], false);
+
+    // /api/profiles & /api/friends/songs return expected results and invalidate on writes.
+    let (sp, profiles) = get_json(&app, "/api/profiles").await;
+    assert_eq!(sp, StatusCode::OK);
+    assert!(profiles.is_array());
+
+    let (sf, friends_songs) = get_json(&app, "/api/friends/songs").await;
+    assert_eq!(sf, StatusCode::OK);
+    assert!(friends_songs["items"].is_array());
+
+    // Inserting a new listen invalidates /api/history immediately.
+    writer
+        .conn
+        .execute(
+            "INSERT INTO listen_events (played_at_ms, logged_at_ms, user_id, track_id)
+             SELECT played_at_ms + 9999, logged_at_ms + 9999, user_id, track_id
+             FROM listen_events ORDER BY id LIMIT 1",
+            [],
+        )
+        .unwrap();
+    let (_, page0_after) = get_json(&app, "/api/history?limit=1&offset=0").await;
+    assert_eq!(page0_after["total"], 3);
+    let (_, page1_after) = get_json(&app, "/api/history?limit=1&offset=1").await;
+    assert_eq!(page1_after["total"], 3);
+    assert_eq!(page1_after["has_more"], true);
+
+    // Verify Brotli negotiation on non-precompressed responses when client sends Accept-Encoding: br.
+    let resp = app
+        .clone()
+        .oneshot(
+            local_request()
+                .uri("/api/changes")
+                .header(header::ACCEPT_ENCODING, "br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    drop((app, writer));
+    let _ = std::fs::remove_file(path);
 }

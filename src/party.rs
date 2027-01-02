@@ -519,6 +519,46 @@ impl From<&PlayerSnapshot> for GuestPlayerSummary {
     }
 }
 
+impl GuestPlayerSummary {
+    pub fn same_state(&self, other: &Self, updated_a: i64, updated_b: i64) -> bool {
+        if self.connected != other.connected
+            || self.is_playing != other.is_playing
+            || self.is_paused != other.is_paused
+            || self.is_buffering != other.is_buffering
+            || self.playback_speed != other.playback_speed
+            || self.duration_ms != other.duration_ms
+            || self.shuffle != other.shuffle
+            || self.smart_shuffle != other.smart_shuffle
+            || self.can_smart_shuffle != other.can_smart_shuffle
+            || self.repeat_mode != other.repeat_mode
+            || self.context != other.context
+            || self.track != other.track
+            || self.queue_next != other.queue_next
+        {
+            return false;
+        }
+        let is_advancing = self.is_playing && !self.is_paused && !self.is_buffering;
+        let anchor_a = if self.position_timestamp_ms > 0 {
+            self.position_timestamp_ms
+        } else {
+            updated_a
+        };
+        let anchor_b = if other.position_timestamp_ms > 0 {
+            other.position_timestamp_ms
+        } else {
+            updated_b
+        };
+        crate::spotify::player::same_playback_position(
+            is_advancing,
+            self.playback_speed,
+            self.position_ms,
+            anchor_a,
+            other.position_ms,
+            anchor_b,
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PartyGuestRoomSnapshot {
     pub code: String,
@@ -541,6 +581,29 @@ pub struct PartyGuestRoomSnapshot {
     pub you: Option<GuestSelfStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jam: Option<JamRoom>,
+}
+
+impl PartyGuestRoomSnapshot {
+    /// Whether `self` and `other` carry the same guest-visible room state, ignoring heartbeat
+    /// `updated_at_ms` bumps and normal playback progression along the same timeline.
+    pub fn same_state(&self, other: &Self) -> bool {
+        self.code == other.code
+            && self.status == other.status
+            && self.room_name == other.room_name
+            && self.host_name == other.host_name
+            && self.max_tracks_per_guest == other.max_tracks_per_guest
+            && self.cooldown_secs == other.cooldown_secs
+            && self.allow_duplicates == other.allow_duplicates
+            && self.require_name == other.require_name
+            && self.guests_control == other.guests_control
+            && self.guest_count == other.guest_count
+            && self.requests == other.requests
+            && self.you == other.you
+            && self.jam == other.jam
+            && self
+                .player
+                .same_state(&other.player, self.updated_at_ms, other.updated_at_ms)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

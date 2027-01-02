@@ -465,36 +465,54 @@ impl Database {
 
     fn attach_public_playlists(
         &self,
-        raw_profiles: Vec<StoredProfile>,
+        mut raw_profiles: Vec<StoredProfile>,
     ) -> Result<Vec<StoredProfile>> {
-        let mut pl_stmt = self.conn.prepare(
-            "
-            SELECT playlist_uri, name, owner_name, owner_uri, followers_count, image_url
-            FROM friend_public_playlists
-            WHERE user_uri = ?1
-            ORDER BY last_seen_ms DESC, name COLLATE NOCASE ASC
-            ",
-        )?;
-
-        let mut profiles = Vec::with_capacity(raw_profiles.len());
-        for mut profile in raw_profiles {
-            let playlists = pl_stmt
-                .query_map(params![profile.user_uri], |row| {
-                    Ok(PublicPlaylist {
-                        uri: row.get(0)?,
-                        name: row.get(1)?,
-                        owner_name: row.get(2)?,
-                        owner_uri: row.get(3)?,
-                        followers_count: row.get(4)?,
-                        image_url: row.get(5)?,
-                    })
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            profile.public_playlists = playlists;
-            profiles.push(profile);
+        if raw_profiles.is_empty() {
+            return Ok(raw_profiles);
         }
 
-        Ok(profiles)
+        const CHUNK_SIZE: usize = 500;
+        let mut by_user: HashMap<String, Vec<PublicPlaylist>> =
+            HashMap::with_capacity(raw_profiles.len());
+
+        let user_uris: Vec<&str> = raw_profiles.iter().map(|p| p.user_uri.as_str()).collect();
+        for chunk in user_uris.chunks(CHUNK_SIZE) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "
+                SELECT user_uri, playlist_uri, name, owner_name, owner_uri, followers_count, image_url
+                FROM friend_public_playlists
+                WHERE user_uri IN ({placeholders})
+                ORDER BY last_seen_ms DESC, name COLLATE NOCASE ASC
+                "
+            );
+            let mut pl_stmt = self.conn.prepare(&sql)?;
+            let rows = pl_stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    PublicPlaylist {
+                        uri: row.get(1)?,
+                        name: row.get(2)?,
+                        owner_name: row.get(3)?,
+                        owner_uri: row.get(4)?,
+                        followers_count: row.get(5)?,
+                        image_url: row.get(6)?,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (user_uri, playlist) = row?;
+                by_user.entry(user_uri).or_default().push(playlist);
+            }
+        }
+
+        for profile in &mut raw_profiles {
+            if let Some(playlists) = by_user.remove(&profile.user_uri) {
+                profile.public_playlists = playlists;
+            }
+        }
+
+        Ok(raw_profiles)
     }
 }
 

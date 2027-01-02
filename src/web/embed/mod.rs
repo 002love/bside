@@ -262,9 +262,16 @@ impl EmbedHub {
     }
 
     pub fn load_from_db(db_path: &Path) -> Self {
-        let settings = Database::open(db_path)
+        match Database::open(db_path) {
+            Ok(db) => Self::load_from_database(&db),
+            Err(_) => Self::new(EmbedSettings::default()),
+        }
+    }
+
+    pub fn load_from_database(db: &Database) -> Self {
+        let settings = db
+            .get_setting_json::<EmbedSettings>(EMBED_SETTINGS_KEY)
             .ok()
-            .and_then(|db| db.get_setting_json::<EmbedSettings>(EMBED_SETTINGS_KEY).ok())
             .flatten()
             .unwrap_or_default();
         Self::new(settings)

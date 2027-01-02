@@ -106,6 +106,7 @@ pub fn follow_the_screen(window: &WebviewWindow) {
 #[cfg(target_os = "linux")]
 struct Frames {
     window: glib::WeakRef<gdk::Window>,
+    interval: Cell<Option<i64>>,
     is_unknown_gtk: Cell<bool>,
     /// When the desktop was asked to tell that a picture is on the screen, until it does.
     asked: Cell<Option<Instant>>,
@@ -120,8 +121,12 @@ impl Frames {
         else {
             return;
         };
+        let toplevel_window = window.toplevel();
+        let initial_interval = screen_interval(&toplevel_window);
+        let screen = toplevel_window.screen();
         let frames = Rc::new(Self {
-            window: window.toplevel().downgrade(),
+            window: toplevel_window.downgrade(),
+            interval: Cell::new(initial_interval),
             is_unknown_gtk: Cell::new(false),
             asked: Cell::new(None),
             is_resting: Cell::new(false),
@@ -138,21 +143,48 @@ impl Frames {
             this.keep_pace(clock);
             this.rest_if_hidden();
         });
+        // Refresh the cached monitor refresh interval when the window moves/resizes or monitors change,
+        // rather than calling `monitor_at_window` + `refresh_rate()` on every painted frame.
+        let this = Rc::clone(&frames);
+        top.connect_configure_event(move |_, _| {
+            this.refresh_screen_interval();
+            false
+        });
+        let this = Rc::clone(&frames);
+        top.connect_screen_changed(move |_, _| this.refresh_screen_interval());
+        let weak = Rc::downgrade(&frames);
+        let monitors_handler = Cell::new(Some(screen.connect_monitors_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.refresh_screen_interval();
+            }
+        })));
+        let screen_weak = screen.downgrade();
+        view.connect_destroy(move |_| {
+            if let (Some(screen), Some(id)) = (screen_weak.upgrade(), monitors_handler.take()) {
+                screen.disconnect(id);
+            }
+        });
         // A window that is closed to the tray takes the open question with it, so nobody would
         // answer it, and the window would come back asleep.
         let this = Rc::clone(&frames);
         top.connect_unmap(move |_| this.wake());
-        top.connect_map(move |_| frames.wake());
+        top.connect_map(move |_| {
+            frames.refresh_screen_interval();
+            frames.wake();
+        });
     }
 
-    /// Tells GTK the refresh rate. After every frame, because the window can move to another
-    /// screen.
+    fn refresh_screen_interval(&self) {
+        self.interval
+            .set(self.window.upgrade().as_ref().and_then(screen_interval));
+    }
+
+    /// Tells GTK the cached refresh rate after each painted frame.
     fn keep_pace(&self, clock: &gdk::FrameClock) {
         if self.is_unknown_gtk.get() {
             return;
         }
-        let interval = self.window.upgrade().as_ref().and_then(screen_interval);
-        if let (Some(timings), Some(interval)) = (clock.current_timings(), interval) {
+        if let (Some(timings), Some(interval)) = (clock.current_timings(), self.interval.get()) {
             self.is_unknown_gtk
                 .set(!set_refresh_interval(&timings, interval));
         }

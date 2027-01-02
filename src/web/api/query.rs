@@ -15,6 +15,7 @@ use serde::Serialize;
 use tokio::sync::{Semaphore, watch};
 
 use crate::db::Database;
+use crate::db::cache_sync::{self, CacheObserver, DisjointTable};
 use crate::web::error::{ApiError, internal_error};
 
 pub(super) fn clean_opt_str(v: Option<String>) -> Option<String> {
@@ -142,25 +143,84 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
         })
 }
 
+/// Cache domain determining which disjoint-table writes invalidate an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::web) enum CacheDomain {
+    /// Standard analytics/profile/history/overlap routes — unaffected by `app_settings`,
+    /// `library_pages`, `mood_pictures`, or `presence_sessions` writes.
+    Analytics,
+    /// Routes that also aggregate `presence_sessions` (`/api/overview`) — unaffected by
+    /// `app_settings`, `library_pages`, `mood_pictures`, but invalidated by `presence_sessions`.
+    AnalyticsWithPresence,
+}
+
+/// Filter key for caching `/api/history` total counts across paginated offsets within the same
+/// database snapshot and TTL window.
+pub(in crate::web) type HistoryFilterKey = (Vec<String>, Option<i64>, Option<String>, &'static str);
+
+struct PoolCacheObserver {
+    cache: Arc<Mutex<Option<ResponseCache>>>,
+}
+
+impl CacheObserver for PoolCacheObserver {
+    fn sync_before_disjoint_commit(&self) {
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cache) = guard.as_mut() {
+            let _ = cache.refresh();
+        }
+    }
+
+    fn note_disjoint_commit(&self, table: DisjointTable) {
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cache) = guard.as_mut() {
+            let _ = cache.note_disjoint_commit(table);
+        }
+    }
+
+    fn invalidate_all(&self) {
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cache) = guard.as_mut() {
+            cache.invalidate_all();
+        }
+    }
+}
+
 pub(in crate::web) struct ReadPool {
     path: PathBuf,
     permits: Arc<Semaphore>,
     idle: Mutex<Vec<Database>>,
-    cache: Mutex<Option<ResponseCache>>,
-    /// Queries under way, by the version of the data they were asked about. Whoever asks after a
-    /// write gets a query of their own.
+    cache: Arc<Mutex<Option<ResponseCache>>>,
+    _observer: Arc<dyn CacheObserver>,
+    /// Queries under way, by the logical generation of the domain they were asked about.
+    /// Whoever asks after a write gets a query of their own.
     pending: Mutex<HashMap<(CacheKey, i64), Pending>>,
 }
 
 impl ReadPool {
     pub(in crate::web) fn new(path: &Path) -> Self {
+        Self::from_cache(path, ResponseCache::open(path).ok())
+    }
+
+    /// Creates a `ReadPool` when the caller has already initialized the SQLite schema via
+    /// [`Database::open`], skipping a redundant writable open during startup.
+    pub(in crate::web) fn new_initialized(path: &Path) -> Self {
+        Self::from_cache(path, ResponseCache::open_initialized(path).ok())
+    }
+
+    fn from_cache(path: &Path, initial: Option<ResponseCache>) -> Self {
         // Router construction is infallible. Retry initialization on first use
         // if the database was temporarily unavailable during startup.
+        let cache = Arc::new(Mutex::new(initial));
+        let observer: Arc<dyn CacheObserver> = Arc::new(PoolCacheObserver {
+            cache: Arc::clone(&cache),
+        });
+        cache_sync::register_observer(path, Arc::downgrade(&observer));
         Self {
             path: path.to_owned(),
             permits: Arc::new(Semaphore::new(MAX_READERS)),
             idle: Mutex::new(Vec::new()),
-            cache: Mutex::new(ResponseCache::open(path).ok()),
+            cache,
+            _observer: observer,
             pending: Mutex::new(HashMap::new()),
         }
     }
@@ -177,6 +237,37 @@ impl ReadPool {
             empty => empty.insert(ResponseCache::open(&self.path)?),
         };
         f(cache)
+    }
+
+    pub(in crate::web) fn lookup_history_total(
+        &self,
+        key: &HistoryFilterKey,
+        want_total: bool,
+    ) -> (Option<i64>, Option<i64>) {
+        self.with_cache(|cache| {
+            let generation = cache.refresh_domain(CacheDomain::Analytics)?;
+            let total = if want_total {
+                cache.get_history_total(key)
+            } else {
+                None
+            };
+            Ok((total, Some(generation)))
+        })
+        .unwrap_or((None, None))
+    }
+
+    pub(in crate::web) fn record_history_total(
+        &self,
+        key: HistoryFilterKey,
+        total: i64,
+        expected_gen: i64,
+    ) {
+        let _ = self.with_cache(|cache| {
+            if cache.refresh_domain(CacheDomain::Analytics)? == expected_gen {
+                cache.set_history_total(key, total);
+            }
+            Ok(())
+        });
     }
 
     fn read<T>(&self, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
@@ -198,6 +289,7 @@ impl ReadPool {
 
 struct CachedResponse {
     key: CacheKey,
+    domain: CacheDomain,
     created: Instant,
     body: CachedBody,
 }
@@ -207,33 +299,109 @@ struct ResponseCache {
     // read-only observer, independent of which worker serves the request.
     observer: Database,
     version: i64,
+    analytics_gen: i64,
+    presence_gen: i64,
     entries: VecDeque<CachedResponse>,
+    history_totals: HashMap<HistoryFilterKey, (Instant, i64)>,
 }
 
 impl ResponseCache {
     fn open(path: &Path) -> Result<Self> {
         Database::open(path)?;
+        Self::open_initialized(path)
+    }
+
+    fn open_initialized(path: &Path) -> Result<Self> {
         let observer = Database::open_read_only(path)?;
         let version = observer.data_version()?;
         Ok(Self {
             observer,
             version,
+            analytics_gen: 0,
+            presence_gen: 0,
             entries: VecDeque::new(),
+            history_totals: HashMap::new(),
         })
     }
 
-    fn refresh(&mut self) -> Result<i64> {
+    fn gen_for(&self, domain: CacheDomain) -> i64 {
+        match domain {
+            CacheDomain::Analytics => self.analytics_gen,
+            CacheDomain::AnalyticsWithPresence => self.presence_gen,
+        }
+    }
+
+    fn invalidate_all(&mut self) {
+        self.entries.clear();
+        self.history_totals.clear();
+        self.analytics_gen = self.analytics_gen.wrapping_add(1);
+        self.presence_gen = self.presence_gen.wrapping_add(1);
+        if let Ok(version) = self.observer.data_version() {
+            self.version = version;
+        }
+    }
+
+    fn refresh(&mut self) -> Result<()> {
         let version = self.observer.data_version()?;
         if self.version != version {
             self.entries.clear();
+            self.history_totals.clear();
             self.version = version;
+            self.analytics_gen = self.analytics_gen.wrapping_add(1);
+            self.presence_gen = self.presence_gen.wrapping_add(1);
         }
-        Ok(version)
+        Ok(())
     }
 
-    /// What is kept under `key`, and the version of the data that is current.
-    fn lookup(&mut self, key: &CacheKey) -> Result<(Option<CachedBody>, i64)> {
-        let version = self.refresh()?;
+    fn refresh_domain(&mut self, domain: CacheDomain) -> Result<i64> {
+        self.refresh()?;
+        Ok(self.gen_for(domain))
+    }
+
+    /// Called immediately after an in-process commit proven to touch ONLY `table`.
+    /// Because `sync_before_disjoint_commit` already checked `PRAGMA data_version` under SQLite's
+    /// write lock prior to commit, advancing `self.version` here avoids flushing unrelated domains.
+    fn note_disjoint_commit(&mut self, table: DisjointTable) -> Result<()> {
+        let after = self.observer.data_version()?;
+        if after == self.version {
+            return Ok(());
+        }
+        self.version = after;
+        match table {
+            DisjointTable::Auxiliary => {}
+            DisjointTable::PresenceSessions => {
+                self.presence_gen = self.presence_gen.wrapping_add(1);
+                self.entries
+                    .retain(|entry| entry.domain != CacheDomain::AnalyticsWithPresence);
+            }
+        }
+        Ok(())
+    }
+
+    fn get_history_total(&mut self, key: &HistoryFilterKey) -> Option<i64> {
+        if let Some(&(created, total)) = self.history_totals.get(key) {
+            if created.elapsed() < CACHE_TTL {
+                return Some(total);
+            }
+            self.history_totals.remove(key);
+        }
+        None
+    }
+
+    fn set_history_total(&mut self, key: HistoryFilterKey, total: i64) {
+        if self.history_totals.len() >= MAX_RESPONSES {
+            self.history_totals
+                .retain(|_, (created, _)| created.elapsed() < CACHE_TTL);
+            if self.history_totals.len() >= MAX_RESPONSES {
+                self.history_totals.clear();
+            }
+        }
+        self.history_totals.insert(key, (Instant::now(), total));
+    }
+
+    /// What is kept under `key`, and the generation of `domain` that is current.
+    fn lookup(&mut self, key: &CacheKey, domain: CacheDomain) -> Result<(Option<CachedBody>, i64)> {
+        let version = self.refresh_domain(domain)?;
         Ok((self.get(key), version))
     }
 
@@ -248,7 +416,7 @@ impl ResponseCache {
         Some(body)
     }
 
-    fn insert(&mut self, key: CacheKey, body: CachedBody) {
+    fn insert(&mut self, key: CacheKey, domain: CacheDomain, body: CachedBody) {
         if body.len() > MAX_BYTES {
             return;
         }
@@ -265,6 +433,7 @@ impl ResponseCache {
         }
         self.entries.push_back(CachedResponse {
             key,
+            domain,
             created: Instant::now(),
             body,
         });
@@ -329,7 +498,12 @@ impl Drop for PendingEntry {
     }
 }
 
-async fn compute<T, F>(pool: &Arc<ReadPool>, key: CacheKey, f: F) -> Result<CachedBody, Failure>
+async fn compute<T, F>(
+    pool: &Arc<ReadPool>,
+    key: CacheKey,
+    domain: CacheDomain,
+    f: F,
+) -> Result<CachedBody, Failure>
 where
     T: Serialize + Send + 'static,
     F: FnOnce(&Database) -> Result<T> + Send + 'static,
@@ -337,7 +511,7 @@ where
     let (value, version) = run_db_read(pool.clone(), {
         let pool = pool.clone();
         move |db| {
-            let version = pool.with_cache(ResponseCache::refresh)?;
+            let version = pool.with_cache(|cache| cache.refresh_domain(domain))?;
             Ok((f(db)?, version))
         }
     })
@@ -350,8 +524,8 @@ where
         let body = CachedBody::encode(&value)?;
         pool.with_cache(|cache| {
             // A slow response must never replace a newer snapshot after a write.
-            if cache.refresh()? == version {
-                cache.insert(key, body.clone());
+            if cache.refresh_domain(domain)? == version {
+                cache.insert(key, domain, body.clone());
             }
             Ok(())
         })?;
@@ -373,17 +547,77 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(&Database) -> Result<T> + Send + 'static,
 {
-    let wants_gzip = accepts_gzip(headers);
-    let key = (
+    let scope = serde_json::to_string(&account).map_err(|e| internal_error(e.into()))?;
+    cached_json_in(pool, uri, headers, scope, CacheDomain::Analytics, f).await
+}
+
+/// Like [`cached_json`], for endpoints that also aggregate `presence_sessions` (`/api/overview`).
+pub(in crate::web) async fn cached_json_with_presence<T, F>(
+    pool: Arc<ReadPool>,
+    uri: Uri,
+    headers: &HeaderMap,
+    account: Option<&crate::web::live::AccountProfile>,
+    f: F,
+) -> JsonResponse
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Database) -> Result<T> + Send + 'static,
+{
+    let scope = serde_json::to_string(&account).map_err(|e| internal_error(e.into()))?;
+    cached_json_in(
+        pool,
         uri,
-        serde_json::to_string(&account).map_err(|e| internal_error(e.into()))?,
-    );
+        headers,
+        scope,
+        CacheDomain::AnalyticsWithPresence,
+        f,
+    )
+    .await
+}
+
+/// Like [`cached_json`], keyed by an arbitrary string scope (e.g. resolved own user URI).
+pub(in crate::web) async fn cached_json_scoped<T, F>(
+    pool: Arc<ReadPool>,
+    uri: Uri,
+    headers: &HeaderMap,
+    scope: Option<&str>,
+    f: F,
+) -> JsonResponse
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Database) -> Result<T> + Send + 'static,
+{
+    cached_json_in(
+        pool,
+        uri,
+        headers,
+        scope.unwrap_or_default().to_string(),
+        CacheDomain::Analytics,
+        f,
+    )
+    .await
+}
+
+async fn cached_json_in<T, F>(
+    pool: Arc<ReadPool>,
+    uri: Uri,
+    headers: &HeaderMap,
+    scope: String,
+    domain: CacheDomain,
+    f: F,
+) -> JsonResponse
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Database) -> Result<T> + Send + 'static,
+{
+    let wants_gzip = accepts_gzip(headers);
+    let key = (uri, scope);
     // The observer has its own connection. Keep SQLite off the async runtime
     // without queueing hits behind long-running reads.
     let (hit, version) = off_runtime({
         let pool = pool.clone();
         let key = key.clone();
-        move || pool.with_cache(|cache| cache.lookup(&key))
+        move || pool.with_cache(|cache| cache.lookup(&key, domain))
     })
     .await?;
     if let Some(body) = hit {
@@ -404,7 +638,7 @@ where
             };
             // On its own, so that a page that is closed does not take the answer from the others.
             tokio::spawn(async move {
-                let body = compute(&entry.pool, key, f).await;
+                let body = compute(&entry.pool, key, domain, f).await;
                 tx.send_replace(Some(body));
             });
             rx

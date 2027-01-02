@@ -12,7 +12,7 @@ use url::Url;
 
 use super::MIN_POLL_INTERVAL_SECS;
 use super::api::auth::has_cached_credentials;
-use super::api::party::load_guests_via;
+use super::api::party::load_guests_via_from_db;
 use super::autostart::{Autostart, turn_on_when_connected};
 use super::embed::EmbedHub;
 use super::guard::{AllowedHosts, ApiToken, ApiTokenSource};
@@ -21,7 +21,7 @@ use super::live::{LiveHub, spawn_live_stream};
 use super::password::DashboardPassword;
 use super::player_hub::{HubPartyAdapter, HubPlayerAdapter, PlayerHub};
 use super::remote::{Proxy, ServerChoice, build_proxy_router, pass_on_notices};
-use super::router::{RouterOptions, build_router_with_options};
+use super::router::{RouterOptions, build_router_with_options_and_db};
 use crate::db::Database;
 use crate::listen_along::ListenAlongManager;
 use crate::notify::{LIKED_SYNCED_AT_KEY, NotificationHub, NotificationSettings, SETTINGS_KEY};
@@ -123,10 +123,15 @@ impl EmbeddedServerHandle {
 
 /// Builds the notification hub from persisted settings and the stored Liked Songs set,
 /// falling back to defaults when the database cannot be read.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
     let Ok(db) = Database::open(db_path) else {
         return NotificationHub::default();
     };
+    load_notification_hub_from_db(&db)
+}
+
+fn load_notification_hub_from_db(db: &Database) -> NotificationHub {
     let settings: NotificationSettings = db
         .get_setting_json(SETTINGS_KEY)
         .ok()
@@ -138,14 +143,31 @@ pub(super) fn load_notification_hub(db_path: &Path) -> NotificationHub {
 }
 
 pub async fn start_embedded_server(config: UiConfig) -> Result<EmbeddedServerHandle> {
-    let listener = open_port(&config).await?;
-    start_own_bside(config, listener, None, None).await
+    let db = Database::open(&config.db_path)?;
+    start_embedded_server_with_db(config, &db).await
+}
+
+async fn start_embedded_server_with_db(
+    config: UiConfig,
+    db: &Database,
+) -> Result<EmbeddedServerHandle> {
+    let listener = open_port(&config, db).await?;
+    start_own_bside(config, listener, None, None, db).await
 }
 
 /// Starts what the desktop app shows: the bside of the server the person connected it to, or one
 /// of its own.
 pub async fn start_desktop_server(config: UiConfig) -> Result<EmbeddedServerHandle> {
-    let listener = open_port(&config).await?;
+    let db = Database::open(&config.db_path)?;
+    start_desktop_server_with_db(config, db).await
+}
+
+/// Like [`start_desktop_server`], reusing an already-opened startup [`Database`] handle.
+pub async fn start_desktop_server_with_db(
+    config: UiConfig,
+    db: Database,
+) -> Result<EmbeddedServerHandle> {
+    let listener = open_port(&config, &db).await?;
     if let Some(autostart) = config.autostart.clone()
         && let Err(err) = tokio::task::spawn_blocking(move || autostart.refresh()).await?
     {
@@ -157,19 +179,21 @@ pub async fn start_desktop_server(config: UiConfig) -> Result<EmbeddedServerHand
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     let own_port = listener.local_addr()?.port();
-    let choice = Arc::new(ServerChoice::load(config.db_path.clone(), own_port)?);
+    let choice = Arc::new(ServerChoice::load_from_db(
+        &db,
+        config.db_path.clone(),
+        own_port,
+    )?);
     let server = choice.server();
     let soloist = SoloistManager::for_desktop(data_dir, config.db_path.clone(), server.is_some());
     match server {
-        Some(server) => show_bside_of(server, &config, listener, choice, soloist).await,
-        None => start_own_bside(config, listener, Some(choice), Some(soloist)).await,
+        Some(server) => show_bside_of(server, &config, listener, choice, soloist, &db).await,
+        None => start_own_bside(config, listener, Some(choice), Some(soloist), &db).await,
     }
 }
 
 /// Opens the port the dashboard answers on, after making sure that there is a database.
-async fn open_port(config: &UiConfig) -> Result<TcpListener> {
-    let db = Database::open(&config.db_path)?;
-
+async fn open_port(config: &UiConfig, db: &Database) -> Result<TcpListener> {
     let ip: IpAddr = config
         .host
         .parse()
@@ -199,8 +223,13 @@ async fn open_port(config: &UiConfig) -> Result<TcpListener> {
     Ok(listener)
 }
 
-fn look_for_updates(config: &UiConfig, shutdown: &watch::Receiver<bool>) -> Arc<UpdateHub> {
-    let updates = Arc::new(UpdateHub::load(
+fn look_for_updates(
+    config: &UiConfig,
+    db: &Database,
+    shutdown: &watch::Receiver<bool>,
+) -> Arc<UpdateHub> {
+    let updates = Arc::new(UpdateHub::load_from_db(
+        db,
         config.db_path.clone(),
         config.distribution,
         config.offline || config.no_update_check,
@@ -257,11 +286,12 @@ async fn show_bside_of(
     listener: TcpListener,
     choice: Arc<ServerChoice>,
     soloist: Arc<SoloistManager>,
+    db: &Database,
 ) -> Result<EmbeddedServerHandle> {
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let notifications = Arc::new(NotificationHub::default());
-    let updates = look_for_updates(config, &shutdown_rx);
+    let updates = look_for_updates(config, db, &shutdown_rx);
     let proxy = Proxy::new(server, Arc::clone(&choice))?;
     soloist.attach_remote_pairer(Arc::new(proxy.clone())).await;
     soloist.start_if_enabled().await;
@@ -270,7 +300,7 @@ async fn show_bside_of(
         Arc::clone(&notifications),
         shutdown_rx.clone(),
     ));
-    let pictures = PictureStore::beside(&config.db_path);
+    let pictures = PictureStore::beside_with_db(db, &config.db_path);
     let app = build_proxy_router(
         proxy,
         Arc::clone(&updates),
@@ -279,6 +309,7 @@ async fn show_bside_of(
         Some(Arc::clone(&soloist)),
         Arc::clone(&pictures),
         config.db_path.clone(),
+        Some(db),
         shutdown_rx.clone(),
     );
     let task = serve(listener, app, shutdown_rx, Some(notices));
@@ -299,10 +330,11 @@ async fn start_own_bside(
     listener: TcpListener,
     server_choice: Option<Arc<ServerChoice>>,
     soloist: Option<Arc<SoloistManager>>,
+    db: &Database,
 ) -> Result<EmbeddedServerHandle> {
     let addr = listener.local_addr()?;
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
-    let notifications = Arc::new(load_notification_hub(&config.db_path));
+    let notifications = Arc::new(load_notification_hub_from_db(db));
     let live = Arc::new(
         LiveHub::new(poll_interval_secs, config.offline)
             .with_notifications(Arc::clone(&notifications)),
@@ -330,7 +362,7 @@ async fn start_own_bside(
     let party_adapter = Arc::new(HubPartyAdapter::new(Arc::clone(&player)));
     let party = Arc::new(
         PartyManager::new(party_adapter, party_network)
-            .with_guests_via(load_guests_via(&config.db_path)),
+            .with_guests_via(load_guests_via_from_db(db)),
     );
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -378,15 +410,15 @@ async fn start_own_bside(
         None
     };
 
-    let embeds = Arc::new(EmbedHub::load_from_db(&config.db_path));
-    let api_token = ApiToken::load_with_db(config.api_token.clone(), &config.db_path);
-    let updates = look_for_updates(&config, &shutdown_rx);
-    let pictures = PictureStore::beside(&config.db_path);
+    let embeds = Arc::new(EmbedHub::load_from_database(db));
+    let api_token = ApiToken::load_from_database(config.api_token.clone(), db);
+    let updates = look_for_updates(&config, db, &shutdown_rx);
+    let pictures = PictureStore::beside_with_db(db, &config.db_path);
     let password = config
         .password
-        .then(|| DashboardPassword::load(&config.db_path).map(Arc::new))
+        .then(|| DashboardPassword::load_from_db(db, &config.db_path).map(Arc::new))
         .transpose()?;
-    let app = build_router_with_options(
+    let app = build_router_with_options_and_db(
         config.db_path,
         config.cache_dir,
         live,
@@ -412,6 +444,7 @@ async fn start_own_bside(
             dj: None,
             relay_until: Some(shutdown_rx.clone()),
         },
+        Some(db),
     );
     let task = serve(listener, app, shutdown_rx, stream_handle);
 
@@ -434,9 +467,11 @@ pub async fn run_server(config: UiConfig) -> Result<()> {
     let transport = config.transport;
     let poll_interval_secs = config.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS);
     let allowed_hosts = config.allowed_hosts.clone();
-    let api_token_preview = ApiToken::load_with_db(config.api_token.clone(), &config.db_path);
+    let db = Database::open(&config.db_path)?;
+    let api_token_preview = ApiToken::load_from_database(config.api_token.clone(), &db);
 
-    let handle = start_embedded_server(config).await?;
+    let handle = start_embedded_server_with_db(config, &db).await?;
+    drop(db);
     let ip = handle.addr.ip();
     let port = handle.addr.port();
 
