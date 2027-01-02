@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { listenToServer } from '@/lib/appStream';
+import { INIT_REST_WATCHDOG_MS, isStreamConnecting, listenToServer } from '@/lib/appStream';
 import {
   PlaybackApiError,
   addToQueue as apiAddToQueue,
@@ -519,28 +519,74 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
     }
 
     let active = true;
+    let hasInitial = false;
+    let fallbackActive = false;
+    let initWatchdog: number | null = null;
 
-    const clearFallback = () => {
+    const clearInitWatchdog = () => {
+      if (initWatchdog != null) {
+        window.clearTimeout(initWatchdog);
+        initWatchdog = null;
+      }
+    };
+
+    const stopFallbackTimer = () => {
       if (fallbackTimerRef.current != null) {
         window.clearInterval(fallbackTimerRef.current);
         fallbackTimerRef.current = null;
       }
     };
 
-    const startFallback = () => {
-      if (!active || fallbackTimerRef.current != null) return;
+    const startFallbackTimer = () => {
+      if (!active || !fallbackActive || fallbackTimerRef.current != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fallbackTimerRef.current = window.setInterval(() => {
-        if (active) void fetchSnapshot();
+        if (!active) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stopFallbackTimer();
+          return;
+        }
+        void fetchSnapshot();
       }, fallbackPollMs);
     };
 
-    void fetchSnapshot();
+    const clearFallback = () => {
+      fallbackActive = false;
+      stopFallbackTimer();
+    };
+
+    const startFallback = () => {
+      fallbackActive = true;
+      if (!hasInitial) {
+        clearInitWatchdog();
+        void fetchSnapshot().then((res) => {
+          if (res) hasInitial = true;
+        });
+      }
+      startFallbackTimer();
+    };
+
+    const handleVisibility = () => {
+      if (!active) return;
+      if (document.visibilityState === 'hidden') {
+        stopFallbackTimer();
+      } else if (fallbackActive) {
+        void fetchSnapshot();
+        startFallbackTimer();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
 
     const handleEventData = (raw: string) => {
       if (!active || !raw) return;
       try {
         const parsed: unknown = JSON.parse(raw);
         if (isPlayerSnapshot(parsed)) {
+          hasInitial = true;
+          clearInitWatchdog();
           streamedSeqRef.current += 1;
           applySnapshot(parsed);
         }
@@ -555,9 +601,30 @@ function usePlayerCore(options: UsePlayerOptions = {}): {
       onLost: startFallback,
     });
 
+    if (!hasInitial) {
+      if (isStreamConnecting()) {
+        initWatchdog = window.setTimeout(() => {
+          initWatchdog = null;
+          if (active && !hasInitial) {
+            void fetchSnapshot().then((res) => {
+              if (res) hasInitial = true;
+            });
+          }
+        }, INIT_REST_WATCHDOG_MS);
+      } else if (!fallbackActive) {
+        void fetchSnapshot().then((res) => {
+          if (res) hasInitial = true;
+        });
+      }
+    }
+
     return () => {
       active = false;
+      clearInitWatchdog();
       clearFallback();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
       stopListening();
     };
   }, [applySnapshot, enabled, fallbackPollMs, fetchSnapshot]);

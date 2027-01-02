@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { listenToServer } from './appStream';
+import { isStreamConnecting, listenToServer } from './appStream';
 
 class FakeEventSource extends EventTarget {
   static CLOSED = 2;
@@ -119,4 +119,52 @@ it('gives the connection back while nobody looks at the tab', () => {
   FakeEventSource.open[0].say('player', 'again');
   expect(player).toHaveBeenCalledWith('again');
   vi.restoreAllMocks();
+});
+
+it('isolates throwing subscribers so other listeners still receive events', () => {
+  const after = vi.fn();
+  const afterOpen = vi.fn();
+  const afterLost = vi.fn();
+  listen({
+    on: {
+      player: () => {
+        throw new Error('boom');
+      },
+    },
+    onOpen: () => {
+      throw new Error('open boom');
+    },
+    onLost: () => {
+      throw new Error('lost boom');
+    },
+  });
+  listen({
+    on: { player: after },
+    onOpen: afterOpen,
+    onLost: afterLost,
+  });
+
+  expect(isStreamConnecting()).toBe(true);
+  FakeEventSource.open[0].onopen?.();
+  expect(isStreamConnecting()).toBe(false);
+  expect(afterOpen).toHaveBeenCalledTimes(1);
+
+  FakeEventSource.open[0].say('player', 'payload');
+  expect(after).toHaveBeenCalledWith('payload');
+
+  FakeEventSource.open[0].onerror?.();
+  expect(afterLost).toHaveBeenCalledTimes(1);
+});
+
+it('does not call a listener unsubscribed during dispatch', () => {
+  const second = vi.fn();
+  let stopSecond = () => {};
+  listen({
+    on: {
+      player: () => stopSecond(),
+    },
+  });
+  stopSecond = listen({ on: { player: second } });
+  FakeEventSource.open[0].say('player', 'hello');
+  expect(second).not.toHaveBeenCalled();
 });

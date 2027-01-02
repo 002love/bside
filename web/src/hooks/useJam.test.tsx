@@ -140,3 +140,17 @@ it('forwards protocol, preferred_protocol, and replace_active payloads', async (
     body: { link: 'https://open.spotify.com/socialsession/abc', replace_active: true },
   });
 });
+
+it('ignores malformed SSE jam JSON without breaking subsequent updates', async () => {
+  await act(async () => {
+    FakeEventSource.open[0].dispatchEvent(new MessageEvent('jam', { data: '{not-valid-json' }));
+  });
+  expect(jam().state?.role).toBe('none');
+
+  await act(async () => {
+    FakeEventSource.open[0].dispatchEvent(
+      new MessageEvent('jam', { data: JSON.stringify(state('host', 'Recovered')) }),
+    );
+  });
+  expect(jam().state?.name).toBe('Recovered');
+});

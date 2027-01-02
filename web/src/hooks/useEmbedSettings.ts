@@ -65,16 +65,60 @@ export function useEmbedSettings(enabled: boolean): UseEmbedSettingsResult {
   const isRelayOn = data?.settings.relay_enabled ?? false;
   useEffect(() => {
     if (!enabled || !isRelayOn) return;
-    const timer = window.setInterval(() => {
+    let active = true;
+    let timer: number | null = null;
+
+    const poll = () => {
       const before = dataRef.current;
       void fetchEmbedSettings()
         .then((next) => {
           // Settings may have been changed while the answer was on its way.
-          if (dataRef.current === before) apply(next);
+          if (active && dataRef.current === before) apply(next);
         })
         .catch(() => {});
-    }, RELAY_STATUS_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    };
+
+    const stop = () => {
+      if (timer != null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const start = () => {
+      if (!active || timer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      timer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        poll();
+      }, RELAY_STATUS_INTERVAL_MS);
+    };
+
+    const handleVisibility = () => {
+      if (!active) return;
+      if (document.visibilityState === 'hidden') {
+        stop();
+      } else {
+        poll();
+        start();
+      }
+    };
+
+    start();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    return () => {
+      active = false;
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
   }, [enabled, isRelayOn, apply]);
 
   const update = useCallback(

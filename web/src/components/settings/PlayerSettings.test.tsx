@@ -81,6 +81,7 @@ function makeHook(overrides: Partial<UseSoloistResult> = {}): UseSoloistResult {
     actionError: null,
     clearActionError: vi.fn(),
     retry: vi.fn().mockResolvedValue(true),
+    loadDevices: vi.fn().mockResolvedValue(undefined),
     refreshDevices: vi.fn().mockResolvedValue(undefined),
     updateSettings: vi.fn().mockResolvedValue(true),
     saveKey: vi.fn().mockResolvedValue(true),

@@ -34,6 +34,8 @@ export interface UseSoloistResult {
   clearActionError: () => void;
   /** Does what `actionError` is about once more. */
   retry: () => Promise<boolean>;
+  /** Lazily loads output devices once when a UI that needs them opens. */
+  loadDevices: () => Promise<void>;
   refreshDevices: () => Promise<void>;
   updateSettings: (patch: SoloistSettingsPatch) => Promise<boolean>;
   saveKey: (apiKey: string, enable?: boolean) => Promise<boolean>;
@@ -64,6 +66,9 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
   const inflightRef = useRef(0);
   const seqRef = useRef(0);
   const lastStatusJsonRef = useRef<string | null>(null);
+  const hasFetchedStatusRef = useRef(false);
+  const devicesLoadedRef = useRef(false);
+  const devicesPromiseRef = useRef<Promise<void> | null>(null);
 
   const commitStatus = useCallback((next: SoloistStateSnapshot) => {
     const serialized = JSON.stringify(next);
@@ -92,42 +97,104 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
     : status?.phase === 'pairing' ? 5_000 // A late session can still complete manual setup.
     : 0;
   useEffect(() => {
+    // When polling turns off (e.g. 1000ms -> 0 on closing Devices/Settings), avoid firing a
+    // redundant status request if we already performed the initial fetch.
+    if (pollMs === 0 && hasFetchedStatusRef.current) return;
+
     const controller = new AbortController();
     let timer: number | undefined;
+
+    const clearTimer = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+    };
+
     const look = async () => {
+      if (
+        pollMs > 0 &&
+        hasFetchedStatusRef.current &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
       const changes = changesRef.current;
       try {
         const next = await fetchSoloistStatus(controller.signal);
-        if (!controller.signal.aborted && changes === changesRef.current) commitStatus(next);
+        if (!controller.signal.aborted) {
+          hasFetchedStatusRef.current = true;
+          if (changes === changesRef.current) commitStatus(next);
+        }
       } catch {
         // An older server, or bside is on its way out.
+        if (!controller.signal.aborted) hasFetchedStatusRef.current = true;
       }
-      if (pollMs && !controller.signal.aborted) timer = window.setTimeout(look, pollMs);
+      if (
+        pollMs &&
+        !controller.signal.aborted &&
+        (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+      ) {
+        timer = window.setTimeout(look, pollMs);
+      }
     };
-    void look();
+
+    const handleVisibility = () => {
+      if (controller.signal.aborted || !pollMs) return;
+      if (document.visibilityState === 'hidden') {
+        clearTimer();
+      } else {
+        clearTimer();
+        void look();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    if (
+      !hasFetchedStatusRef.current ||
+      typeof document === 'undefined' ||
+      document.visibilityState !== 'hidden'
+    ) {
+      void look();
+    }
+
     return () => {
       controller.abort();
-      window.clearTimeout(timer);
+      clearTimer();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
     };
   }, [pollMs, commitStatus]);
 
   const refreshDevices = useCallback(async () => {
     setDevicesLoading(true);
-    try {
-      const list = await fetchSoloistDevices();
-      setDevices(list);
-    } catch {
-      // Non-fatal; System default remains selectable.
-    } finally {
-      setDevicesLoading(false);
-    }
+    const request = (async () => {
+      try {
+        const list = await fetchSoloistDevices();
+        devicesLoadedRef.current = true;
+        setDevices(list);
+      } catch {
+        // Non-fatal; System default remains selectable.
+      } finally {
+        devicesPromiseRef.current = null;
+        setDevicesLoading(false);
+      }
+    })();
+    devicesPromiseRef.current = request;
+    await request;
   }, []);
 
-  const available = Boolean(status?.available && status?.supported);
-  useEffect(() => {
-    if (!available) return;
-    void refreshDevices();
-  }, [available, refreshDevices]);
+  const loadDevices = useCallback(async () => {
+    if (devicesLoadedRef.current) return;
+    if (devicesPromiseRef.current) {
+      await devicesPromiseRef.current;
+      return;
+    }
+    await refreshDevices();
+  }, [refreshDevices]);
 
   const runMutation = useCallback(async (work: () => Promise<SoloistStateSnapshot>): Promise<boolean> => {
     const seq = ++seqRef.current;
@@ -208,6 +275,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       actionError,
       clearActionError,
       retry,
+      loadDevices,
       refreshDevices,
       updateSettings,
       saveKey,
@@ -226,6 +294,7 @@ export function SoloistProvider({ children }: { children: ReactNode }) {
       actionError,
       clearActionError,
       retry,
+      loadDevices,
       refreshDevices,
       updateSettings,
       saveKey,
@@ -249,6 +318,7 @@ const FALLBACK_SOLOIST: UseSoloistResult = {
   actionError: null,
   clearActionError: () => undefined,
   retry: async () => false,
+  loadDevices: async () => undefined,
   refreshDevices: async () => undefined,
   updateSettings: async () => false,
   saveKey: async () => false,
