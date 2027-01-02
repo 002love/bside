@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import { cachedResource, loadResource, type Validator } from '@/lib/resourceCache';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOptionalLibraryRefreshTick } from '@/components/library/LibraryNav';
+import {
+  cachedResource,
+  DEFAULT_STALE_TIME_MS,
+  isResourceFresh,
+  loadResource,
+  type Validator,
+} from '@/lib/resourceCache';
 
 export interface ResourceState<T> {
   /** Whose data this is. Anything else on screen must never be filled from it. */
@@ -65,7 +72,10 @@ export interface ScopedResourceOptions<T> {
   owner: string;
   url: string;
   days?: number | null;
-  refreshTick: number;
+  /** Defaults to `useOptionalLibraryRefreshTick() ?? 0` when omitted. */
+  refreshTick?: number;
+  /** Reuse fresh cached data on mount / Activity reactivation when not invalidated or forced. */
+  staleTimeMs?: number;
   /** Set to false to hold requests back; data already loaded stays available. */
   enabled?: boolean;
   isValid: Validator<T>;
@@ -75,32 +85,66 @@ export interface ScopedResourceOptions<T> {
  * Loads JSON for one person. Switching person or period aborts the running request; background
  * refreshes (`refreshTick`) swap the data in place without going back to a loading state. What was
  * loaded before, here or on another page, is shown right away and then refreshed the same way.
+ * When React `<Activity>` re-runs effects on tab reactivation without a `refreshTick` change or
+ * cache invalidation, fresh cached data (`DEFAULT_STALE_TIME_MS`) is preserved without refetching.
  */
 export function useScopedResource<T>({
   owner,
   url,
   days = null,
   refreshTick,
+  staleTimeMs,
   enabled = true,
   isValid,
 }: ScopedResourceOptions<T>): ResourceView<T> & { retry: () => void } {
+  const contextRefreshTick = useOptionalLibraryRefreshTick();
+  const effectiveRefreshTick = refreshTick ?? contextRefreshTick ?? 0;
   const [state, setState] = useState<ResourceState<T> | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const lastRunRef = useRef<{
+    owner: string;
+    url: string;
+    days: number | null;
+    refreshTick: number;
+    attempt: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
+    const prev = lastRunRef.current;
+    const isSameQuery =
+      prev !== null && prev.owner === owner && prev.url === url && prev.days === days;
+    const forced =
+      prev !== null && (prev.refreshTick !== effectiveRefreshTick || prev.attempt !== attempt);
+    const isReactivation = isSameQuery && !forced;
+    lastRunRef.current = {
+      owner,
+      url,
+      days,
+      refreshTick: effectiveRefreshTick,
+      attempt,
+    };
+
+    const effectiveStaleTimeMs = forced
+      ? 0
+      : (staleTimeMs ?? (isReactivation ? DEFAULT_STALE_TIME_MS : 0));
+    if (effectiveStaleTimeMs > 0 && isResourceFresh(url, effectiveStaleTimeMs)) {
+      const known = cachedResource(url, isValid);
+      if (known !== null) return;
+    }
+
     const controller = new AbortController();
 
-    loadResource(url, isValid, controller.signal)
+    loadResource(url, isValid, controller.signal, { staleTimeMs: effectiveStaleTimeMs })
       .then((json) => {
         if (!controller.signal.aborted) setState(resourceLoaded(owner, url, days, json));
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState((prev) => resourceFailed(prev, owner, url));
+        if (!controller.signal.aborted) setState((prevState) => resourceFailed(prevState, owner, url));
       });
 
     return () => controller.abort();
-  }, [owner, url, days, enabled, isValid, refreshTick, attempt]);
+  }, [owner, url, days, enabled, isValid, effectiveRefreshTick, attempt, staleTimeMs]);
 
   const retry = useCallback(() => {
     setState((prev) => (prev ? { ...prev, failedUrl: null } : prev));

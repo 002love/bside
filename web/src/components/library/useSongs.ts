@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { tellProblem } from '@/components/library/edit/notice';
-import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useLibraryNav, useLibraryRefreshTick } from '@/components/library/LibraryNav';
 import { playlistLengths } from '@/components/library/playlistLength';
 import type { SongEdit } from '@/components/library/songEdits';
 import { createPartLoader, partsOf, type PartLoader } from '@/components/library/songParts';
@@ -98,7 +98,8 @@ let lastEdit = 0;
  * as they are needed, and again when the list was changed.
  */
 export function useSongs(uri: string): Songs {
-  const { selfUri, refreshTick } = useLibraryNav();
+  const { selfUri } = useLibraryNav();
+  const refreshTick = useLibraryRefreshTick();
   const url = playlistSongsUrl(uri, 0);
   const owner = `${selfUri ?? ''} ${uri}`;
   const touched = useSyncExternalStore(subscribeResources, () => touchedTimes(url));

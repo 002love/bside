@@ -15,7 +15,7 @@ import { moodOfTurn, tellDj } from '@/components/dj/useDj';
 import { useVoice, type Voice } from '@/components/dj/useVoice';
 import { namedAt, wordsOf, type Said } from '@/components/dj/voice';
 import { askNewPlaylist } from '@/components/library/edit/dialogs';
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { useAvatarMap, useLibraryNav } from '@/components/library/LibraryNav';
 import { TextButton } from '@/components/library/Section';
 import { ThingArt } from '@/components/library/ThingArt';
 import { usePlay } from '@/components/library/usePlay';
@@ -65,7 +65,7 @@ export function DjTurnView({
   moods: readonly DjMood[];
 }) {
   const { selfUri } = useLibraryNav();
-  const { avatarMap } = useLibraryPeople();
+  const avatarMap = useAvatarMap();
   const { isDjSpeaking } = usePlay();
   const face = selfUri ? avatarMap[selfUri] : undefined;
   const { asked, says, announces = null, songs, closes = null, problem, is_waiting: isWaiting } = turn;

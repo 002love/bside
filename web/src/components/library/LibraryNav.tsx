@@ -6,8 +6,12 @@ import type { AvatarMap, LiveFriendItem } from '@/types/api';
 export interface LibraryNav {
   /** The connected account. What it was shown must never be shown to another. */
   selfUri: string | null;
-  /** Goes up when it is time to look for news. */
-  refreshTick: number;
+  /**
+   * Goes up when it is time to look for news.
+   * Optional here for backwards compatibility; prefer the separate `refreshTick` prop on
+   * `LibraryProvider` and `useLibraryRefreshTick()` so navigation consumers stay stable.
+   */
+  refreshTick?: number;
   /** Goes to an artist, an album, a playlist, Liked Songs or a friend. */
   open: (uri: string) => void;
   /**
@@ -31,24 +35,36 @@ export interface LibraryPeople {
   liveByContext?: ReadonlyMap<string, readonly LiveFriendItem[]>;
   /** Pre-indexed live friends by track URI for O(1) song row face lookup. */
   liveByTrack?: ReadonlyMap<string, readonly LiveFriendItem[]>;
+  /** Pre-indexed live friends by lowercase album name for O(1) album listener lookup. */
+  liveByAlbumName?: ReadonlyMap<string, readonly LiveFriendItem[]>;
 }
 
 const NavContext = createContext<LibraryNav | null>(null);
+const RefreshTickContext = createContext<number | null>(null);
 const PeopleContext = createContext<LibraryPeople | null>(null);
+const AvatarMapContext = createContext<AvatarMap | null>(null);
 
 export function LibraryProvider({
   nav,
+  refreshTick,
   people,
+  avatarMap,
   children,
 }: {
   nav: LibraryNav;
+  refreshTick?: number;
   people: LibraryPeople;
+  avatarMap?: AvatarMap;
   children: ReactNode;
 }) {
+  const effectiveRefreshTick = refreshTick ?? nav.refreshTick ?? 0;
+  const effectiveAvatarMap = avatarMap ?? people.avatarMap;
+
   const indexedPeople = useMemo<LibraryPeople>(() => {
-    if (people.liveByContext && people.liveByTrack) return people;
+    if (people.liveByContext && people.liveByTrack && people.liveByAlbumName) return people;
     const liveByContext = new Map<string, LiveFriendItem[]>();
     const liveByTrack = new Map<string, LiveFriendItem[]>();
+    const liveByAlbumName = new Map<string, LiveFriendItem[]>();
     for (const friend of people.liveFriends) {
       const ctxUri = canonicalLiveContextUri(friend);
       if (ctxUri) {
@@ -61,15 +77,36 @@ export function LibraryProvider({
         if (list) list.push(friend);
         else liveByTrack.set(friend.track_uri, [friend]);
       }
+      if (friend.album_name) {
+        const albumKey = friend.album_name.toLowerCase();
+        const list = liveByAlbumName.get(albumKey);
+        if (list) list.push(friend);
+        else liveByAlbumName.set(albumKey, [friend]);
+      }
     }
-    return { ...people, liveByContext, liveByTrack };
+    return { ...people, liveByContext, liveByTrack, liveByAlbumName };
   }, [people]);
 
   return (
     <NavContext value={nav}>
-      <PeopleContext value={indexedPeople}>{children}</PeopleContext>
+      <RefreshTickContext value={effectiveRefreshTick}>
+        <AvatarMapContext value={effectiveAvatarMap}>
+          <PeopleContext value={indexedPeople}>{children}</PeopleContext>
+        </AvatarMapContext>
+      </RefreshTickContext>
     </NavContext>
   );
+}
+
+/** Overrides the refresh tick for a subtree (e.g. freezing hidden `<Activity>` tabs). */
+export function LibraryRefreshTickProvider({
+  value,
+  children,
+}: {
+  value: number;
+  children: ReactNode;
+}) {
+  return <RefreshTickContext value={value}>{children}</RefreshTickContext>;
 }
 
 /** History and rebuilt lists can also be rendered outside the app frame. */
@@ -81,6 +118,26 @@ export function useLibraryNav(): LibraryNav {
   const nav = useOptionalLibraryNav();
   if (!nav) throw new Error('useLibraryNav needs a LibraryProvider');
   return nav;
+}
+
+export function useOptionalLibraryRefreshTick(): number | null {
+  return useContext(RefreshTickContext);
+}
+
+export function useLibraryRefreshTick(): number {
+  const tick = useOptionalLibraryRefreshTick();
+  if (tick === null) throw new Error('useLibraryRefreshTick needs a LibraryProvider');
+  return tick;
+}
+
+export function useOptionalAvatarMap(): AvatarMap | null {
+  return useContext(AvatarMapContext);
+}
+
+export function useAvatarMap(): AvatarMap {
+  const map = useOptionalAvatarMap();
+  if (!map) throw new Error('useAvatarMap needs a LibraryProvider');
+  return map;
 }
 
 export function useLibraryPeople(): LibraryPeople {

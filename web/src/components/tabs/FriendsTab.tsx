@@ -10,7 +10,11 @@ import { LIVE_GRID_CLASS, LiveCard, LiveCardSkeleton } from '@/components/friend
 import { LiveNoticeStrip } from '@/components/friends/LiveNoticeStrip';
 import { quietFriends } from '@/components/friends/quietFriends';
 import { useFriendMenu } from '@/components/friends/useFriendMenu';
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import {
+  useLibraryNav,
+  useLibraryPeople,
+  useLibraryRefreshTick,
+} from '@/components/library/LibraryNav';
 import { FriendsGuide } from '@/components/onboarding/FriendsGuide';
 import { lookupAvatar } from '@/components/UserAvatar';
 import type { UseLiveFeedResult } from '@/hooks/useLiveFeed';
@@ -32,7 +36,8 @@ export interface FriendsTabProps {
 /** Every friend at once: who plays right now, what the others had on last, and the latest facts. */
 export const FriendsTab = memo(function FriendsTab({ live, summaries, onConnectSpotify }: FriendsTabProps) {
   const { snapshot, loading } = live;
-  const { selfUri, refreshTick, open } = useLibraryNav();
+  const { selfUri, open } = useLibraryNav();
+  const refreshTick = useLibraryRefreshTick();
   const { liveFriends, avatarMap } = useLibraryPeople();
   const { onMenu, menu } = useFriendMenu();
   const profiles = useScopedResource({

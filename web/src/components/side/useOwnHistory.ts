@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLibraryNav } from '@/components/library/LibraryNav';
+import { useLibraryRefreshTick } from '@/components/library/LibraryNav';
 import { appendHistoryPage, mergeHistoryRefresh } from '@/lib/historyPages';
 import { HISTORY_PAGE_SIZE, historyUrl, isHistoryPage } from '@/lib/pageRequests';
-import { cachedResource, fetchResource, loadResource } from '@/lib/resourceCache';
+import {
+  cachedResource,
+  DEFAULT_STALE_TIME_MS,
+  fetchResource,
+  isResourceFresh,
+  loadResource,
+} from '@/lib/resourceCache';
 import type { ListenRecord, PaginatedHistoryResponse } from '@/types/api';
 
 interface OwnHistory {
@@ -39,12 +45,13 @@ function startWith(page: PaginatedHistoryResponse | null): Pages {
 
 /** What one account played, the latest first. Give the component a `key` for every account. */
 export function useOwnHistory(selfUri: string): OwnHistory & { loadMore: () => void } {
-  const { refreshTick } = useLibraryNav();
+  const refreshTick = useLibraryRefreshTick();
   const firstUrl = historyUrl(selfUri, null);
   const [pages, setPages] = useState(() => startWith(cachedResource(firstUrl, isHistoryPage)));
   // Both requests build on what the other one has brought, also before React shows it.
   const latest = useRef(pages);
   const pending = useRef<AbortController | null>(null);
+  const lastRefresh = useRef(refreshTick);
 
   const change = useCallback((next: Partial<Pages>) => {
     latest.current = { ...latest.current, ...next };
@@ -52,8 +59,13 @@ export function useOwnHistory(selfUri: string): OwnHistory & { loadMore: () => v
   }, []);
 
   useEffect(() => {
+    const force = lastRefresh.current !== refreshTick;
+    lastRefresh.current = refreshTick;
+    if (!force && !latest.current.isLoading && isResourceFresh(firstUrl)) return;
     const controller = new AbortController();
-    loadResource(firstUrl, isHistoryPage, controller.signal)
+    loadResource(firstUrl, isHistoryPage, controller.signal, {
+      staleTimeMs: force ? 0 : DEFAULT_STALE_TIME_MS,
+    })
       .then((page) => {
         if (controller.signal.aborted) return;
         const before = latest.current;
