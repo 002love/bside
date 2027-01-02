@@ -33,6 +33,7 @@ import { LIBRARY_FOLDER_PATH_KEY, LibrarySort } from '@/components/library/Libra
 import { startAnew } from '@/components/library/LibraryVisit';
 import { NowPlayingSide, SIDE_BESIDE_COVER } from '@/components/side/NowPlayingSide';
 import { LaterSidePanel } from '@/components/side/LaterSidePanel';
+import { CommandPalette } from '@/components/shell/CommandPalette';
 import { GoneStrip } from '@/components/shell/GoneStrip';
 import { KeptTab } from '@/components/shell/KeptTab';
 import { LibraryFilterButton } from '@/components/shell/LibraryFilterButton';
@@ -40,7 +41,6 @@ import { loadLaterParts, sidePanel as sidePanelFile } from '@/components/shell/l
 import { useLeftPanel } from '@/components/shell/leftPanel';
 import { MobileTabBar, MobileTopBar } from '@/components/shell/MobileNav';
 import { PagePlace } from '@/components/shell/PagePlace';
-import { Palette } from '@/components/shell/Palette';
 import { PanelFrame } from '@/components/shell/PanelFrame';
 import { sameUser } from '@/components/friend/people';
 import { SectionBar } from '@/components/shell/SectionBar';
@@ -1996,7 +1996,7 @@ function AppShell() {
               </Suspense>
             )}
             {paletteOpen && !isAsked && (
-              <Palette
+              <CommandPalette
                 onClose={() => setPaletteOpen(false)}
                 onNavigate={handleNavigateTab}
                 onFolder={openFolder}

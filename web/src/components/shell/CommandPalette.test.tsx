@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, Profiler } from 'react';
+import { act, Profiler, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
@@ -7,6 +7,7 @@ import { whatIsOnTop } from '@/lib/onTop';
 import { clearResourceCache } from '@/lib/resourceCache';
 import type { LiveFriendItem } from '@/types/api';
 import { CommandPalette } from './CommandPalette';
+import { isSearchShortcut } from './searchShortcut';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,11 +82,14 @@ const song = { name: 'First', uri: 'spotify:track:1', artists: [], playable: tru
 const searches: string[] = [];
 const podcastRequests: string[] = [];
 let root: Root;
+let opener: HTMLButtonElement;
 const input = () => document.querySelector<HTMLInputElement>('[role="combobox"]')!;
 const selected = () => document.querySelector('[aria-selected="true"]');
 const press = (key: string, shiftKey = false) =>
   act(async () => {
-    input().dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }),
+    );
   });
 const type = (value: string) =>
   act(async () => {
@@ -145,6 +149,9 @@ beforeEach(async () => {
       playlists: { items: [] },
     });
   });
+  opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
   root = createRoot(document.createElement('div'));
   await act(async () =>
     root.render(
@@ -152,7 +159,9 @@ beforeEach(async () => {
         nav={nav}
         people={{ friends: [live], liveFriends: [live], avatarMap: { [tracked.user_uri]: tracked } }}
       >
-        <CommandPalette {...actions} />
+        <StrictMode>
+          <CommandPalette {...actions} />
+        </StrictMode>
       </LibraryProvider>,
     ),
   );
@@ -160,6 +169,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   await vi.runOnlyPendingTimersAsync();
+  opener.remove();
   clearResourceCache();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -167,6 +177,71 @@ afterEach(async () => {
 });
 
 describe('Command palette', () => {
+  it('keeps the caret through result updates and runs the edited command immediately, once', async () => {
+    const field = input();
+    await type('seings');
+    field.setSelectionRange(2, 2);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(2);
+    await act(async () => {
+      field.setRangeText('tt', field.selectionStart!, field.selectionEnd!, 'end');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(field.value).toBe('settings');
+    expect(actions.onSettings).toHaveBeenCalledOnce();
+    expect(actions.onSearch).not.toHaveBeenCalled();
+    expect(actions.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('leaves Enter and Escape to the input method while composing', async () => {
+    await type('settings');
+    for (const key of ['Enter', 'Escape']) {
+      await act(async () => {
+        input().dispatchEvent(
+          new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true }),
+        );
+      });
+    }
+    expect(actions.onSettings).not.toHaveBeenCalled();
+    expect(actions.onClose).not.toHaveBeenCalled();
+    expect(input().value).toBe('settings');
+  });
+
+  it('loops Tab inside the dialog and lets Escape close it from the close button', async () => {
+    const close = document.querySelector('[aria-label="Close command palette"]');
+    await press('Tab', true);
+    expect(document.activeElement).toBe(close);
+    await press('Tab');
+    expect(document.activeElement).toBe(input());
+    await press('Tab', true);
+    await press('Escape');
+    expect(actions.onClose).toHaveBeenCalledOnce();
+    await act(async () => root.render(null));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it.each([true, false])('returns focus when the shell toggles the palette off (Mac: %s)', async (mac) => {
+    const toggle = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented && isSearchShortcut(event, mac)) root.render(null);
+    };
+    window.addEventListener('keydown', toggle);
+    try {
+      await act(async () => {
+        input().dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'k', metaKey: mac, ctrlKey: !mac, bubbles: true }),
+        );
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(whatIsOnTop()).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      window.removeEventListener('keydown', toggle);
+    }
+  });
+
   it('owns focus and the keys, wraps selection, and lets Escape dismiss it', async () => {
     expect(whatIsOnTop()?.contains(input())).toBe(true);
     expect(document.activeElement).toBe(input());

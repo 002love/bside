@@ -5,9 +5,6 @@ import { createPart } from '@/lib/part';
  * `loadLaterParts` fetches them right after it, so that nobody waits for them at the first press.
  */
 
-export const commandPalette = createPart(() =>
-  import('@/components/shell/CommandPalette').then((m) => m.CommandPalette),
-);
 export const sidePanel = createPart(() =>
   import('@/components/side/SidePanel').then((m) => m.SidePanel),
 );
@@ -19,7 +16,6 @@ export const rollingNumber = createPart(() =>
 );
 
 export function loadLaterParts(): void {
-  commandPalette.preload();
   sidePanel.preload();
   editDialogs.preload();
   rollingNumber.preload();
