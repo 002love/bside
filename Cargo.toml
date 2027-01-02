@@ -5,7 +5,7 @@ resolver = "3"
 
 [package]
 name = "bside"
-version = "0.65.0"
+version = "0.65.1"
 edition = "2024"
 description = "Open-source Spotify player and self-hosted listening archive — lossless playback, EQ, desktop AI DJ, BPM/key Mix, real-time friend sync, and SQLite analytics"
 license = "MIT"
