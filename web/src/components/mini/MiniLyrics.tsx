@@ -1,15 +1,22 @@
 import { useLyrics } from '@/hooks/useLyrics';
+import { useReportedPosition } from '@/hooks/useSongClock';
 import { useSungLine } from '@/hooks/useSungLine';
-import { usePlayerContext } from '@/headless';
+import { usePlayerState } from '@/headless';
 import { isInstrumentalLine } from '@/lib/lyrics';
 
 export function MiniLyrics() {
-  const { track, positionMs, isPlaying, isPaused, isBuffering } = usePlayerContext();
+  const { track, isPlaying, isPaused, isBuffering } = usePlayerState();
+  // The lines have a clock of their own, so the one that goes every second is not needed here.
+  const { positionMs, positionAt, playbackSpeed, clockSnapshot } = useReportedPosition();
   const { lyrics, loading, error } = useLyrics(track, true);
   const { lines, activeIndex, isSynced } = useSungLine(
     lyrics,
     positionMs,
     isPlaying && !isPaused && !isBuffering,
+    undefined,
+    positionAt,
+    playbackSpeed,
+    clockSnapshot,
   );
   const line = lines[activeIndex];
   const text = line && !isInstrumentalLine(line) ? line.text : '♪';

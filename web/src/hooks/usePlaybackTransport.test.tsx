@@ -3,14 +3,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UsePlayerResult } from '@/hooks/usePlayer';
-import { usePlaybackTransport } from './usePlaybackTransport';
+import { usePlaybackTransport, useSeekSlider } from './usePlaybackTransport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let mockPlayer: UsePlayerResult;
 
 vi.mock('@/headless', () => ({
-  usePlayerContext: () => mockPlayer,
+  usePlayerState: () => mockPlayer,
+  usePlayerProgress: () => mockPlayer,
+  usePlayerPositionNow: () => () => mockPlayer.positionMs,
 }));
 
 function makeMockPlayer(overrides: Partial<UsePlayerResult> = {}): UsePlayerResult {
@@ -133,8 +135,9 @@ describe('usePlaybackTransport', () => {
 });
 
 function Rim({ canMove }: { canMove: boolean }) {
-  const { seekTrackRef, seekHandlers } = usePlaybackTransport({ canMove, circular: true });
-  return <div ref={seekTrackRef} {...seekHandlers} />;
+  const { seeking } = usePlaybackTransport({ canMove });
+  const { seekHandlers } = useSeekSlider(seeking, true);
+  return <div {...seekHandlers} />;
 }
 
 it('seeks clockwise from twelve and drops a scrub if Jam controls change', () => {
@@ -162,4 +165,27 @@ it('seeks clockwise from twelve and drops a scrub if Jam controls change', () =>
   act(() => root.render(<Rim canMove={false} />));
   point('pointerup', 210, 120);
   expect(mockPlayer.seek).toHaveBeenCalledTimes(4);
+});
+
+it('moves with the arrow keys from where the song is, and stays inside it', () => {
+  mockPlayer = makeMockPlayer({ positionMs: 170_000 });
+  act(() => root.render(<Rim canMove />));
+  const press = (key: string, shiftKey = false) =>
+    act(() => {
+      container
+        .querySelector('div')!
+        .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key, shiftKey }));
+    });
+  press('ArrowLeft');
+  press('ArrowRight');
+  press('ArrowRight', true);
+  press('Home');
+  press('End');
+  expect(vi.mocked(mockPlayer.seek).mock.calls).toEqual([
+    [165_000],
+    [175_000],
+    [180_000],
+    [0],
+    [180_000],
+  ]);
 });

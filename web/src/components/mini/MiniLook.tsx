@@ -1,10 +1,21 @@
+import type { ComponentProps } from 'react';
 import { usePlayerState } from '@/headless';
 import { SongCover } from '@/components/SongCover';
 import { StageRecord } from '@/components/settings/StageRecord';
 import { NextIcon, PauseIcon, PreviousIcon } from '@/components/playerIcons';
+import { useTransportPosition, type Seeking } from '@/hooks/usePlaybackTransport';
 import { chooseMini, presetKeys, presets, useMiniChoice, type Preset } from '@/lib/miniPlayer';
 import type { PlayerTrack } from '@/types/player';
 import './mini.css';
+
+/** The record with the ring that follows the song. Only it is drawn again every second. */
+function PlayingRecord({
+  seeking,
+  ...record
+}: { seeking: Seeking } & Omit<ComponentProps<typeof StageRecord>, 'progress'>) {
+  const { progress } = useTransportPosition(seeking);
+  return <StageRecord {...record} progress={progress} />;
+}
 
 export function MiniArt({
   preset,
@@ -15,27 +26,31 @@ export function MiniArt({
   preset: Preset;
   track: PlayerTrack | null;
   playing: boolean;
-  progress: number;
+  /** How far the song is, from 0 to 1, or what to follow. */
+  progress: number | Seeking;
 }) {
   const cover = <SongCover uri={track?.uri} src={track?.cover_url} alt="" className="rounded-none" />;
+  const record = {
+    className: 'mini-disc',
+    color: 'var(--mini-color)',
+    label: (
+      <div
+        className="record-label-spin"
+        style={{ animationPlayState: playing ? 'running' : 'paused' }}
+      >
+        {cover}
+      </div>
+    ),
+  };
   return (
     <div className="mini-art" aria-hidden="true">
-      {(preset === 'sleeve' || preset === 'vinyl') && (
-        <StageRecord
-          className="mini-disc"
-          progress={preset === 'sleeve' ? progress : null}
-          labelSize={preset === 'vinyl' ? 48 : 36}
-          color="var(--mini-color)"
-          label={
-            <div
-              className="record-label-spin"
-              style={{ animationPlayState: playing ? 'running' : 'paused' }}
-            >
-              {cover}
-            </div>
-          }
-        />
-      )}
+      {preset === 'vinyl' && <StageRecord {...record} labelSize={48} />}
+      {preset === 'sleeve' &&
+        (typeof progress === 'number' ? (
+          <StageRecord {...record} labelSize={36} progress={progress} />
+        ) : (
+          <PlayingRecord {...record} labelSize={36} seeking={progress} />
+        ))}
       {preset !== 'vinyl' && <div className="mini-cover">{cover}</div>}
     </div>
   );
