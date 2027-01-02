@@ -158,6 +158,8 @@ beforeEach(() => {
       if (init?.body) saved.push(JSON.parse(String(init.body)));
       return new Response(JSON.stringify({ saved: liked }));
     }
+    // Comes a moment later, or on a busy computer while a test still counts what is asked for.
+    if (url.pathname === '/api/library/held') return new Response(JSON.stringify({ held: [] }));
     asked.push(url);
     const offset = Number(url.searchParams.get('offset'));
     const limit = Number(url.searchParams.get('limit'));

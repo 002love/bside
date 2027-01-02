@@ -32,11 +32,12 @@ let stop: () => void;
 
 const shelf: Shelf = {
   read: async () => ({ owner, answers: [...kept.values()] }),
-  write: async (whose, put, gone) => {
+  write: async (whose, put, gone, previous) => {
     writes += 1;
+    if (owner !== null && owner !== whose) return false;
     owner = whose;
     for (const answer of put) kept.set(answer.url, answer);
-    for (const url of gone) kept.delete(url);
+    for (const url of gone) if (kept.get(url) === previous.get(url)) kept.delete(url);
   },
   clear: async () => {
     owner = null;
@@ -110,6 +111,58 @@ it('writes only what is different, and takes away what is gone', async () => {
   expect(kept.size).toBe(0);
 });
 
+it('makes text only of what has changed, also if it is too long to be kept', async () => {
+  const album = { name: 'Discovery', toJSON: vi.fn(() => ({ name: 'Discovery' })) };
+  const long = { name: 'long', toJSON: vi.fn(() => 'x'.repeat(700_000)) };
+  putResource(ALBUM, album);
+  putResource('/api/overview', long);
+  await wait();
+  for (const name of ['one', 'two']) {
+    putResource('/api/artist?uri=a', { name });
+    await wait();
+  }
+  expect(album.toJSON).toHaveBeenCalledTimes(1);
+  expect(long.toJSON).toHaveBeenCalledTimes(1);
+  expect([...kept.keys()].sort()).toEqual([ALBUM, '/api/artist?uri=a']);
+  putResource(ALBUM, { name: 'Homework' });
+  await wait();
+  expect(kept.get(ALBUM)?.text).toContain('Homework');
+});
+
+it('does not reserialize unchanged or oversize fetched answers after raw text eviction', async () => {
+  const radioBody = JSON.stringify({ name: 'x'.repeat(80_000) });
+  const oversizeBody = JSON.stringify({ name: 'y'.repeat(700_000) });
+  const albumBodies = [
+    JSON.stringify({ name: 'Discovery' }),
+    JSON.stringify({ name: 'Homework' }),
+  ];
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === ALBUM) return new Response(albumBodies.shift()!);
+    if (url === '/api/overview') return new Response(oversizeBody);
+    return new Response(radioBody);
+  });
+
+  await loadResource(ALBUM, isThing);
+  await loadResource('/api/overview', isThing);
+  await wait();
+  expect(writes).toBe(1);
+  expect([...kept.keys()]).toEqual([ALBUM]);
+
+  for (let i = 0; i < 100; i += 1) {
+    await loadResource(`/api/radio?uri=${i}`, isThing);
+  }
+  const stringify = vi.spyOn(JSON, 'stringify');
+  await wait();
+  expect(stringify).not.toHaveBeenCalled();
+  expect(writes).toBe(1);
+  stringify.mockRestore();
+
+  await loadResource(ALBUM, isThing);
+  await wait();
+  expect(writes).toBe(2);
+  expect(kept.get(ALBUM)?.text).toContain('Homework');
+});
+
 it('does not put an old answer over a newer one', async () => {
   putResource(ALBUM, { name: 'old' });
   await wait();
@@ -146,6 +199,17 @@ it('drops what nobody has opened for a month, and what is too long', async () =>
   expect(nameOf(ALBUM)).toBeNull();
   await wait();
   expect(kept.size).toBe(0);
+});
+
+it('keeps the newest answers within the total limit and fills room when one goes away', async () => {
+  const urls = Array.from({ length: 11 }, (_, i) => `/api/album?uri=${i}`);
+  for (const url of urls) putResource(url, { name: 'x'.repeat(599_989) });
+  await wait();
+  expect([...kept.keys()]).toEqual(urls.slice(1).reverse());
+  expect([...kept.values()].reduce((sum, row) => sum + row.text.length, 0)).toBe(6_000_000);
+  forgetResource(urls[10]);
+  await wait();
+  expect([...kept.keys()]).toEqual(urls.slice(0, 10).reverse());
 });
 
 it('works without a disk, and with one that has nonsense on it', async () => {
