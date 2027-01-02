@@ -220,6 +220,24 @@ describe('a cover that could not be loaded', () => {
     expect(requestsFor('/lost-3.jpg')).toHaveLength(2);
   });
 
+  it('gets them everywhere on the screen when it loads for somebody else', async () => {
+    COLORS['/lost-6.jpg'] = 0xd0202a;
+    function Room({ url }: { url: string }) {
+      const color = useCoverAccent(url, 'seed').accent;
+      const light = [useCoverGlow(url, false), useCoverGlow(url, true)];
+      return <p>{[color, ...light, useCoverLamps(url)?.length].join(' ')}</p>;
+    }
+    await act(async () => root.render(<Room url="/lost-6.jpg" />));
+    await fail('/lost-6.jpg');
+    expect(container.textContent).toBe(`${FALLBACK}   `);
+
+    later(31_000);
+    void extractPalette('/lost-6.jpg');
+    await finishLoading('/lost-6.jpg', 1);
+    expect(container.textContent).toBe(`${RED} blob:glow blob:glow 4`);
+    expect(requestsFor('/lost-6.jpg')).toHaveLength(2);
+  });
+
   it('gets its colors on the screen once the network is back', async () => {
     COLORS['/lost-4.jpg'] = 0xd0202a;
     const online = () =>

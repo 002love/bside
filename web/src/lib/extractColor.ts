@@ -442,9 +442,11 @@ function loadCoverSample(url: string): Promise<SampledCover | null | undefined> 
     )
     .catch(() => null)
     .then((sample) => {
+      const wasUnloaded = unloaded.has(url);
       noteLoaded(url, sample !== undefined);
       if (sample !== undefined) rememberSample(url, sample);
       pixelInflight.delete(url);
+      if (wasUnloaded && sample !== undefined) askForShown(url);
       return sample;
     });
   pixelInflight.set(url, promise);
@@ -835,15 +837,16 @@ export function useCoverLamps(coverUrl?: string | null): readonly string[] | nul
   return lamps;
 }
 
-/** Covers that are on the screen without their colors get them once the network is back. */
-function askForShown(): void {
-  for (const url of [...unloaded]) {
-    if (paletteListeners.has(url)) void extractPalette(url);
-    if (lampListeners.has(url)) void loadLamps(url);
-    for (const isBright of [false, true]) {
-      if (glowListeners.has(glowKey(url, isBright))) void loadGlow(url, isBright);
-    }
+/** Whatever shows the cover at `url` gets the colors it has to do without so far. */
+function askForShown(url: string): void {
+  if (paletteListeners.has(url)) void extractPalette(url);
+  if (lampListeners.has(url)) void loadLamps(url);
+  for (const isBright of [false, true]) {
+    if (glowListeners.has(glowKey(url, isBright))) void loadGlow(url, isBright);
   }
 }
-// After `imageCache`, which has forgotten by then what failed: it is loaded before this module.
-if (typeof window !== 'undefined') window.addEventListener('online', askForShown);
+// Once the network is back, and after `imageCache`, which has forgotten by then what failed: it is
+// loaded before this module.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => [...unloaded].forEach(askForShown));
+}
