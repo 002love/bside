@@ -10,12 +10,14 @@ export function useFit<T extends HTMLElement>(
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const measure = () => {
-      const width = node.clientWidth || window.innerWidth;
+    const measure = (allowFallback: boolean) => {
+      const width = node.clientWidth || (allowFallback ? window.innerWidth : 0);
+      if (width === 0) return;
       setCount(Math.max(1, Math.floor((width + gap) / (min + gap))));
     };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    measure(true);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure(false));
     observer?.observe(node);
     return () => observer?.disconnect();
   }, [min, gap]);

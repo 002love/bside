@@ -162,4 +162,65 @@ describe('useVirtualWindow', () => {
     act(() => root.render(<WindowProbe count={100} rowHeight={50} />));
     expect(range()).toBe('20:26');
   });
+
+  it('preserves scrolled range when container collapses to 0x0 (e.g. content-visibility: hidden)', async () => {
+    host.style.overflowY = 'auto';
+    let scrollerWidth = 800;
+    let scrollerHeight = 300;
+    let listWidth = 800;
+    Object.defineProperty(host, 'clientWidth', { configurable: true, get: () => scrollerWidth });
+    Object.defineProperty(host, 'clientHeight', { configurable: true, get: () => scrollerHeight });
+
+    let resizeCallback: ResizeObserverCallback | null = null;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          resizeCallback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+
+    const scrollerTop = 40;
+    const offsetBelowScrollerTop = 250;
+    host.getBoundingClientRect = vi.fn(() => ({ top: scrollerTop }) as DOMRect);
+
+    await act(async () => {
+      root.render(<WindowProbe count={100} rowHeight={50} overscanPx={0} />);
+    });
+
+    const listEl = host.querySelector('[data-testid="list"]') as HTMLDivElement;
+    Object.defineProperty(listEl, 'clientWidth', { configurable: true, get: () => listWidth });
+    listEl.getBoundingClientRect = vi.fn(
+      () => ({ top: scrollerTop + offsetBelowScrollerTop - host.scrollTop }) as DOMRect,
+    );
+
+    await nextFrame();
+    await act(async () => {
+      host.scrollTop = 500;
+      host.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+    expect(listEl.dataset.range).toBe('5:11');
+
+    // Simulate content-visibility: hidden collapsing layout to 0x0 and reporting top=0.
+    scrollerWidth = 0;
+    scrollerHeight = 0;
+    listWidth = 0;
+    host.getBoundingClientRect = vi.fn(() => ({ top: 0 }) as DOMRect);
+    listEl.getBoundingClientRect = vi.fn(() => ({ top: 0 }) as DOMRect);
+
+    await act(async () => {
+      resizeCallback?.(
+        [{ target: listEl, contentRect: { width: 0, height: 0 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+      window.dispatchEvent(new Event('resize'));
+      await new Promise((resolve) => window.requestAnimationFrame(resolve));
+    });
+    // Must keep the scrolled range [5:11] rather than collapsing to [0:6]!
+    expect(listEl.dataset.range).toBe('5:11');
+  });
 });

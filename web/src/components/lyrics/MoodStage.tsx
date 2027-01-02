@@ -58,30 +58,106 @@ function isPageHidden() {
 }
 
 const animationCache = new WeakMap<HTMLElement, Animation[]>();
+const lastSpeedCache = new WeakMap<HTMLElement, number>();
+const animationListeners = new WeakSet<HTMLElement>();
+const watchedAnimations = new WeakSet<Animation>();
+const lastTransformCache = new WeakMap<HTMLElement, string>();
+const lastOpacityCache = new WeakMap<HTMLElement, string>();
+
+const RING_HIDDEN_TRANSFORM = 'translate(-50%, -50%) scale(0)';
+
+function setTransform(el: HTMLElement, value: string) {
+  if (lastTransformCache.get(el) === value) return;
+  lastTransformCache.set(el, value);
+  el.style.transform = value;
+}
+
+function setOpacity(el: HTMLElement, value: string) {
+  if (lastOpacityCache.get(el) === value) return;
+  lastOpacityCache.set(el, value);
+  el.style.opacity = value;
+}
+
+function invalidateAnimations(el: HTMLElement) {
+  animationCache.delete(el);
+  lastSpeedCache.delete(el);
+}
+
+function invalidatePartAnimations(parts: MoodParts) {
+  for (const name of ['drift', 'spin'] as const) {
+    const els = parts.get(name);
+    if (!els) continue;
+    for (const el of els) invalidateAnimations(el);
+  }
+}
+
+function resetPartSpeeds(parts: MoodParts) {
+  for (const name of ['drift', 'spin'] as const) {
+    const els = parts.get(name);
+    if (!els) continue;
+    for (const el of els) {
+      const prev = lastSpeedCache.get(el);
+      if (prev !== undefined && prev !== 1) setSpeed(el, 1);
+    }
+  }
+}
+
+function onAnimationStart(event: Event) {
+  if (event.target !== event.currentTarget) return;
+  const target = event.currentTarget;
+  if (target instanceof HTMLElement) invalidateAnimations(target);
+}
 
 function getCachedAnimations(el: HTMLElement): Animation[] {
   const cached = animationCache.get(el);
-  if (
-    cached &&
-    cached.length > 0 &&
-    cached.every((a) => a.playState !== 'finished' && a.playState !== 'idle')
-  ) {
-    return cached;
+  if (cached !== undefined) return cached;
+
+  if (!animationListeners.has(el)) {
+    animationListeners.add(el);
+    el.addEventListener('animationstart', onAnimationStart);
   }
+
   const fresh = el.getAnimations?.() ?? [];
-  if (fresh.length > 0) animationCache.set(el, fresh);
-  else animationCache.delete(el);
+  animationCache.set(el, fresh);
+  for (let i = 0; i < fresh.length; i++) {
+    const animation = fresh[i];
+    if (watchedAnimations.has(animation)) continue;
+    watchedAnimations.add(animation);
+    const invalidate = () => {
+      watchedAnimations.delete(animation);
+      if (animationCache.get(el)?.includes(animation)) invalidateAnimations(el);
+    };
+    animation.addEventListener?.('cancel', invalidate, { once: true });
+    animation.addEventListener?.('finish', invalidate, { once: true });
+  }
   return fresh;
 }
 
 function setSpeed(el: HTMLElement, speed: number) {
+  const prev = lastSpeedCache.get(el);
+  if (prev !== undefined) {
+    if (prev === speed) return;
+    if (speed !== 1 && Math.abs(prev - speed) < SPEED_STEP) return;
+    const animations = getCachedAnimations(el);
+    if (animations.length === 0) return;
+    for (let i = 0; i < animations.length; i++) {
+      animations[i].updatePlaybackRate?.(speed);
+    }
+    lastSpeedCache.set(el, speed);
+    return;
+  }
+
   const animations = getCachedAnimations(el);
+  if (animations.length === 0) return;
+  let applied = false;
   for (let i = 0; i < animations.length; i++) {
     const animation = animations[i];
     if (animation.playbackRate === speed) continue;
     if (speed !== 1 && Math.abs(animation.playbackRate - speed) < SPEED_STEP) continue;
     animation.updatePlaybackRate?.(speed);
+    applied = true;
   }
+  lastSpeedCache.set(el, applied ? speed : animations[0].playbackRate);
 }
 
 function drawRings(
@@ -94,26 +170,15 @@ function drawRings(
     const child = children[index];
     const ring = rings[index];
     const opacity = (ring?.opacity ?? 0) * hold;
-    const { style } = child;
     if (opacity <= RING_MIN_OPACITY) {
-      if (style.visibility !== 'hidden') {
-        style.visibility = 'hidden';
-        style.opacity = '0';
-        style.willChange = 'auto';
-        // Without a layer of its own it counts for the size of the record, and WebKit paints that
-        // anew whenever its size changes.
-        style.transform = 'translate(-50%, -50%) scale(0)';
-      }
+      setOpacity(child, '0');
+      setTransform(child, RING_HIDDEN_TRANSFORM);
       continue;
     }
-    if (style.visibility !== 'visible') {
-      style.visibility = 'visible';
-      style.willChange = 'transform, opacity';
-    }
-    style.opacity = opacity.toFixed(3);
+    setOpacity(child, opacity.toFixed(3));
     if (ring) {
       const scale = (ring.size * reachPx) / RING_BASE_PX;
-      style.transform = `translate(-50%, -50%) scale(${scale.toFixed(4)})`;
+      setTransform(child, `translate(-50%, -50%) scale(${scale.toFixed(4)})`);
     }
   }
 }
@@ -328,31 +393,31 @@ function apply(
   if (lights) {
     const left = (frame.swing * 1.8 + x * 0.7) * hold;
     const transform = `translate3d(${left.toFixed(3)}%, ${(y * 0.7 * hold).toFixed(3)}%, 0) scale(${(1 + frame.zoom * hold).toFixed(4)})`;
-    for (const el of lights) el.style.transform = transform;
+    for (const el of lights) setTransform(el, transform);
   }
 
   const flares = parts.get('flare');
   if (flares) {
     const opacity = (frame.flare * hold).toFixed(3);
-    for (const el of flares) el.style.opacity = opacity;
+    for (const el of flares) setOpacity(el, opacity);
   }
 
   const shades = parts.get('shade');
   if (shades) {
     const opacity = (frame.shade * hold).toFixed(3);
-    for (const el of shades) el.style.opacity = opacity;
+    for (const el of shades) setOpacity(el, opacity);
   }
 
   const covers = parts.get('cover');
   if (covers) {
     const transform = `translate3d(${(x * 5 * hold).toFixed(2)}px, ${(y * 5 * hold).toFixed(2)}px, 0) scale(${(1 + kick * 0.03).toFixed(4)})`;
-    for (const el of covers) el.style.transform = transform;
+    for (const el of covers) setTransform(el, transform);
   }
 
   const discs = parts.get('disc');
   if (discs) {
     const transform = `scale(${(1 + kick * 0.014).toFixed(4)})`;
-    for (const el of discs) el.style.transform = transform;
+    for (const el of discs) setTransform(el, transform);
   }
 
   const drifts = parts.get('drift');
@@ -426,6 +491,20 @@ export function MoodStage({
     () => ({ parts, isMoving, hasRings, movesAnyway: isOn && isChosen, invalidateLayout }),
     [parts, isMoving, hasRings, isOn, isChosen, invalidateLayout],
   );
+
+  // CSS toggles `animation: none` <-> `animation: ...` when `data-moves` changes, and
+  // pause/hide transitions can stop or restart animations while rAF is suspended.
+  const prevMovesRef = useRef(prefs.moves);
+  const prevPausedRef = useRef(isEffectivelyPaused);
+  useEffect(() => {
+    const movesChanged = prevMovesRef.current !== prefs.moves;
+    const pausedChanged = prevPausedRef.current !== isEffectivelyPaused;
+    prevMovesRef.current = prefs.moves;
+    prevPausedRef.current = isEffectivelyPaused;
+    if (!movesChanged && !pausedChanged) return;
+    if (isEffectivelyPaused) resetPartSpeeds(parts);
+    invalidatePartAnimations(parts);
+  }, [parts, prefs.moves, isEffectivelyPaused]);
 
   // Refresh cached geometry only on explicit layout/mode changes (never on unrelated child re-renders).
   useLayoutEffect(() => {

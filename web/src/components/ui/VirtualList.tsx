@@ -52,11 +52,10 @@ export function VirtualList<T>({
             key={getKey(item)}
             style={{
               position: 'absolute',
-              top: 0,
+              top: y,
               left: 0,
               right: 0,
               height,
-              transform: `translateY(${y}px)`,
               contain: 'layout style',
             }}
           >

@@ -71,6 +71,7 @@ import {
   type LibraryKey,
   type NavKey,
 } from '@/hooks/useAppRouter';
+import { BehindFullscreenProvider } from '@/hooks/behindFullscreen';
 import { JamStateProvider } from '@/hooks/JamStateProvider';
 import { useJam } from '@/hooks/useJam';
 import { useLiveFeed } from '@/hooks/useLiveFeed';
@@ -433,7 +434,8 @@ function AppShell() {
       setNowPlayingCovers(false);
     };
   }, [nowPlayingOpen]);
-  const lyricsPageShown = lyricsPageOpen && !(nowPlayingOpen && nowPlayingCovers);
+  const isBehindFullscreen = nowPlayingOpen && nowPlayingCovers;
+  const lyricsPageShown = lyricsPageOpen && !isBehindFullscreen;
   const closeLyricsPage = useCallback(() => setLyricsPageOpen(false), []);
 
   const setLyricsPreference = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
@@ -587,12 +589,15 @@ function AppShell() {
 
   // Playing friends' current covers (the spotlight, the rows and Listen along switch
   // between them), ready before they're needed. Followed host cover is preloaded in PlayerBar.
-  usePreloadCovers([
-    ...(live.snapshot?.friends ?? [])
-      .filter((friend) => friend.playing)
-      .map((friend) => friend.cover_url),
-    ...(jam.state?.queue ?? []).slice(0, 3).map((song) => song.cover_url),
-  ]);
+  usePreloadCovers(
+    [
+      ...(live.snapshot?.friends ?? [])
+        .filter((friend) => friend.playing)
+        .map((friend) => friend.cover_url),
+      ...(jam.state?.queue ?? []).slice(0, 3).map((song) => song.cover_url),
+    ],
+    'thumb',
+  );
 
   // Without an account there is nothing to show, so the start screen opens on its own, once.
   // Before paint, so that the empty app never flashes up first.
@@ -1910,31 +1915,40 @@ function AppShell() {
             {publicDemo && <DemoStrip onGet={handleGetBside} />}
             {serverGone && <GoneStrip />}
             <div className="relative flex min-h-0 flex-1 flex-col">
-              {isWide ? (
-                <WideFrame
-                  top={topRow}
-                  page={page}
-                  isContainer={activeTab !== 'party'}
-                  over={sidePanel.isOver && !nowPlayingOpen && rightSide}
-                  onCloseOver={closeRightOver}
-                  cover={cover}
-                />
-              ) : (
-                <PanelFrame
-                  left={leftSide}
-                  isLeftStrip={leftPanel.isStrip}
-                  onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
-                  leftOver={leftOver}
-                  onCloseLeft={closeLeftOver}
-                  right={sidePanel.isBeside && rightSide}
-                  rightOver={sidePanel.isOver && !nowPlayingOpen && rightSide}
-                  onCloseRight={closeRightOver}
-                  top={topBars}
-                  page={page}
-                  isContainer={activeTab !== 'party'}
-                  cover={cover}
-                />
-              )}
+              <BehindFullscreenProvider value={isBehindFullscreen}>
+                <div
+                  data-covered={isBehindFullscreen ? '1' : undefined}
+                  inert={isBehindFullscreen}
+                  style={isBehindFullscreen ? { contentVisibility: 'hidden' } : undefined}
+                  className="flex min-h-0 flex-1 flex-col"
+                >
+                  {isWide ? (
+                    <WideFrame
+                      top={topRow}
+                      page={page}
+                      isContainer={activeTab !== 'party'}
+                      over={sidePanel.isOver && !nowPlayingOpen && rightSide}
+                      onCloseOver={closeRightOver}
+                      cover={cover}
+                    />
+                  ) : (
+                    <PanelFrame
+                      left={leftSide}
+                      isLeftStrip={leftPanel.isStrip}
+                      onLeftStripChange={hasLeftRoom ? leftPanel.setStrip : undefined}
+                      leftOver={leftOver}
+                      onCloseLeft={closeLeftOver}
+                      right={sidePanel.isBeside && rightSide}
+                      rightOver={sidePanel.isOver && !nowPlayingOpen && rightSide}
+                      onCloseRight={closeRightOver}
+                      top={topBars}
+                      page={page}
+                      isContainer={activeTab !== 'party'}
+                      cover={cover}
+                    />
+                  )}
+                </div>
+              </BehindFullscreenProvider>
               {/* Here and not in the view itself, so that it ends where the player bar begins. */}
               <NowPlayingSide
                 open={nowPlayingSide !== null}
@@ -2147,6 +2161,20 @@ export function App() {
   const [guestPartyCode, setGuestPartyCode] = useState<string | null>(() =>
     typeof window !== 'undefined' ? extractGuestPartyCode(window.location.pathname) : null,
   );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncHidden = () => {
+      if (document.hidden) document.documentElement.dataset.pageHidden = '1';
+      else delete document.documentElement.dataset.pageHidden;
+    };
+    syncHidden();
+    document.addEventListener('visibilitychange', syncHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', syncHidden);
+      delete document.documentElement.dataset.pageHidden;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

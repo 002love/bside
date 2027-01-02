@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { BehindFullscreenProvider } from '@/hooks/behindFullscreen';
 import type { LiveFriendItem } from '@/types/api';
 import { LiveCard } from './LiveCard';
 
@@ -98,6 +99,44 @@ it('ticks its progress ring internally when no explicit clock is passed', async 
       vi.advanceTimersByTime(20_000);
     });
     expect(Number(ringOffset())).toBeCloseTo(80, 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('pauses its internal 1Hz live clock while behind fullscreen and snaps forward on reveal', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(STARTED + 20_000);
+  try {
+    const show = (behind: boolean) =>
+      act(async () =>
+        root.render(
+          <BehindFullscreenProvider value={behind}>
+            <TooltipProvider>
+              <LiveCard
+                friend={maya}
+                avatarUrl={null}
+                onOpenFriend={onOpenFriend}
+                onContextMenu={() => {}}
+              />
+            </TooltipProvider>
+          </BehindFullscreenProvider>,
+        ),
+      );
+
+    await show(false);
+    expect(Number(ringOffset())).toBeCloseTo(90, 1);
+
+    await show(true);
+    await act(async () => {
+      vi.advanceTimersByTime(40_000);
+    });
+    // Frozen while behind fullscreen (no 1Hz ticks).
+    expect(Number(ringOffset())).toBeCloseTo(90, 1);
+
+    // Snaps straight to 60s elapsed (30% -> dashoffset 70) when revealed.
+    await show(false);
+    expect(Number(ringOffset())).toBeCloseTo(70, 1);
   } finally {
     vi.useRealTimers();
   }

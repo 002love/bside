@@ -12,6 +12,7 @@ import {
 } from '@/components/jam/rim';
 import { StageRecord } from '@/components/settings/StageRecord';
 import { EASE_SMOOTH_OUT, SPRING_SMOOTH } from '@/components/ui/motion';
+import { useIsBehindFullscreen } from '@/hooks/behindFullscreen';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { isAway, syncLabel } from '@/lib/jamApi';
 import { cn } from '@/lib/utils';
@@ -44,7 +45,8 @@ export function SongRecord({
   labelSize: number;
   className?: string;
 }) {
-  const now = useLiveClock(song.is_playing);
+  const isBehindFullscreen = useIsBehindFullscreen();
+  const now = useLiveClock(song.is_playing && !isBehindFullscreen);
   return (
     <StageRecord
       label={<JamLabel coverUrl={song.track?.cover_url} isTurning={song.is_playing} />}

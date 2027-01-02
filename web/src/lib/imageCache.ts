@@ -28,8 +28,8 @@ interface Entry {
   againAt: number;
 }
 
-/** Enough for every friend's current cover plus the player's and avatars. */
-export const IMAGE_CACHE_LIMIT = 96;
+/** Enough for currently playing + next + host + active friends so CrossfadeImage never flashes blank. */
+export const IMAGE_CACHE_LIMIT = 32;
 
 /**
  * An `<img>` does not say whether the network was gone or the picture is. So a failed one may be
@@ -97,13 +97,20 @@ function request(
     const finish = () => {
       entry.status = 'ready';
       entry.failures = 0;
+      if (isForPixels && cache.get(url) === entry) {
+        cache.delete(url);
+      }
       resolve(img);
     };
     img.onload = () => {
+      img.onload = null;
+      img.onerror = null;
       if (isForPixels || entry.status === 'ready') finish();
       else void decodeImage(img).then(finish);
     };
     img.onerror = () => {
+      img.onload = null;
+      img.onerror = null;
       entry.status = 'error';
       entry.againAt = Date.now() + AGAIN_AFTER_MS * 2 ** Math.min(entry.failures, MOST_DOUBLINGS);
       entry.failures += 1;
@@ -143,7 +150,8 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
 
 /**
  * Loads `url` with `crossOrigin = "anonymous"` for canvas pixel reads (color/glow
- * extraction), sharing the in-flight/completed promise across callers in a bounded LRU.
+ * extraction), sharing in-flight requests and error backoff across callers, and
+ * releasing the entry immediately once loaded so decoded bitmaps aren't pinned.
  */
 export function loadCorsImage(url: string): Promise<HTMLImageElement> {
   return load(corsEntries, url, true);
@@ -156,6 +164,15 @@ export function loadCorsImage(url: string): Promise<HTMLImageElement> {
  * a request: the one on the page would keep everything around it alive after it left.
  */
 export function markImageReady(url: string, img: HTMLImageElement): void {
+  if (
+    !url ||
+    url.startsWith('blob:') ||
+    url.startsWith('data:') ||
+    img.src.startsWith('blob:') ||
+    img.src.startsWith('data:')
+  ) {
+    return;
+  }
   const hit = entries.get(url);
   if (hit?.status === 'ready') touch(entries, url, hit);
   else request(entries, url, img.src, { status: 'ready' });

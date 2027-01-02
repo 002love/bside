@@ -3,6 +3,7 @@ import { ListenAlongButton, PlayableCover } from '@/components/PlaybackActions';
 import { trackProgress } from '@/components/friend/friendStats';
 import { AvatarPicture } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
+import { useIsBehindFullscreen } from '@/hooks/behindFullscreen';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn } from '@/lib/utils';
@@ -42,7 +43,8 @@ const LiveProgressRing = memo(function LiveProgressRing({
   accent: string;
   now?: number;
 }) {
-  const liveNow = useLiveClock(explicitNow === undefined);
+  const isBehindFullscreen = useIsBehindFullscreen();
+  const liveNow = useLiveClock(explicitNow === undefined && !isBehindFullscreen);
   const played =
     trackProgress(timestampMs, durationMs ?? null, explicitNow ?? liveNow)?.percent ?? 100;
 

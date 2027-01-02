@@ -130,8 +130,8 @@ export function VirtualGrid<T>({
     [items, getKey, focusedKey],
   );
 
-  // A few are enough to measure. If that says nothing, all are there.
-  let runs: Run[] = [[0, isLong && !measured ? allUpTo : items.length]];
+  // A few are enough to measure. While hidden (0x0), stay bounded until the container is visible.
+  let runs: Run[] = [[0, isLong && (!measured || measured === NO_SIZE) ? allUpTo : items.length]];
   if (grid) {
     const row = Math.floor(focused / grid.columns);
     // With the rows next to it, as Tab goes there.

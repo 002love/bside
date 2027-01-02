@@ -1,7 +1,7 @@
 import { CHORD_COUNT, NOTE_COUNT, type MoodFrame, type NoteLight, type NotesFrom } from '@/lib/mood';
 
 /** The size of `.mood-lamp`, before its transform. */
-const LAMP_PX = 256;
+const LAMP_PX = 64;
 /** Below this a lamp is off, and costs nothing. */
 const MIN_LIGHT = 0.004;
 
@@ -135,6 +135,21 @@ export function lampsOf(frame: MoodFrame, room: Room): Lamp[] {
   return lampsOfInto(frame, room, createLampBuffer());
 }
 
+const lastOpacity = new WeakMap<HTMLElement, string>();
+const lastTransform = new WeakMap<HTMLElement, string>();
+
+function setOpacity(el: HTMLElement, value: string): void {
+  if (lastOpacity.get(el) === value) return;
+  lastOpacity.set(el, value);
+  el.style.opacity = value;
+}
+
+function setTransform(el: HTMLElement, value: string): void {
+  if (lastTransform.get(el) === value) return;
+  lastTransform.set(el, value);
+  el.style.transform = value;
+}
+
 /** Applies precomputed lamps to DOM elements, only by transform and opacity. */
 export function drawLampsFrom(
   children: readonly HTMLElement[],
@@ -144,27 +159,19 @@ export function drawLampsFrom(
 ): void {
   if (room.width === 0 || room.height === 0) return;
   for (let index = 0; index < children.length; index++) {
-    const { style } = children[index];
+    const child = children[index];
     const lamp = lamps[index];
     const light = (lamp?.light ?? 0) * hold;
     if (!lamp || light < MIN_LIGHT) {
-      if (style.visibility !== 'hidden') {
-        style.visibility = 'hidden';
-        style.opacity = '0';
-        style.willChange = 'auto';
-      }
+      setOpacity(child, '0');
       continue;
-    }
-    if (style.visibility !== 'visible') {
-      style.visibility = 'visible';
-      style.willChange = 'transform, opacity';
     }
     const x = (lamp.x * room.width).toFixed(1);
     const y = (lamp.y * room.height).toFixed(1);
     const wide = ((lamp.width * room.width) / LAMP_PX).toFixed(3);
     const high = ((lamp.height * room.height) / LAMP_PX).toFixed(3);
-    style.opacity = light.toFixed(3);
-    style.transform = `translate3d(${x}px, ${y}px, 0) scale(${wide}, ${high})`;
+    setOpacity(child, light.toFixed(3));
+    setTransform(child, `translate3d(${x}px, ${y}px, 0) scale(${wide}, ${high})`);
   }
 }
 

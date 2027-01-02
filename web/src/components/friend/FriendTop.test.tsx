@@ -6,6 +6,7 @@ import { FriendTop } from '@/components/friend/FriendTop';
 import type { FriendPerson, HeroTrack } from '@/components/friend/people';
 import { LibraryProvider } from '@/components/library/LibraryNav';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { BehindFullscreenProvider } from '@/hooks/behindFullscreen';
 import { fallbackPaletteForSeed } from '@/lib/extractColor';
 import type { StoredProfile } from '@/types/api';
 
@@ -174,5 +175,40 @@ describe('FriendTop', () => {
     expect(pause.className).toContain('opacity-0');
     await press('Pause Video Games');
     expect(player.togglePlay).toHaveBeenCalled();
+  });
+
+  it('pauses live elapsed-time ticks while behind fullscreen', async () => {
+    const renderWith = (behind: boolean) =>
+      act(async () =>
+        root.render(
+          <BehindFullscreenProvider value={behind}>
+            <LibraryProvider
+              nav={{ selfUri: 'spotify:user:me', refreshTick: 0, open: openPage, showRebuilt: vi.fn() }}
+              people={{ liveFriends: [], friends: [], avatarMap: {} }}
+            >
+              <TooltipProvider>
+                <FriendTop
+                  person={person(null, null)}
+                  track={TRACK}
+                  palette={fallbackPaletteForSeed('maya')}
+                  onOpenConnections={vi.fn()}
+                  onOpenFriend={vi.fn()}
+                  onSelectPlaylist={vi.fn()}
+                />
+              </TooltipProvider>
+            </LibraryProvider>
+          </BehindFullscreenProvider>,
+        ),
+      );
+
+    await renderWith(true);
+    expect(box.textContent).toContain('00:50 / 03:20');
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(box.textContent).toContain('00:50 / 03:20');
+
+    await renderWith(false);
+    expect(box.textContent).toContain('01:00 / 03:20');
   });
 });
