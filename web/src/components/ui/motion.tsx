@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 import type { AccentPalette } from '@/lib/extractColor';
 
@@ -44,26 +43,6 @@ export interface PageTransitionProps {
 /** Lightweight page stage wrapper (avoids full-page transforms/layer promotion on tab switches). */
 export function PageTransition({ children, className }: PageTransitionProps) {
   return <div className={className}>{children}</div>;
-}
-
-export interface StaggerItemProps {
-  children: ReactNode;
-  index?: number;
-  className?: string;
-}
-
-export function StaggerItem({ children, index = 0, className }: StaggerItemProps) {
-  const delay = Math.min(index * MOTION_DURATION.stagger, 0.28);
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, delay, ease: EASE_SMOOTH_OUT }}
-      className={className}
-    >
-      {children}
-    </motion.div>
-  );
 }
 
 export interface AmbientArtGlowProps {
