@@ -32,11 +32,12 @@ let stop: () => void;
 
 const shelf: Shelf = {
   read: async () => ({ owner, answers: [...kept.values()] }),
-  write: async (whose, put, gone) => {
+  write: async (whose, put, gone, previous) => {
     writes += 1;
+    if (owner !== null && owner !== whose) return false;
     owner = whose;
     for (const answer of put) kept.set(answer.url, answer);
-    for (const url of gone) kept.delete(url);
+    for (const url of gone) if (kept.get(url) === previous.get(url)) kept.delete(url);
   },
   clear: async () => {
     owner = null;
@@ -164,6 +165,17 @@ it('drops what nobody has opened for a month, and what is too long', async () =>
   expect(nameOf(ALBUM)).toBeNull();
   await wait();
   expect(kept.size).toBe(0);
+});
+
+it('keeps the newest answers within the total limit and fills room when one goes away', async () => {
+  const urls = Array.from({ length: 11 }, (_, i) => `/api/album?uri=${i}`);
+  for (const url of urls) putResource(url, { name: 'x'.repeat(599_989) });
+  await wait();
+  expect([...kept.keys()]).toEqual(urls.slice(1).reverse());
+  expect([...kept.values()].reduce((sum, row) => sum + row.text.length, 0)).toBe(6_000_000);
+  forgetResource(urls[10]);
+  await wait();
+  expect([...kept.keys()]).toEqual(urls.slice(0, 10).reverse());
 });
 
 it('works without a disk, and with one that has nonsense on it', async () => {

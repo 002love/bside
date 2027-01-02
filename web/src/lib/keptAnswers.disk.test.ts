@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { forgetKept, keepAnswersOf, setShelf } from '@/lib/keptAnswers';
-import { cachedResource, clearResourceCache, putResource } from '@/lib/resourceCache';
+import {
+  cachedResource,
+  clearResourceCache,
+  forgetResource,
+  putResource,
+  touchResources,
+} from '@/lib/resourceCache';
 
 /*
  * What is kept, on a real disk as far as a browser goes: enough of IndexedDB for one store, with
@@ -9,8 +15,10 @@ import { cachedResource, clearResourceCache, putResource } from '@/lib/resourceC
  */
 
 const ROBIN = 'spotify:user:robin';
+const KIKI = 'spotify:user:kiki';
 const ALBUM = '/api/album?uri=a';
 const ARTIST = '/api/artist?uri=a';
+const HISTORY = '/api/history';
 const isThing = (value: unknown): value is { name: string } =>
   typeof value === 'object' && value !== null && 'name' in value;
 const nameOf = (url: string) => cachedResource(url, isThing)?.name ?? null;
@@ -32,6 +40,8 @@ let refusal: Error | null;
 /** The next transactions that come to nothing, e.g. because the browser lost the disk. */
 let failures: number;
 let failure: Error;
+let delay: number;
+let afterAbort: (() => void) | undefined;
 
 class FakeDatabase {
   isClosed = false;
@@ -55,10 +65,14 @@ class FakeDatabase {
     const work: (() => void)[] = [];
     const ask = <T>(answer: () => T) => {
       const request = new FakeRequest<T>();
-      work.push(() => (request.result = answer()));
+      work.push(() => {
+        request.result = answer();
+        request.onsuccess?.();
+      });
       return request;
     };
     const store = {
+      get: (key: string) => ask(() => rows!.get(key)),
       put: (value: unknown, key: string) => ask(() => rows!.set(key, value)),
       delete: (key: string) => ask(() => rows!.delete(key)),
       clear: () => ask(() => rows!.clear()),
@@ -70,11 +84,13 @@ class FakeDatabase {
         failures -= 1;
         own.error = failure;
         own.onabort?.();
+        afterAbort?.();
         return;
       }
       for (const step of work) step();
       own.oncomplete?.();
-    });
+    }, delay);
+    delay = 0;
     return own;
   }
 }
@@ -108,6 +124,19 @@ let stop: () => void;
 const wait = (ms = 2_000) => vi.advanceTimersByTimeAsync(ms);
 const textOf = (url: string) => (rows?.get(url) as { text: string } | undefined)?.text ?? null;
 
+async function restart(account = ROBIN) {
+  stop();
+  clearResourceCache();
+  setShelf(null);
+  stop = keepAnswersOf(account);
+  await wait(10);
+}
+
+function saveOutside(account: string, url: string, name: string) {
+  rows!.set('owner', `${account}  ${__APP_VERSION__}`);
+  rows!.set(url, { text: JSON.stringify({ name }), at: Date.now() });
+}
+
 beforeEach(async () => {
   vi.useFakeTimers();
   rows = null;
@@ -116,6 +145,8 @@ beforeEach(async () => {
   refusal = null;
   failures = 0;
   failure = new Error('connection lost');
+  delay = 0;
+  afterAbort = undefined;
   vi.stubGlobal('indexedDB', { open });
   setShelf(null);
   stop = keepAnswersOf(ROBIN);
@@ -137,11 +168,7 @@ it('opens the disk once for many writes, and has everything after a restart', as
   }
   expect(opened).toBe(1);
 
-  stop();
-  clearResourceCache();
-  setShelf(null);
-  stop = keepAnswersOf(ROBIN);
-  await wait(10);
+  await restart();
   expect(nameOf(ALBUM)).toBe('three');
 });
 
@@ -180,21 +207,143 @@ it('never repeats a write that was lost halfway, as another window may have dele
   expect(rows!.size).toBe(0);
   expect(connections).toHaveLength(0);
 
-  // What is open by then goes to the disk with the next change of anything.
+  touchResources('/api/dj');
+  await wait();
+  expect(opened).toBe(1);
+  expect(rows!.size).toBe(0);
   putResource(ARTIST, { name: 'two' });
   await wait();
-  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'one' }));
+  expect(textOf(ALBUM)).toBeNull();
   expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'two' }));
   expect(opened).toBe(2);
+
+  putResource(ALBUM, { name: 'changed' });
+  await wait();
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'changed' }));
+});
+
+it('cannot claim another account’s history after a lost write, even with new data', async () => {
+  failures = 1;
+  putResource(ALBUM, { name: 'lost' });
+  await wait();
+  rows!.clear();
+  saveOutside(KIKI, HISTORY, 'private');
+  touchResources('/api/dj');
+  await wait();
+  expect(textOf(ALBUM)).toBeNull();
+  putResource(ALBUM, { name: 'changed' });
+  await wait();
+  expect(textOf(ALBUM)).toBeNull();
+  expect(rows!.get('owner')).toBe(`${KIKI}  ${__APP_VERSION__}`);
+  expect(textOf(HISTORY)).toBe(JSON.stringify({ name: 'private' }));
+  await restart();
+  expect(nameOf(HISTORY)).toBeNull();
+});
+
+it('does not replace or forget a newer answer saved by another window', async () => {
+  putResource(ALBUM, { name: 'original' });
+  await wait();
+  failures = 1;
+  putResource(ALBUM, { name: 'lost' });
+  await wait();
+  saveOutside(ROBIN, ALBUM, 'newer');
+  touchResources('/api/dj');
+  await wait();
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'newer' }));
+  forgetResource(ALBUM);
+  await wait();
+  await restart();
+  expect(nameOf(ALBUM)).toBe('newer');
+});
+
+it.each([ROBIN, KIKI])('forgets a queued answer for %s after the first write aborts', async (account) => {
+  failures = 1;
+  delay = 5_000;
+  putResource(ALBUM, { name: 'lost' });
+  await wait();
+  if (account !== ROBIN) {
+    stop();
+    clearResourceCache();
+    void forgetKept();
+    stop = keepAnswersOf(account);
+  }
+  putResource(ALBUM, { name: 'queued' });
+  await wait();
+  expect(failures).toBe(1);
+  await wait(5_000);
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'queued' }));
+  expect(rows!.get('owner')).toBe(`${account}  ${__APP_VERSION__}`);
+  forgetResource(ALBUM);
+  await wait();
+  await restart(account);
+  expect(nameOf(ALBUM)).toBeNull();
+});
+
+it('forgets the previous row after its replacement aborts', async () => {
+  putResource(ALBUM, { name: 'original' });
+  await wait();
+  failures = 1;
+  putResource(ALBUM, { name: 'lost' });
+  await wait();
+  forgetResource(ALBUM);
+  await wait();
+  await restart();
+  expect(nameOf(ALBUM)).toBeNull();
+});
+
+it('recovers a lost deletion without repeating the puts from that transaction', async () => {
+  putResource(ALBUM, { name: 'original' });
+  await wait();
+  failures = 1;
+  forgetResource(ALBUM);
+  putResource(ARTIST, { name: 'lost' });
+  await wait();
+  await restart();
+  expect(nameOf(ALBUM)).toBeNull();
+  expect(nameOf(ARTIST)).toBeNull();
+});
+
+it('protects another window’s replacement when recovering a lost deletion', async () => {
+  putResource(ALBUM, { name: 'original' });
+  await wait();
+  failures = 1;
+  afterAbort = () => saveOutside(ROBIN, ALBUM, 'newer');
+  forgetResource(ALBUM);
+  await wait();
+  await restart();
+  expect(nameOf(ALBUM)).toBe('newer');
+});
+
+it('stops after one deletion retry and can finish the removal with a later write', async () => {
+  putResource(ALBUM, { name: 'one' });
+  await wait();
+  failures = 2;
+  forgetResource(ALBUM);
+  await wait(20_000);
+  expect(failures).toBe(0);
+  expect(opened).toBe(2);
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'one' }));
+  touchResources('/api/dj');
+  await wait();
+  expect(opened).toBe(2);
+  putResource(ARTIST, { name: 'two' });
+  await wait();
+  expect(textOf(ALBUM)).toBeNull();
+  expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'two' }));
 });
 
 it('does not write everything again and again when there is no room', async () => {
   failures = 1;
   failure = new DOMException('full', 'QuotaExceededError');
-  putResource(ALBUM, { name: 'one' });
+  const album = { name: 'one', toJSON: vi.fn(() => ({ name: 'one' })) };
+  putResource(ALBUM, album);
   await wait();
+  touchResources('/api/dj');
+  await wait();
+  expect(opened).toBe(1);
   putResource(ARTIST, { name: 'two' });
   await wait();
+  expect(album.toJSON).toHaveBeenCalledTimes(1);
   expect(textOf(ALBUM)).toBeNull();
   expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'two' }));
 });
@@ -227,8 +376,15 @@ it('asks a disk that refuses only when there is something to write', async () =>
   stop = keepAnswersOf(ROBIN);
   await wait(20_000);
   expect(opened).toBe(1);
-  putResource(ALBUM, { name: 'one' });
+  const album = { name: 'one', toJSON: vi.fn(() => ({ name: 'one' })) };
+  putResource(ALBUM, album);
   await wait(20_000);
+  expect(opened).toBe(2);
+  for (let i = 0; i < 3; i++) {
+    touchResources('/api/dj');
+    await wait();
+  }
+  expect(album.toJSON).toHaveBeenCalledTimes(1);
   expect(opened).toBe(2);
   expect(nameOf(ALBUM)).toBe('one');
 });

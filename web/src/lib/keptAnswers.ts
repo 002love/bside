@@ -51,7 +51,13 @@ export interface ShelfAnswer extends KeptAnswer {
 /** Where the answers are kept. Whoever reads them has to look whose they are. */
 export interface Shelf {
   read: () => Promise<{ owner: string | null; answers: ShelfAnswer[] }>;
-  write: (owner: string, put: readonly ShelfAnswer[], gone: readonly string[]) => Promise<void>;
+  /** Remove only matching rows. False if another account owns the store now. */
+  write: (
+    owner: string,
+    put: readonly ShelfAnswer[],
+    gone: readonly string[],
+    previous: ReadonlyMap<string, ShelfAnswer>,
+  ) => Promise<void | false>;
   clear: () => Promise<void>;
 }
 
@@ -150,12 +156,30 @@ const disk: Shelf = {
     });
     return { owner, answers };
   },
-  write: (owner, put, gone) =>
-    onStore('readwrite', (store) => {
-      store.put(owner, OWNER);
-      for (const { url, text, at } of put) store.put({ text, at }, url);
-      for (const url of gone) store.delete(url);
-    }, false),
+  write: async (owner, put, gone, previous) => {
+    let changedOwner = false;
+    await onStore('readwrite', (store) => {
+      // Another window may have signed in since we read. Check and write in the same transaction.
+      const request = store.get(OWNER);
+      request.onsuccess = () => {
+        if (request.result !== undefined && request.result !== owner) {
+          changedOwner = true;
+          return;
+        }
+        if (request.result === undefined && put.length > 0) store.put(owner, OWNER);
+        for (const { url, text, at } of put) store.put({ text, at }, url);
+        for (const url of gone) {
+          const { text, at } = previous.get(url)!;
+          const row = store.get(url);
+          row.onsuccess = () => {
+            // Even the same account may have saved a newer answer in another window.
+            if (row.result?.at === at && row.result?.text === text) store.delete(url);
+          };
+        }
+      };
+    }, false);
+    if (changedOwner) return false;
+  },
   clear: () => onStore('readwrite', (store) => void store.clear()),
 };
 
@@ -174,12 +198,17 @@ interface Seen {
   /** As {@link knownAnswers} tells answers apart. */
   data: unknown;
   length: number;
-  /** Not if it is too long, or if there was no room for it. */
-  isOnDisk: boolean;
+  fits: boolean;
+  /** Do not offer this version again, even if it falls out of the size limit and back in. */
+  failed?: boolean;
 }
 
-/** What was there with the last write. Nothing that is still the same is made into text again. */
-let written = new Map<string, Seen>();
+/** A failed replacement was seen, but the row to remove is still the previous one. */
+const newSession = () => ({
+  seen: new Map<string, Seen>(),
+  committed: new Map<string, ShelfAnswer>(),
+});
+let session = newSession();
 /** Until what has changed is written. */
 let timer: number | undefined;
 /** One change after the other. */
@@ -221,54 +250,71 @@ export function restoreKept(account: string): void {
     .filter(({ url, at }) => at > oldest && canKeep(url))
     .sort((a, b) => a.at - b.at);
   // Also those that are too old: they are gone from the disk with the next change.
-  written = new Map(
-    answers.map(({ url, text }) => [url, { data: text, length: text.length, isOnDisk: true }]),
-  );
+  session = newSession();
+  for (const answer of answers) {
+    const { url, text } = answer;
+    session.seen.set(url, { data: text, length: text.length, fits: true });
+    session.committed.set(url, answer);
+  }
   restoreAnswers(own);
 }
 
-function writeKnown(account: string): void {
+async function writeKnown(
+  own: typeof session,
+  owner: string,
+  answers: ReturnType<typeof knownAnswers>,
+): Promise<void> {
   const put: ShelfAnswer[] = [];
   const next = new Map<string, Seen>();
   let room = MOST;
-  for (const { url, data, text } of knownAnswers()) {
+  for (const { url, data, text } of answers) {
     if (!canKeep(url)) continue;
-    const last = written.get(url);
+    const last = own.seen.get(url);
     const same = last?.data === data ? last : null;
     const words = same ? '' : text();
     const { length } = same ?? words;
-    const isOnDisk = length <= LONGEST && length <= room;
-    next.set(url, { data, length, isOnDisk });
-    if (!isOnDisk) continue;
+    const fits = length <= LONGEST && length <= room;
+    next.set(url, { data, length, fits, failed: same?.failed });
+    if (!fits) continue;
     room -= length;
-    if (!same?.isOnDisk) put.push({ url, text: words || text(), at: Date.now() });
+    if (!same?.fits && !same?.failed) put.push({ url, text: words || text(), at: Date.now() });
   }
-  const wasOnDisk = [...written.keys()].filter((url) => written.get(url)!.isOnDisk);
-  const gone = wasOnDisk.filter((url) => !next.get(url)?.isOnDisk);
-  written = next;
-  if (put.length === 0 && gone.length === 0) return;
-  void inTurn(async () => {
-    try {
-      await shelf.write(ownerOf(account), put, gone);
-    } catch (err) {
-      // Whatever of it is still open goes with the next change, unless there is no room for it.
-      if (err instanceof DOMException && err.name === 'QuotaExceededError') return;
-      for (const { url } of put) {
-        const seen = written.get(url);
-        if (seen) written.set(url, { ...seen, isOnDisk: false });
-      }
-    }
+  // Only a real change can trigger another attempt to remove rows left by a failed deletion.
+  const removed = [...own.seen].some(([url, last]) => last.fits && !next.get(url)?.fits);
+  own.seen = next;
+  if (!removed && put.length === 0) return;
+
+  const { committed } = own;
+  const gone = [...committed.keys()].filter((url) => {
+    const seen = next.get(url);
+    return !seen?.fits || seen.failed;
   });
+  if (put.length === 0 && gone.length === 0) return;
+  try {
+    if ((await shelf.write(owner, put, gone, committed)) === false) {
+      for (const { url } of put) next.get(url)!.failed = true;
+      return;
+    }
+    for (const answer of put) committed.set(answer.url, answer);
+  } catch {
+    // Never replay puts. Give just the conditional removals one more try.
+    for (const { url } of put) next.get(url)!.failed = true;
+    if (!gone.length || (await shelf.write(owner, [], gone, committed)) === false) return;
+  }
+  for (const url of gone) committed.delete(url);
 }
 
 /** Keeps what `account` has open from now on, until the returned function is called. */
 export function keepAnswersOf(account: string): () => void {
   if (!isOnThisComputer()) return () => undefined;
+  const owner = ownerOf(account);
   let isOver = false;
   const write = () => {
     window.clearTimeout(timer);
     timer = undefined;
-    writeKnown(account);
+    const own = session;
+    const answers = knownAnswers();
+    void inTurn(() => writeKnown(own, owner, answers));
   };
   const writeSoon = () => {
     timer ??= window.setTimeout(write, WRITE_AFTER_MS);
@@ -299,7 +345,7 @@ export function forgetKept(): Promise<void> {
   window.clearTimeout(timer);
   timer = undefined;
   found = null;
-  written = new Map();
+  session = newSession();
   reading = Promise.resolve();
   if (!isOnThisComputer()) return Promise.resolve();
   return inTurn(() => shelf.clear());
@@ -310,6 +356,6 @@ export function setShelf(other: Shelf | null): void {
   shelf = other ?? disk;
   reading = null;
   found = null;
-  written = new Map();
+  session = newSession();
   if (connection) dropConnection(connection);
 }
