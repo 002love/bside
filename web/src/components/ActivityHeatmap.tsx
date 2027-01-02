@@ -69,13 +69,22 @@ function cellAttributes(plays: number, first: boolean, date?: string, hour?: num
 }
 
 // The children retain their element identity while only the floating readout updates.
-function HeatmapTooltip({ children, rowStep }: { children: ReactNode; rowStep: number }) {
+function HeatmapTooltip({
+  children,
+  rowStep,
+  stats,
+}: {
+  children: ReactNode;
+  rowStep: number;
+  stats: StatsSummary;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<{
     cell: HTMLElement;
     left: number;
     top: number;
     above: boolean;
+    stats: StatsSummary;
   } | null>(null);
 
   function show(target: EventTarget) {
@@ -89,15 +98,20 @@ function HeatmapTooltip({ children, rowStep }: { children: ReactNode; rowStep: n
       left: Math.max(8, Math.min(window.innerWidth - 248, rect.left + rect.width / 2 - 120)),
       top: above ? rect.top - 8 : rect.bottom + 8,
       above,
+      stats,
     });
   }
 
   // A date can roll out of range while hovered. React may reuse its div as a spacer.
   useLayoutEffect(() => {
-    if (active && (!root.current?.contains(active.cell) || !active.cell.hasAttribute('data-plays'))) {
+    if (
+      active &&
+      active.stats !== stats &&
+      (!root.current?.contains(active.cell) || !active.cell.hasAttribute('data-plays'))
+    ) {
       setActive(null);
     }
-  }, [active, children]);
+  }, [active, stats]);
   const visible = active !== null;
   useEffect(() => {
     if (!visible) return;
@@ -1019,7 +1033,7 @@ export const ActivityHeatmap = memo(function ActivityHeatmap({ stats, days }: Ac
     : days === 90 ? NinetyDayHeatmap
     : AllTimeHeatmap;
   return (
-    <HeatmapTooltip key={days ?? 'all'} rowStep={days === 7 ? HOURS.length : 1}>
+    <HeatmapTooltip key={days ?? 'all'} rowStep={days === 7 ? HOURS.length : 1} stats={stats}>
       <Heatmap stats={stats} />
     </HeatmapTooltip>
   );

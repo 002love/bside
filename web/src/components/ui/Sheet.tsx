@@ -22,6 +22,7 @@ const FAST_PX_PER_S = 600;
 export function Sheet({
   open,
   onClose,
+  onExitComplete,
   title,
   header,
   isTall = false,
@@ -29,6 +30,7 @@ export function Sheet({
 }: {
   open: boolean;
   onClose: () => void;
+  onExitComplete?: () => void;
   /** What it is, for screen readers. */
   title: string;
   /** Stays at the top and can be pulled as well, e.g. the song it is about. */
@@ -48,7 +50,7 @@ export function Sheet({
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
-      <AnimatePresence>
+      <AnimatePresence onExitComplete={onExitComplete}>
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay forceMount asChild>

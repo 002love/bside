@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FriendConnections } from '@/components/friend/FriendConnections';
 import { FriendListening, RecentPlays, TopTracks } from '@/components/friend/FriendListening';
 import { FriendPlaylists, PublicPlaylists } from '@/components/friend/FriendPlaylists';
@@ -114,11 +114,26 @@ export function FriendPage({
     onTabChange(next);
   };
 
+  const scrollRafRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    },
+    [],
+  );
+
   const handleOpenConnections = useCallback(
     (subTab: SocialSubTab) => {
       setRequestedSubTab((prev) => ({ tab: subTab, seq: (prev?.seq ?? 0) + 1 }));
       onTabChange('connections');
-      window.requestAnimationFrame(() => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
         const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         tabBarRef.current?.scrollIntoView({
           behavior: reduceMotion ? 'auto' : 'smooth',

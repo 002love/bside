@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -8,6 +9,7 @@ import {
 import { ThingContextMenu, type Thing } from '@/components/library/useThingEntries';
 import { ContextMenu, type ContextMenuEntry } from '@/components/ui/ContextMenu';
 import type { SheetSubject } from '@/components/ui/MenuSheet';
+import { MOTION_DURATION } from '@/components/ui/motion';
 import { useIsPhone } from '@/hooks/useIsPhone';
 
 /** The entries of a menu, or a thing, which has the same ones everywhere. */
@@ -49,15 +51,37 @@ export const isMenuKey = (event: Pick<KeyboardEvent, 'key' | 'shiftKey'>): boole
 
 const isNothing = (content: MenuContent) => Array.isArray(content) && content.length === 0;
 
+const EXIT_FALLBACK_MS = Math.ceil(MOTION_DURATION.sheetExit * 1000) + 150;
+
+interface EntryMenuState {
+  isOpen: boolean;
+  opened: OpenedMenu | null;
+}
+
 /** One menu for many playlists, folders, albums and artists. */
 export function useEntryMenu(): EntryMenu {
-  const [opened, setOpened] = useState<OpenedMenu | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
-  const close = useCallback(() => setIsOpen(false), []);
-  const open = useCallback((menu: OpenedMenu) => {
-    setOpened(menu);
-    setIsOpen(true);
+  const isPhone = useIsPhone();
+  const [state, setState] = useState<EntryMenuState>({ isOpen: false, opened: null });
+  const close = useCallback(() => {
+    setState((prev) => {
+      if (!prev.isOpen) return prev;
+      const keepForExit = isPhone || Array.isArray(prev.opened?.content);
+      return { isOpen: false, opened: keepForExit ? prev.opened : null };
+    });
+  }, [isPhone]);
+  const clearOpened = useCallback(() => {
+    setState((prev) => (prev.isOpen || !prev.opened ? prev : { isOpen: false, opened: null }));
   }, []);
+  const open = useCallback((menu: OpenedMenu) => {
+    setState({ isOpen: true, opened: menu });
+  }, []);
+
+  useEffect(() => {
+    if (state.isOpen || !state.opened) return;
+    const timer = window.setTimeout(clearOpened, EXIT_FALLBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [state.isOpen, state.opened, clearOpened]);
+
   const openAt = useCallback<EntryMenu['openAt']>((place, content, subject) => {
     if (isNothing(content)) return;
     if ('preventDefault' in place) place.preventDefault();
@@ -82,17 +106,23 @@ export function useEntryMenu(): EntryMenu {
     }),
     [openAt, openNextTo],
   );
-  const isPhone = useIsPhone();
   let menu: ReactNode = null;
-  if (opened) {
-    const { x, y, content, subject, isFromKeyboard } = opened;
-    const place = { open: isOpen, x, y, onClose: close, takesFocus: isFromKeyboard };
+  if (state.opened) {
+    const { x, y, content, subject, isFromKeyboard } = state.opened;
+    const place = {
+      open: state.isOpen,
+      x,
+      y,
+      onClose: close,
+      onExitComplete: clearOpened,
+      takesFocus: isFromKeyboard,
+    };
     if (Array.isArray(content)) {
       // The last ones stay until the menu is out of sight.
       menu = <ContextMenu {...place} items={content} subject={subject} />;
-    } else if (isOpen || isPhone) {
+    } else if (state.isOpen || isPhone) {
       menu = <ThingContextMenu {...place} thing={content} />;
     }
   }
-  return { openAt, openNextTo, menuOf, isOpen, menu };
+  return { openAt, openNextTo, menuOf, isOpen: state.isOpen, menu };
 }

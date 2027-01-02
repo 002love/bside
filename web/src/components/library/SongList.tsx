@@ -178,6 +178,15 @@ const ROW_HEIGHT = { playlist: 56, blend: 56, radio: 56, album: 56, short: 58 } 
   number
 >;
 
+const addedAtFormat = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+});
+
 /** Lets go of rows that only flew past, so that scrolling far loads just the place one stops at. */
 const SETTLE_MS = 90;
 
@@ -601,7 +610,7 @@ const SongRow = memo(function SongRow({
       <span className="flex min-w-0 items-center gap-3">
         {kind !== 'album' && (
           <span className="relative shrink-0">
-            <ThingArt kind="album" imageUrl={song.cover_url} className="h-10 w-10" />
+            <ThingArt kind="album" imageUrl={song.cover_url} isSmall isStill className="h-10 w-10" />
             {canPlay && (
               <span className={cn('absolute inset-0', COVER_SIGN[kind])}>
                 {isCurrent && (
@@ -693,7 +702,7 @@ const SongRow = memo(function SongRow({
       {kind === 'playlist' && (
         <span className={cn('min-w-0 text-[13px] text-[var(--ink-secondary)]', ADDED[tuning])}>
           {song.added_at_ms !== null && (
-            <span className="block truncate" title={new Date(song.added_at_ms).toLocaleString()}>
+            <span className="block truncate" title={addedAtFormat.format(song.added_at_ms)}>
               {addedAgo(song.added_at_ms, now)}
             </span>
           )}

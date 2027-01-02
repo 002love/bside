@@ -63,6 +63,7 @@ export function ProfileArtists({
                   name={name}
                   imageUrl={image}
                   size="2xl"
+                  disableCrossfade
                   className="aspect-square h-auto w-full"
                 />
                 <span className="mt-2 block truncate text-[14px] font-medium text-white">

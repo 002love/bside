@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type Key, type RefObject } from 'react';
 
 /** Rows this far above and below the viewport are rendered too, so fast scrolling shows no gaps. */
 const OVERSCAN_PX = 280;
@@ -81,17 +81,26 @@ export function useVirtualWindow(
   listRef: RefObject<HTMLElement | null>,
   layout: RowLayout,
   overscanPx = OVERSCAN_PX,
+  resetKey?: Key,
 ): VirtualWindow {
   const count = Array.isArray(layout) ? layout.length - 1 : layout.count;
   const hasRows = count > 0;
-  const [range, setRange] = useState(() => visibleRange(layout, 0, viewportHeight(), overscanPx));
-  const latest = useRef({ layout, overscanPx });
+  const [state, setState] = useState(() => ({
+    key: resetKey,
+    range: visibleRange(layout, 0, viewportHeight(), overscanPx),
+  }));
+  let range = state.range;
+  if (state.key !== resetKey) {
+    range = visibleRange(layout, 0, viewportHeight(), overscanPx);
+    setState({ key: resetKey, range });
+  }
+  const latest = useRef({ layout, overscanPx, resetKey });
   const schedule = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
-    latest.current = { layout, overscanPx };
+    latest.current = { layout, overscanPx, resetKey };
     schedule.current?.();
-  }, [layout, overscanPx]);
+  }, [layout, overscanPx, resetKey]);
 
   useLayoutEffect(() => {
     const listEl = listRef.current;
@@ -119,11 +128,15 @@ export function useVirtualWindow(
     const measure = () => {
       rafId = null;
       if (metricsDirty) refreshMetrics();
-      const { layout, overscanPx } = latest.current;
+      const { layout, overscanPx, resetKey } = latest.current;
       const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
       const top = scrollTop - cachedOffsetTop;
       const next = visibleRange(layout, top, cachedViewportHeight, overscanPx);
-      setRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+      setState((prev) =>
+        prev.key === resetKey && prev.range.start === next.start && prev.range.end === next.end
+          ? prev
+          : { key: resetKey, range: next },
+      );
     };
 
     const scheduleMeasure = () => {

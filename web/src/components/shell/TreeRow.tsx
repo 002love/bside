@@ -174,6 +174,7 @@ function RowArt({
       kind={row.kind}
       imageUrl={row.imageUrl}
       isSmall
+      isStill
       speaking={row.kind === 'dj' && isSpeaking}
       className={className}
     />

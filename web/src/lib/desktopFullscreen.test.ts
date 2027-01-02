@@ -65,4 +65,27 @@ describe('fullscreen in the desktop app on macOS', () => {
     expect(seen).toEqual([false, false]);
     window.removeEventListener('keydown', onKey);
   });
+
+  it('does not remove or re-add keydown listeners on non-Escape keys or outside fullscreen', async () => {
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    pressEscape();
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    await root.requestFullscreen();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true }));
+    expect(addSpy).not.toHaveBeenCalled();
+    expect(removeSpy).not.toHaveBeenCalled();
+
+    // Only Escape while in fullscreen refreshes the bubble-phase guard.
+    expect(pressEscape().defaultPrevented).toBe(true);
+    expect(addSpy).toHaveBeenCalledTimes(1);
+
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  });
 });

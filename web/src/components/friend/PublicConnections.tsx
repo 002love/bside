@@ -41,7 +41,7 @@ export function PublicConnections({ uri, initial }: { uri: string; initial: List
             <li key={uri} className="min-w-0">
               <PageLink uri={uri} onOpen={open} known={{ name, imageUrl: image_url }}>
                 <span className="flex items-center gap-3">
-                  <UserAvatar name={name} imageUrl={image_url} size="lg" />
+                  <UserAvatar name={name} imageUrl={image_url} size="lg" disableCrossfade />
                   <span className="truncate">{name}</span>
                 </span>
               </PageLink>

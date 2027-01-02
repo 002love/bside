@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { isTypingTarget } from '@/lib/nowPlaying';
 import { whatIsOnTop } from '@/lib/onTop';
 
@@ -14,9 +14,9 @@ const PRESSED_BY_SPACE = 'button, a, summary, select, [role="button"], [role="sl
  */
 export function useSpaceKey(onSpace: () => void, isOn: boolean): void {
   const act = useRef(onSpace);
-  useEffect(() => {
+  useLayoutEffect(() => {
     act.current = onSpace;
-  });
+  }, [onSpace]);
 
   useEffect(() => {
     if (!isOn) return;

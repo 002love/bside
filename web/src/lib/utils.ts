@@ -38,6 +38,8 @@ export function formatMinutesTotal(ms: number | null | undefined): string {
   return `${totalMinutes.toLocaleString()} min`;
 }
 
+const localDateFormat = new Intl.DateTimeFormat();
+
 export function formatRelativeTime(ms: number | null | undefined): string {
   if (ms == null || ms <= 0) return 'Never';
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -48,7 +50,7 @@ export function formatRelativeTime(ms: number | null | undefined): string {
   if (diffHr < 24) return `${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 30) return `${diffDay}d ago`;
-  return new Date(ms).toLocaleDateString();
+  return localDateFormat.format(ms);
 }
 
 export function spotifyUriToUrl(uri: string | null | undefined): string | null {

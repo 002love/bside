@@ -33,7 +33,7 @@ import { useOptionalLibraryNav } from '@/components/library/LibraryNav';
 import { radioEntry } from '@/components/library/radioEntry';
 import { ThingArt } from '@/components/library/ThingArt';
 import { MenuSheet, type SheetSubject } from '@/components/ui/MenuSheet';
-import { EASE_SMOOTH_OUT } from '@/components/ui/motion';
+import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { useListenAlongState, usePlayerState } from '@/headless';
 import { useOptionalJamState } from '@/hooks/jamContext';
 import { useIsPhone } from '@/hooks/useIsPhone';
@@ -64,6 +64,7 @@ export interface ContextMenuProps {
   y: number;
   items: ContextMenuEntry[];
   onClose: () => void;
+  onExitComplete?: () => void;
   /** Opened with the keyboard: the first entry takes the focus and gives it back at the end. */
   takesFocus?: boolean;
   /** What it is about, which phones show on top of it. */
@@ -71,13 +72,20 @@ export interface ContextMenuProps {
 }
 
 const VIEWPORT_PADDING = 8;
+const SHEET_EXIT_FALLBACK_MS = Math.ceil(MOTION_DURATION.sheetExit * 1000) + 150;
 
 /** A menu at the pointer. On phones it comes up from the bottom. */
 export function ContextMenu({ subject, ...menu }: ContextMenuProps) {
   if (!useIsPhone()) return <FloatingMenu {...menu} />;
-  const { open, items, onClose } = menu;
+  const { open, items, onClose, onExitComplete } = menu;
   return (
-    <MenuSheet open={open && items.length > 0} items={items} subject={subject} onClose={onClose} />
+    <MenuSheet
+      open={open && items.length > 0}
+      items={items}
+      subject={subject}
+      onClose={onClose}
+      onExitComplete={onExitComplete}
+    />
   );
 }
 
@@ -87,6 +95,7 @@ function FloatingMenu({
   y,
   items,
   onClose,
+  onExitComplete,
   takesFocus = false,
 }: Omit<ContextMenuProps, 'subject'>) {
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -181,7 +190,7 @@ function FloatingMenu({
   if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <AnimatePresence>
+    <AnimatePresence onExitComplete={onExitComplete}>
       {open && items.length > 0 && (
         <motion.div
           ref={menuRef}
@@ -298,6 +307,7 @@ export interface TrackContextMenuProps {
   y: number;
   target: TrackContextMenuTarget | null;
   onClose: () => void;
+  onExitComplete?: () => void;
   takesFocus?: boolean;
 }
 
@@ -309,6 +319,7 @@ export function TrackContextMenu({
   y,
   target,
   onClose,
+  onExitComplete,
   takesFocus,
 }: TrackContextMenuProps) {
   const openPage = useOptionalLibraryNav()?.open;
@@ -556,6 +567,7 @@ export function TrackContextMenu({
       y={y}
       items={items}
       onClose={onClose}
+      onExitComplete={onExitComplete}
       takesFocus={takesFocus}
       subject={
         trackName
@@ -581,6 +593,7 @@ interface TrackMenuState {
 }
 
 export function useTrackContextMenu() {
+  const isPhone = useIsPhone();
   const [state, setState] = useState<TrackMenuState>({
     open: false,
     x: 0,
@@ -590,8 +603,20 @@ export function useTrackContextMenu() {
   });
 
   const closeMenu = useCallback(() => {
-    setState((prev) => (prev.open ? { ...prev, open: false } : prev));
+    setState((prev) =>
+      prev.open ? { ...prev, open: false, target: isPhone ? prev.target : null } : prev,
+    );
+  }, [isPhone]);
+
+  const clearTarget = useCallback(() => {
+    setState((prev) => (prev.open || !prev.target ? prev : { ...prev, target: null }));
   }, []);
+
+  useEffect(() => {
+    if (state.open || !state.target || !isPhone) return;
+    const timer = window.setTimeout(clearTarget, SHEET_EXIT_FALLBACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [state.open, state.target, isPhone, clearTarget]);
 
   const openTrackMenu = useCallback(
     (event: ReactMouseEvent, target: TrackContextMenuTarget) => {
@@ -612,7 +637,6 @@ export function useTrackContextMenu() {
   );
 
   // From the bottom it needs a moment to go out of sight.
-  const isPhone = useIsPhone();
   const contextMenu =
     state.target && (state.open || isPhone) ? (
       <TrackContextMenu
@@ -621,6 +645,7 @@ export function useTrackContextMenu() {
         y={state.y}
         target={state.target}
         onClose={closeMenu}
+        onExitComplete={clearTarget}
         takesFocus={state.isFromKeyboard}
       />
     ) : null;

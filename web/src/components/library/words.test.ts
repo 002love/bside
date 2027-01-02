@@ -84,5 +84,9 @@ describe('words of the library', () => {
     expect(nameWidth('Donaudampfschifffahrt und mehr')).toBeGreaterThanOrEqual(
       nameWidth('Donaudampfschifffahrt') * 0.99,
     );
+    // Repeated calls and bounded cache eviction return identical widths.
+    const first = nameWidth('Discovery');
+    for (let i = 0; i < 600; i += 1) nameWidth(`Playlist #${i}`);
+    expect(nameWidth('Discovery')).toBe(first);
   });
 });

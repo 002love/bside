@@ -198,6 +198,7 @@ export function SearchPeople({ people }: { people: readonly FriendMatch[] }) {
               size="lg"
               isLive={live?.playing}
               ringColor={live?.playing ? 'var(--accent-ember)' : undefined}
+              disableCrossfade
             />
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-2">

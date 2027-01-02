@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { CoverArt } from '@/components/CoverArt';
@@ -31,9 +31,7 @@ export interface PartyPresentProps {
 export function PartyPresent(props: PartyPresentProps) {
   if (typeof document === 'undefined') return null;
   return createPortal(
-    <MotionConfig reducedMotion="user">
-      <AnimatePresence>{props.open && <PresentSurface {...props} />}</AnimatePresence>
-    </MotionConfig>,
+    <AnimatePresence>{props.open && <PresentSurface {...props} />}</AnimatePresence>,
     document.body,
   );
 }

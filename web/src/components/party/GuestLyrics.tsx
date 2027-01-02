@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ALargeSmall, ChevronDown } from 'lucide-react';
-import { MotionConfig } from 'motion/react';
 import { CoverArt } from '@/components/CoverArt';
 import { LyricsView } from '@/components/LyricsView';
 import { LyricsIcon } from '@/components/playerIcons';
@@ -104,15 +103,13 @@ export function GuestLyrics({
                 {awayReason ?? 'Waiting for the next song…'}
               </p>
             ) : (
-              <MotionConfig reducedMotion="user">
-                <SongWords
-                  key={`${track.uri}-${attempt}`}
-                  api={api}
-                  uri={track.uri}
-                  player={player}
-                  onRetry={() => setAttempt((n) => n + 1)}
-                />
-              </MotionConfig>
+              <SongWords
+                key={`${track.uri}-${attempt}`}
+                api={api}
+                uri={track.uri}
+                player={player}
+                onRetry={() => setAttempt((n) => n + 1)}
+              />
             )}
           </div>
           {control.problem && (

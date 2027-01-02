@@ -163,7 +163,7 @@ function ClosestMatches({
             onClick={() => target && onOpenTaste(target)}
             className="-mx-2.5 flex min-w-0 cursor-pointer items-center gap-3 rounded-[9px] px-2.5 py-2 text-left enabled:hover:bg-white/[0.06] disabled:cursor-default"
           >
-            <UserAvatar name={name} imageUrl={lookupAvatar(avatarMap, target, name)} size="lg" />
+            <UserAvatar name={name} imageUrl={lookupAvatar(avatarMap, target, name)} size="lg" disableCrossfade />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[15px] font-medium text-white">{name}</span>
               <span className="block truncate text-[13px] text-[var(--ink-secondary)]">
