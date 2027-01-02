@@ -1,10 +1,10 @@
 import { memo, type ReactNode } from 'react';
 import { Maximize2, PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
-import { RollingNumber } from '@/components/RollingNumber';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { NewButton } from '@/components/library/edit/FolderNew';
 import { LibraryTree } from '@/components/shell/LibraryTree';
+import { LiveCount } from '@/components/shell/LiveCount';
 import { useRunning, type Running, type RunningParty } from '@/components/shell/running';
 import { DESKTOP_SECTIONS, type SectionKey } from '@/components/shell/sections';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -155,7 +155,7 @@ export const Sidebar = memo(function Sidebar({
           >
             {section.key === 'friends' && liveCount > 0 && (
               <span className="font-semibold text-[var(--accent-ember)]">
-                <RollingNumber value={liveCount} />
+                <LiveCount value={liveCount} />
                 <span className="sr-only"> playing</span>
               </span>
             )}

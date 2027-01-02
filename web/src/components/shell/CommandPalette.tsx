@@ -18,18 +18,37 @@ import {
   type PaletteActions,
   type PaletteSublist,
 } from './paletteCommands';
+import {
+  PALETTE_BEHIND,
+  PALETTE_BOX,
+  PALETTE_BUTTON as BUTTON,
+  PALETTE_HINT,
+  PALETTE_INPUT,
+  PALETTE_SIGN,
+  PALETTE_TOP,
+} from './paletteLook';
 import { cn } from '@/lib/utils';
 
-const BUTTON =
-  'tactile-press-icon grid size-10 shrink-0 cursor-pointer place-items-center text-[var(--ink-secondary)] hover:text-white';
+export interface CommandPaletteProps extends PaletteActions {
+  onClose: () => void;
+  /** What was typed while this file was on its way. */
+  typedBefore?: string;
+  /** What had the focus when it was opened, and gets it back. */
+  focusBefore?: Element | null;
+}
 
 /** The input keeps focus while the active option follows either the arrow keys or the pointer. */
-export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClose: () => void }) {
+export function CommandPalette({
+  onClose,
+  typedBefore = '',
+  focusBefore,
+  ...actions
+}: CommandPaletteProps) {
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const restore = useRef<HTMLElement | null>(null);
-  const [typed, setTyped] = useState('');
+  const [typed, setTyped] = useState(typedBefore);
   const [sublist, setSublist] = useState<PaletteSublist>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [hurried, setHurried] = useState<string | null>(null);
@@ -108,13 +127,16 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[85] bg-black/55" />
+        <Dialog.Overlay className={PALETTE_BEHIND} />
         <Dialog.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            if (document.activeElement instanceof HTMLElement) restore.current = document.activeElement;
+            const before = focusBefore ?? document.activeElement;
+            if (before instanceof HTMLElement) restore.current = before;
             input.current?.focus();
+            // The next letter goes behind them.
+            input.current?.setSelectionRange(typedBefore.length, typedBefore.length);
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
@@ -123,10 +145,10 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
           onEscapeKeyDown={(event) => {
             if (event.isComposing) event.preventDefault();
           }}
-          className="fixed top-[12dvh] left-1/2 z-[86] flex max-h-[76dvh] w-[min(580px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface-overlay)] text-white shadow-2xl outline-none max-sm:top-[3dvh] short:top-[3dvh] short:max-h-[94dvh]"
+          className={PALETTE_BOX}
         >
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-[var(--hairline)] px-2">
+          <div className={PALETTE_TOP}>
             {sublist ? (
               <button
                 type="button"
@@ -137,7 +159,7 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
                 <ArrowLeft size={18} />
               </button>
             ) : (
-              <Search size={19} className="ml-3 shrink-0 text-[var(--ink-secondary)]" />
+              <Search size={19} className={PALETTE_SIGN} />
             )}
             <input
               ref={input}
@@ -159,7 +181,7 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
                   ? 'Find a device'
                   : sublist === 'sleep'
                     ? 'Pick a preset or type minutes'
-                    : 'Search commands, friends and music'
+                    : PALETTE_HINT
               }
               autoComplete="off"
               autoCorrect="off"
@@ -168,7 +190,7 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
               value={typed}
               onChange={(event) => change(event.target.value)}
               onKeyDown={keyDown}
-              className="h-full min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-[var(--ink-secondary)]"
+              className={PALETTE_INPUT}
             />
             <Dialog.Close className={BUTTON} aria-label="Close command palette">
               <X size={18} />

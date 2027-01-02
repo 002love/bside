@@ -15,6 +15,9 @@ vi.hoisted(() => vi.useFakeTimers());
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// It has a file of its own, and the clock stands still here while that is read.
+await import('./LockScreen');
+
 let container: HTMLDivElement;
 let root: Root;
 /** What the server knows: the password, and whether this browser has the cookie. */
