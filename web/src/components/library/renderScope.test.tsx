@@ -3,8 +3,10 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider, type LibraryPeople } from '@/components/library/LibraryNav';
+import { LibraryPage } from '@/components/library/LibraryPage';
 import { SongList } from '@/components/library/SongList';
 import { testSong } from '@/components/library/testSongs';
+import { Tile } from '@/components/library/Tile';
 import { useAnswer } from '@/components/library/useAnswer';
 import { useScopedResource } from '@/components/friend/useScopedResource';
 import { LibraryTree } from '@/components/shell/LibraryTree';
@@ -238,5 +240,30 @@ describe('what the next song of a friend draws again', () => {
     expect(await since(() => show(page, 0, playing(songs[1].uri)))).toEqual([]);
     expect(box.querySelector('[data-row="0"] [aria-label="maya play it"]')).toBeNull();
     expect(box.querySelector('[data-row="1"] [aria-label="maya play it"]')).not.toBeNull();
+  });
+});
+
+describe('the menu of a tile', () => {
+  const openMenu = (name: string) =>
+    act(async () => {
+      const tile = [...box.querySelectorAll('button')].find((el) => el.textContent?.includes(name))!;
+      tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+
+  it('opens in the library without drawing the tiles again', async () => {
+    await show(<LibraryPage view="library" />);
+    expect(drawn.get('list one')).toBeGreaterThan(0);
+    drawn.clear();
+    await openMenu('two');
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect([...drawn.keys()]).toEqual([]);
+  });
+
+  it('opens next to a tile of its own without drawing it again', async () => {
+    await show(<Tile uri="spotify:album:x" kind="album" name="Kid A" imageUrl="own tile" />);
+    drawn.clear();
+    await openMenu('Kid A');
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect([...drawn.keys()]).toEqual([]);
   });
 });

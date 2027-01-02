@@ -34,10 +34,15 @@ export function keepSame<T>(
   keyOf: (item: T) => string,
 ): readonly T[] {
   if (isSame(prev, next)) return prev;
+  // Only needed if somebody is in another place than before.
+  let byKey: Map<string, T> | null = null;
   return next.map((item, index) => {
     const key = keyOf(item);
-    const isInPlace = index < prev.length && keyOf(prev[index]) === key;
-    const known = isInPlace ? prev[index] : prev.find((other) => keyOf(other) === key);
+    let known = index < prev.length && keyOf(prev[index]) === key ? prev[index] : undefined;
+    if (known === undefined) {
+      byKey ??= new Map(prev.map((other) => [keyOf(other), other]));
+      known = byKey.get(key);
+    }
     return known !== undefined && isSame(known, item) ? known : item;
   });
 }
