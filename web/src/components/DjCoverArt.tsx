@@ -8,6 +8,8 @@ export interface DjCoverArtProps {
   speaking?: boolean;
   /** Draws only the dual orbital wave rings with no background card, for inline icon buttons. */
   frameless?: boolean;
+  /** Stops the wave animation loop while covered beneath another layer. */
+  paused?: boolean;
   className?: string;
 }
 
@@ -15,6 +17,17 @@ const POINTS = 80;
 const TAU = Math.PI * 2;
 const BACK_BASE_R = 30.2;
 const FRONT_BASE_R = 28.4;
+
+/** Precomputed unit-circle angles and cos/sin for the 80 fixed vertices (bit-for-bit identical). */
+const ANGLES = new Float64Array(POINTS);
+const COS_A = new Float64Array(POINTS);
+const SIN_A = new Float64Array(POINTS);
+for (let i = 0; i < POINTS; i += 1) {
+  const a = (i / POINTS) * TAU;
+  ANGLES[i] = a;
+  COS_A[i] = Math.cos(a);
+  SIN_A[i] = Math.sin(a);
+}
 
 /** Smooth speech-like cadence with varied syllables, accents, and brief breaths. */
 function speechEnvelope(t: number): number {
@@ -39,7 +52,7 @@ function buildDjWavePath(isBack: boolean, speak: number, t: number): string {
   let d = '';
 
   for (let i = 0; i < POINTS; i += 1) {
-    const a = (i / POINTS) * TAU;
+    const a = ANGLES[i];
     const idleWave = isBack
       ? 1.55 * Math.cos(3 * a - 0.5 + t * 0.45) + 0.75 * Math.cos(2 * a + 1.1)
       : 1.25 * Math.cos(3 * a + 1.4 - t * 0.35) + 0.65 * Math.cos(2 * a - 0.4);
@@ -55,8 +68,8 @@ function buildDjWavePath(isBack: boolean, speak: number, t: number): string {
     }
 
     const r = baseR + idleWave + offset;
-    const x = 50 + shiftX + Math.cos(a) * r;
-    const y = 50 + Math.sin(a) * r;
+    const x = 50 + shiftX + COS_A[i] * r;
+    const y = 50 + SIN_A[i] * r;
     d += `${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`;
   }
 
@@ -87,6 +100,7 @@ export function DjCoverArt({
   simplified = false,
   speaking = false,
   frameless = false,
+  paused = false,
   className,
 }: DjCoverArtProps) {
   const uid = useId().replace(/:/g, '');
@@ -94,6 +108,7 @@ export function DjCoverArt({
   const glowId = `${uid}-dj-glow`;
   const waveId = `${uid}-dj-wave`;
 
+  const svgRef = useRef<SVGSVGElement>(null);
   const backRef = useRef<SVGPathElement>(null);
   const frontRef = useRef<SVGPathElement>(null);
   const glowRef = useRef<SVGCircleElement>(null);
@@ -101,6 +116,7 @@ export function DjCoverArt({
   const phaseRef = useRef(0);
 
   useEffect(() => {
+    const svg = svgRef.current;
     const back = backRef.current;
     const front = frontRef.current;
     const glow = glowRef.current;
@@ -127,10 +143,24 @@ export function DjCoverArt({
       return;
     }
 
+    if (paused) return;
+
     let rafId = 0;
     let lastMs = performance.now();
+    let isIntersecting = true;
+    let isDocHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
+    const stop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
 
     const step = (nowMs: number) => {
+      rafId = 0;
+      if (!isIntersecting || isDocHidden) return;
+
       const dt = Math.min(0.05, Math.max(0, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
 
@@ -164,15 +194,50 @@ export function DjCoverArt({
       rafId = requestAnimationFrame(step);
     };
 
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [speaking]);
+    const start = () => {
+      if (rafId !== 0 || !isIntersecting || isDocHidden) return;
+      if (!speaking && levelRef.current < 0.005) return;
+      lastMs = performance.now();
+      rafId = requestAnimationFrame(step);
+    };
+
+    let observer: IntersectionObserver | null = null;
+    if (svg && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        isIntersecting = entry.isIntersecting;
+        if (isIntersecting) start();
+        else stop();
+      });
+      observer.observe(svg);
+    }
+
+    const onVisibility = () => {
+      isDocHidden = document.visibilityState === 'hidden';
+      if (isDocHidden) stop();
+      else start();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    start();
+    return () => {
+      stop();
+      observer?.disconnect();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [speaking, paused]);
 
   const frontStroke = frameless ? 6.4 : simplified ? 5.6 : 3.4;
   const backStroke = frameless ? 7.2 : simplified ? 6.4 : 4.0;
 
   return (
     <svg
+      ref={svgRef}
       viewBox={frameless ? '12 12 76 76' : '0 0 100 100'}
       fill="none"
       aria-hidden="true"
