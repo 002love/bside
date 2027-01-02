@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
@@ -26,9 +26,32 @@ const player = vi.hoisted(() => ({
   ],
 }));
 const toggle = vi.hoisted(() => vi.fn());
+const drawn = vi.hoisted(() => ({ times: 0 }));
 vi.mock('@/headless', () => ({
-  usePlayerState: () => player,
+  // The palette itself asks for this, so it counts how often all of it is drawn.
+  usePlayerState: () => {
+    drawn.times += 1;
+    return player;
+  },
   useListenAlongState: () => ({ toggle }),
+}));
+
+const spelled = vi.hoisted(() => ({ texts: [] as string[] }));
+vi.mock('@/lib/plainText', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/plainText')>();
+  return {
+    plainText: (text: string) => {
+      spelled.texts.push(text);
+      return actual.plainText(text);
+    },
+  };
+});
+const pictures = vi.hoisted(() => ({ made: 0 }));
+vi.mock('@/components/library/ThingArt', () => ({
+  ThingArt: () => {
+    pictures.made += 1;
+    return <span />;
+  },
 }));
 
 const nav = { selfUri: 'spotify:user:me', refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() };
@@ -287,5 +310,144 @@ describe('Command palette', () => {
     await press('Enter');
     expect(player.transferDevice).toHaveBeenCalledWith('b', true);
     expect(searches).toEqual([]);
+  });
+
+  it('goes through the rows without building or matching the commands again', async () => {
+    const rows = [...document.querySelectorAll('[role="option"]')];
+    spelled.texts.length = 0;
+    pictures.made = 0;
+    await press('ArrowDown');
+    await press('ArrowDown');
+    await act(async () => {
+      for (const row of rows) {
+        row.dispatchEvent(
+          new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementY: 1 }),
+        );
+      }
+    });
+    expect(selected()).toBe(rows.at(-1));
+    expect([...document.querySelectorAll('[role="option"]')]).toEqual(rows);
+    // Only what was typed is looked at, and no name.
+    expect(spelled.texts.filter((text) => text !== '')).toEqual([]);
+    expect(pictures.made).toBeLessThanOrEqual(3);
+  });
+
+  it('acts on what is typed even before the results for it are drawn', async () => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), 'podcasts');
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+      input().dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(actions.onNavigate.mock.calls).toEqual([['podcasts']]);
+  });
+});
+
+describe('a list in the palette', () => {
+  it('is never there with what was typed for the one before it', async () => {
+    // What is on the page each time React has changed it. Any of these can be a picture.
+    const pictures: string[] = [];
+    await act(async () =>
+      root.render(
+        <LibraryProvider nav={nav} people={{ friends: [], liveFriends: [], avatarMap: {} }}>
+          <Profiler
+            id="palette"
+            onRender={() => pictures.push(document.querySelector('[role="listbox"]')?.textContent ?? '')}
+          >
+            <CommandPalette {...actions} />
+          </Profiler>
+        </LibraryProvider>,
+      ),
+    );
+
+    await type('sleep');
+    expect(selected()?.textContent).toContain('Sleep timer');
+    pictures.length = 0;
+    await press('Enter');
+    expect(pictures.length).toBeGreaterThan(0);
+    expect(pictures.at(-1)).toContain('15 minutes');
+    for (const picture of pictures) expect(picture).toContain('15 minutes');
+
+    await type('20');
+    expect(selected()?.textContent).toContain('20 minutes');
+    pictures.length = 0;
+    await act(async () =>
+      document.querySelector<HTMLElement>('[aria-label="Back to commands"]')!.click(),
+    );
+    expect(pictures.length).toBeGreaterThan(0);
+    for (const picture of pictures) expect(picture).toMatch(/^Go toHome/);
+  });
+});
+
+describe('a running sleep timer', () => {
+  it('counts down in its row without drawing the palette again', async () => {
+    const answer = globalThis.fetch;
+    const now = Date.now();
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
+      path === '/api/player/sleep-timer'
+        ? Response.json({
+            active: true,
+            mode: 'duration',
+            ends_at_ms: now + 90_000,
+            remaining_ms: 90_000,
+            duration_ms: 90_000,
+            track_uri: null,
+            track_name: null,
+            updated_at_ms: now,
+          })
+        : answer(path, init),
+    );
+    await type('sleep timer');
+    await press('Enter');
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const row = () =>
+      [...document.querySelectorAll('[role="option"]')].find((option) =>
+        option.textContent?.startsWith('Cancel sleep timer'),
+      );
+    const left = () => /\d+:\d\d/.exec(row()!.textContent!)![0];
+    const from = left();
+    const before = drawn.times;
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(from).toBe('1:30');
+    expect(left()).toBe('1:25');
+    expect(drawn.times).toBe(before);
+  });
+});
+
+describe('a large library', () => {
+  it('spells its names out once and makes a picture for the few that are shown', async () => {
+    await act(async () => root.unmount());
+    clearResourceCache();
+    const pins = Array.from({ length: 500 }, (_, index) => ({
+      uri: `spotify:playlist:${index}`,
+      name: `Mix ${index}`,
+      image_url: null,
+    }));
+    vi.stubGlobal('fetch', async (path: string) =>
+      path === '/api/library' ? Response.json({ entries: [], pins }) : new Promise(() => {}),
+    );
+    root = createRoot(document.createElement('div'));
+    spelled.texts.length = 0;
+    await act(async () =>
+      root.render(
+        <LibraryProvider nav={nav} people={{ friends: [], liveFriends: [], avatarMap: {} }}>
+          <CommandPalette {...actions} />
+        </LibraryProvider>,
+      ),
+    );
+    const rows = () =>
+      [...document.querySelectorAll('[aria-label="Your library"] [role="option"]')].map(
+        (row) => row.textContent,
+      );
+    expect(rows()).toHaveLength(8);
+    const named = () => spelled.texts.filter((text) => text.startsWith('Mix ')).length;
+    const once = named();
+
+    pictures.made = 0;
+    await type('mix 49');
+    expect(rows()).toEqual(['Mix 49', ...Array.from({ length: 7 }, (_, index) => `Mix 49${index}`)]);
+    expect(named()).toBe(once);
+    expect(pictures.made).toBeLessThanOrEqual(8);
   });
 });

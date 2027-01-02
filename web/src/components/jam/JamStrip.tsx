@@ -1,9 +1,9 @@
+import { memo } from 'react';
 import { Disc3 } from 'lucide-react';
-import { motion } from 'motion/react';
 import { JamFaces } from '@/components/jam/JamFaces';
 import { JamProtocolMark } from '@/components/jam/JamProtocolBadge';
 import { SyncIcon } from '@/components/playerIcons';
-import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
+import { StripReveal } from '@/components/ui/StripReveal';
 import type { UseJamResult } from '@/hooks/useJam';
 import { activeJamProtocol, jamProtocolLabel, jamStatus } from '@/lib/jamApi';
 import { BAR_COLUMNS, FOCUS_RING, STRIP_BUTTON } from '@/lib/playerBarLayout';
@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import type { JamState } from '@/types/jam';
 
 /** Above the player on every other page: its buttons mean the whole room, unless you left. */
-export function JamStrip({
+export const JamStrip = memo(function JamStrip({
   jam,
   state,
   accent,
@@ -40,24 +40,12 @@ export function JamStrip({
   );
 
   return (
-    <motion.div
-      initial={{ height: 0, opacity: 0 }}
-      animate={{
-        height: 'auto',
-        opacity: 1,
-        transition: { duration: MOTION_DURATION.fast, ease: EASE_SMOOTH_OUT },
-      }}
-      exit={{
-        height: 0,
-        opacity: 0,
-        transition: { duration: MOTION_DURATION.quick, ease: EASE_SMOOTH_OUT },
-      }}
-      className={cn(
-        'overflow-hidden border-b',
+    <StripReveal
+      className={
         immersive
           ? 'border-white/[0.08]'
-          : 'border-[var(--hairline)] bg-[var(--surface-overlay)]',
-      )}
+          : 'border-[var(--hairline)] bg-[var(--surface-overlay)]'
+      }
     >
       <div
         className={cn(
@@ -115,6 +103,6 @@ export function JamStrip({
           )}
         </div>
       </div>
-    </motion.div>
+    </StripReveal>
   );
-}
+});

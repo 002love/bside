@@ -52,6 +52,24 @@ export function edgeSpeed(y: number, top: number, bottom: number): number {
   return (above > below ? -1 : 1) * (SLOWEST + (FASTEST - SLOWEST) * depth * depth);
 }
 
+/**
+ * Scrolls the page, and says how far it goes. That is worked out from what the page says before:
+ * asking it again after the scroll makes the browser lay out everything once more in every frame.
+ * So whatever else has to be measured has to be measured before this.
+ */
+export function scrollPage(
+  page: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>,
+  way: number,
+): number {
+  if (way === 0) return 0;
+  const { scrollTop, scrollHeight, clientHeight } = page;
+  const room = way < 0 ? scrollTop : scrollHeight - clientHeight - scrollTop;
+  // The heights are rounded and the place is not, so less than a pixel at the end is none.
+  if (way < 0 ? room <= 0 : room < 1) return 0;
+  page.scrollTop = scrollTop + way;
+  return Math.sign(way) * Math.min(Math.abs(way), room);
+}
+
 function scrollerOf(element: HTMLElement): HTMLElement {
   for (let node = element.parentElement; node; node = node.parentElement) {
     if (/auto|scroll/.test(window.getComputedStyle(node).overflowY)) return node;
@@ -102,11 +120,15 @@ export function useSongDrag({ songs, rowHeight, onMove }: Options): SongDrag {
     let drawnAt = 0;
     const scroller = scrollerOf(rows);
 
-    const draw = () => {
+    const measure = () => ({
+      page: scroller.getBoundingClientRect(),
+      rowsTop: rows.getBoundingClientRect().top,
+    });
+    /** With where things were, and how far the page was scrolled since. */
+    const draw = ({ page, rowsTop } = measure(), scrolled = 0) => {
       const { songs, rowHeight } = latest.current;
-      const page = scroller.getBoundingClientRect();
       const inPage = Math.min(page.bottom, Math.max(page.top, y));
-      const gap = Math.round((inPage - rows.getBoundingClientRect().top) / rowHeight);
+      const gap = Math.round((inPage - rowsTop + scrolled) / rowHeight);
       const place = Math.min(songs.length, Math.max(0, gap));
       target = x >= page.left && x <= page.right ? landing(songs, rowId, place) : null;
       if (lineRef.current) {
@@ -118,14 +140,14 @@ export function useSongDrag({ songs, rowHeight, onMove }: Options): SongDrag {
       }
     };
     const step = (time: number) => {
-      const page = scroller.getBoundingClientRect();
-      const speed = edgeSpeed(y, page.top, page.bottom);
+      // Everything is asked for before anything is moved.
+      const places = measure();
+      const speed = edgeSpeed(y, places.page.top, places.page.bottom);
       const way = (speed * Math.min(40, drawnAt ? time - drawnAt : 16)) / 1000;
-      const before = scroller.scrollTop;
       // Whole pixels, or a slow start would not move at all.
-      scroller.scrollTop += Math.sign(way) * Math.ceil(Math.abs(way));
-      const isScrolling = scroller.scrollTop !== before;
-      draw();
+      const scrolled = scrollPage(scroller, Math.sign(way) * Math.ceil(Math.abs(way)));
+      const isScrolling = scrolled !== 0;
+      draw(places, scrolled);
       drawnAt = isScrolling ? time : 0;
       frame = isScrolling ? requestAnimationFrame(step) : 0;
     };
@@ -180,7 +202,7 @@ export function useSongDrag({ songs, rowHeight, onMove }: Options): SongDrag {
       stop();
     };
 
-    drag.current = { stop, draw };
+    drag.current = { stop, draw: () => draw() };
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
     window.addEventListener('pointercancel', stop);

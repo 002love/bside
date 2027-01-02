@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { scrollPage } from '@/components/library/songDrag';
 import type { PanelRow } from '@/components/shell/leftPanel';
 import {
   canMove,
@@ -163,17 +164,16 @@ export function useTreeDrag(options: TreeDragOptions) {
       return null;
     }
     at.frame = 0;
-    placeLabel();
+    // Everything is asked for before anything is moved.
     const box = scroller.getBoundingClientRect();
+    const before = scroller.scrollTop;
     const isNear = at.x > box.left - REACH && at.x < box.right + REACH;
     const speed = isNear ? scrollSpeed(at.y, box.top, box.bottom) : 0;
-    const before = scroller.scrollTop;
-    if (speed !== 0) scroller.scrollTop += speed;
-    if (scroller.scrollTop !== before) {
-      at.frame = requestAnimationFrame(() => nextFrame.current());
-    }
+    const scrolled = scrollPage(scroller, speed);
+    if (scrolled !== 0) at.frame = requestAnimationFrame(() => nextFrame.current());
+    placeLabel();
 
-    const y = Math.min(Math.max(at.y, box.top), box.bottom - 1) - box.top + scroller.scrollTop;
+    const y = Math.min(Math.max(at.y, box.top), box.bottom - 1) - box.top + before + scrolled;
     const index = Math.min(Math.floor(y / TREE_ROW_HEIGHT), rows.length);
     const part = (y % TREE_ROW_HEIGHT) / TREE_ROW_HEIGHT;
     const slotKey = isNear ? slotKeyOf(rows, row, index, part) : null;
@@ -269,7 +269,7 @@ export function useTreeDrag(options: TreeDragOptions) {
               // Window listeners still track the drag if pointer capture is unavailable.
             }
           }
-          placeLabel();
+          // The label goes along in that frame, after everything has been measured.
           at.frame ||= requestAnimationFrame(() => nextFrame.current());
         };
 

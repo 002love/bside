@@ -193,4 +193,36 @@ describe('SleepTimerPopover', () => {
     expect(dialog!.textContent).toContain('Sleep timer');
     expect(dialog!.textContent).toContain('End of track');
   });
+
+  it('keeps typed minutes when it is closed and opened again', async () => {
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const sleepTimer = makeSleepTimer();
+    const show = (open: boolean) =>
+      act(async () =>
+        root.render(
+          <SleepTimerPopover
+            open={open}
+            onClose={() => {}}
+            anchorRef={{ current: anchor }}
+            sideOffset={8}
+            sleepTimer={sleepTimer}
+            hasTrack
+            accentColor="#c8b6ff"
+          />,
+        ),
+      );
+    const input = () =>
+      document.body.querySelector<HTMLInputElement>('input[aria-label="Custom minutes"]');
+
+    await show(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), '25');
+      input()!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await show(false);
+    await show(true);
+    expect(input()!.value).toBe('25');
+    anchor.remove();
+  });
 });

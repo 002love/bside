@@ -17,10 +17,12 @@ import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav
 import { SongDragLabel, SongDragLine } from '@/components/library/SongDragLayer';
 import { PickIcon, SleepTimerIcon } from '@/components/playerIcons';
 import { SleepTimerPopover } from '@/components/SleepTimerPopover';
+import { SleepTimerRemaining } from '@/components/SleepTimerRemaining';
 import { Caption, EmptyLine, SONG_ROW_PX, Scroller, SongRow } from '@/components/side/parts';
 import { playsFrom } from '@/components/side/playsFrom';
 import { queueLanding, reorderKeys, useQueueDrag } from '@/components/side/queueDrag';
 import { queueParts, type QueuedSong } from '@/components/side/queueParts';
+import { QueueRows } from '@/components/side/QueueRows';
 import { ThingLink } from '@/components/side/ThingLink';
 import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { GuestAvatar } from '@/components/party/GuestAvatar';
@@ -29,13 +31,14 @@ import { usePlayerState } from '@/headless';
 import type { UseJamResult } from '@/hooks/useJam';
 import { useSleepTimer } from '@/hooks/useSleepTimer';
 import { useCoverAccent } from '@/lib/extractColor';
-import { formatSleepTimerRemaining } from '@/lib/sleepTimerApi';
 import { unsavedOrder } from '@/lib/songOrders';
 import { cn } from '@/lib/utils';
 import type { PartyHostState, PartyQueueEntry } from '@/types/party';
 
 const NO_REQUESTS: PartyQueueEntry[] = [];
 const CONTROLS = 'button, a';
+/** What the player said so lately is what it would say again. */
+const FRESH_MS = 10_000;
 
 export interface QueuePanelProps {
   jam: UseJamResult;
@@ -47,9 +50,6 @@ export interface QueuePanelProps {
 export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelProps) {
   const { snapshot, track, queueNext, context, play, refresh, removeFromQueue, clearQueue, moveInQueue } =
     usePlayerState();
-  const [sleepTimerOpen, setSleepTimerOpen] = useState(false);
-  const sleepTimer = useSleepTimer(true, { fetchOnMount: sleepTimerOpen });
-  const sleepTimerBtnRef = useRef<HTMLButtonElement>(null);
   const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
   const { selfUri, open } = useLibraryNav();
   const { avatarMap } = useLibraryPeople();
@@ -58,8 +58,14 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   const requests = party?.requests ?? NO_REQUESTS;
   const queued = snapshot?.queued ?? 0;
 
+  const known = useRef(snapshot);
+  useLayoutEffect(() => {
+    known.current = snapshot;
+  }, [snapshot]);
   // Runs whenever the tab is shown.
   useEffect(() => {
+    const last = known.current;
+    if (last?.connected && Math.abs(Date.now() - last.updated_at_ms) < FRESH_MS) return;
     void refresh();
   }, [refresh]);
 
@@ -90,11 +96,20 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     const preview = ordered.findIndex((song) => song.orderIndex !== undefined);
     return preview < 0 ? ordered : ordered.slice(0, preview);
   }, [ordered]);
-  const canReorder = draggableSongs.filter((song) => song.move !== null).length > 1;
+  const canReorder = useMemo(
+    () => draggableSongs.filter((song) => song.move !== null).length > 1,
+    [draggableSongs],
+  );
   const canControlJam = !isShared || Boolean(jamState?.can_control);
   const effectiveContext = isShared ? (jamState?.context ?? null) : context;
-  const from = ordered.some((song) => !song.isQueued) ? playsFrom(effectiveContext) : null;
-  const hasQueued = isShared ? ordered.some((song) => song.isQueued) : queued > 0;
+  const from = useMemo(
+    () => (ordered.some((song) => !song.isQueued) ? playsFrom(effectiveContext) : null),
+    [ordered, effectiveContext],
+  );
+  const hasQueued = useMemo(
+    () => (isShared ? ordered.some((song) => song.isQueued) : queued > 0),
+    [isShared, ordered, queued],
+  );
   const previewUri = isShared || snapshot?.shuffle ? undefined : context?.uri;
   const {
     playQueueItem: playJamQueueItem,
@@ -300,22 +315,25 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                 ) : undefined
               }
               list={
-                <ol ref={listRef} aria-describedby={canReorder ? hintId : undefined} className="relative">
-                  {ordered.map((song, index) => (
-                    <li key={song.key}>
-                      <QueueSong
-                        song={song}
-                        rowIndex={index}
-                        canMove={canReorder && song.move !== null}
-                        isDragged={dragged?.key === song.key}
-                        onPlay={canControlJam ? playUpcoming : undefined}
-                        onRemove={removeSong}
-                        onMenu={openTrackMenu}
-                      />
-                    </li>
-                  ))}
+                <QueueRows
+                  songs={ordered}
+                  listRef={listRef}
+                  hintId={canReorder ? hintId : undefined}
+                  draggedKey={dragged?.key ?? null}
+                  renderRow={(song, index) => (
+                    <QueueSong
+                      song={song}
+                      rowIndex={index}
+                      canMove={canReorder && song.move !== null}
+                      isDragged={dragged?.key === song.key}
+                      onPlay={canControlJam ? playUpcoming : undefined}
+                      onRemove={removeSong}
+                      onMenu={openTrackMenu}
+                    />
+                  )}
+                >
                   {dragged && <SongDragLine lineRef={lineRef} />}
-                </ol>
+                </QueueRows>
               }
             />
           )}
@@ -350,43 +368,57 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
             )}
           </RoomButton>
         )}
-        <button
-          ref={sleepTimerBtnRef}
-          type="button"
-          aria-expanded={sleepTimerOpen}
-          onClick={() => setSleepTimerOpen((open) => !open)}
-          className={cn(
-            'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none',
-            sleepTimer.active ? 'text-white' : 'text-[var(--ink-secondary)]',
-          )}
-        >
-          <SleepTimerIcon
-            bold={sleepTimer.active}
-            className="h-4 w-4 shrink-0"
-          />
-          <span className="flex-1">Sleep timer</span>
-          {sleepTimer.active && (
-            <span className="tabular-nums" style={{ color: palette.accent }}>
-              {sleepTimer.mode === 'duration' && sleepTimer.remainingMs != null
-                ? formatSleepTimerRemaining(sleepTimer.remainingMs)
-                : 'End of track'}
-            </span>
-          )}
-        </button>
+        <QueueSleepTimer hasTrack={Boolean(track)} accentColor={palette.accent} />
       </div>
-      <SleepTimerPopover
-        open={sleepTimerOpen}
-        onClose={() => setSleepTimerOpen(false)}
-        anchorRef={sleepTimerBtnRef}
-        sideOffset={8}
-        sleepTimer={sleepTimer}
-        hasTrack={Boolean(track)}
-        accentColor={palette.accent}
-      />
       {contextMenu}
     </>
   );
 }
+
+/** Counts down by itself, so that the queue above it is not drawn anew every second. */
+const QueueSleepTimer = memo(function QueueSleepTimer({
+  hasTrack,
+  accentColor,
+}: {
+  hasTrack: boolean;
+  accentColor: string;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const sleepTimer = useSleepTimer(true, { fetchOnMount: isOpen });
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setIsOpen(false), []);
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((open) => !open)}
+        className={cn(
+          'tactile-press flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left text-[13px] transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] focus-visible:outline-none',
+          sleepTimer.active ? 'text-white' : 'text-[var(--ink-secondary)]',
+        )}
+      >
+        <SleepTimerIcon bold={sleepTimer.active} className="h-4 w-4 shrink-0" />
+        <span className="flex-1">Sleep timer</span>
+        {sleepTimer.active && (
+          <span className="tabular-nums" style={{ color: accentColor }}>
+            <SleepTimerRemaining sleepTimer={sleepTimer} />
+          </span>
+        )}
+      </button>
+      <SleepTimerPopover
+        open={isOpen}
+        onClose={close}
+        anchorRef={buttonRef}
+        sideOffset={8}
+        sleepTimer={sleepTimer}
+        hasTrack={hasTrack}
+        accentColor={accentColor}
+      />
+    </>
+  );
+});
 
 function Songs({
   caption,

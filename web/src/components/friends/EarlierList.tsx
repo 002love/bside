@@ -3,6 +3,7 @@ import { ListenAlongButton } from '@/components/PlaybackActions';
 import { LIST_ROW_CLASS, TEXT_BUTTON_CLASS } from '@/components/friend/parts';
 import type { QuietFriend } from '@/components/friends/quietFriends';
 import { Section } from '@/components/library/Section';
+import { VirtualGrid, type PlaceInList } from '@/components/ui/VirtualGrid';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import type { LiveFriendItem } from '@/types/api';
@@ -20,10 +21,12 @@ export const EarlierRow = memo(function EarlierRow({
   friend,
   onOpenFriend,
   onMenu,
-}: { friend: QuietFriend } & Pick<EarlierListProps, 'onOpenFriend' | 'onMenu'>) {
+  ...place
+}: { friend: QuietFriend } & PlaceInList & Pick<EarlierListProps, 'onOpenFriend' | 'onMenu'>) {
   const { uri, name, imageUrl, isSelf, song, atMs, live } = friend;
   return (
     <li
+      {...place}
       onContextMenu={live && !isSelf ? (event) => onMenu(event, live) : undefined}
       className={cn(LIST_ROW_CLASS, 'relative min-h-[60px] py-2')}
     >
@@ -70,6 +73,7 @@ export const EarlierRow = memo(function EarlierRow({
 });
 
 const INITIAL_EARLIER_FRIENDS = 20;
+const uriOf = (friend: QuietFriend) => friend.uri;
 
 /** Friends who are not playing, with the last thing they had on. */
 export const EarlierList = memo(function EarlierList({
@@ -82,11 +86,12 @@ export const EarlierList = memo(function EarlierList({
   const visible = canCollapse && !expanded ? friends.slice(0, INITIAL_EARLIER_FRIENDS) : friends;
   return (
     <Section title={hasPlaying ? 'Earlier' : 'Played last'}>
-      <ul>
-        {visible.map((friend) => (
-          <EarlierRow key={friend.uri} friend={friend} {...actions} />
-        ))}
-      </ul>
+      <VirtualGrid
+        items={visible}
+        allUpTo={INITIAL_EARLIER_FRIENDS}
+        getKey={uriOf}
+        renderItem={(friend, place) => <EarlierRow friend={friend} {...actions} {...place} />}
+      />
       {canCollapse && (
         <div className="mt-2">
           <button

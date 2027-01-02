@@ -2,18 +2,28 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useSleepTimer, type UseSleepTimerResult } from '@/hooks/useSleepTimer';
+import {
+  useSleepTimer,
+  useSleepTimerRemaining,
+  type UseSleepTimerResult,
+} from '@/hooks/useSleepTimer';
 import type { SleepTimerState } from '@/types/sleepTimer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const listeners: Array<{
+interface Listener {
   on?: { sleep_timer?: (data: string) => void };
   onOpen?: () => void;
-}> = [];
+  onLost?: (isRefused: boolean) => void;
+}
+
+const listeners: Listener[] = [];
+let isConnecting = false;
 
 vi.mock('@/lib/appStream', () => ({
-  listenToServer: (listener: { on?: { sleep_timer?: (data: string) => void }; onOpen?: () => void }) => {
+  INIT_REST_WATCHDOG_MS: 400,
+  isStreamConnecting: () => isConnecting,
+  listenToServer: (listener: Listener) => {
     listeners.push(listener);
     return () => {
       const idx = listeners.indexOf(listener);
@@ -42,6 +52,7 @@ describe('useSleepTimer', () => {
 
   beforeEach(() => {
     listeners.length = 0;
+    isConnecting = false;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -53,6 +64,8 @@ describe('useSleepTimer', () => {
     });
     container.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('loads initial state and stays in sync with SSE sleep_timer events', async () => {
@@ -178,5 +191,202 @@ describe('useSleepTimer', () => {
       '/api/player/sleep-timer',
       expect.objectContaining({ method: 'DELETE' }),
     );
+  });
+
+  const running = (remainingMs: number) =>
+    makeState({
+      active: true,
+      mode: 'duration',
+      ends_at_ms: Date.now() + remainingMs,
+      remaining_ms: remainingMs,
+      duration_ms: remainingMs,
+    });
+  const send = (state: SleepTimerState) =>
+    act(async () => {
+      for (const listener of [...listeners]) listener.on?.sleep_timer?.(JSON.stringify(state));
+    });
+  const answerWith = (state: SleepTimerState) =>
+    vi.fn(async () => new Response(JSON.stringify(state), { status: 200 }));
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const setVisibility = (state: DocumentVisibilityState) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    return act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+  };
+
+  it('listens and asks once for all who use it', async () => {
+    const fetchMock = answerWith(makeState());
+    vi.stubGlobal('fetch', fetchMock);
+    function User() {
+      useSleepTimer();
+      return null;
+    }
+    await act(async () =>
+      root.render(
+        <>
+          <User />
+          <User />
+          <User />
+        </>,
+      ),
+    );
+    expect(listeners).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(null));
+    expect(listeners).toHaveLength(0);
+  });
+
+  it('leaves the first state to a stream that is connecting, and asks if it says nothing', async () => {
+    vi.useFakeTimers();
+    isConnecting = true;
+    const fetchMock = answerWith(makeState());
+    vi.stubGlobal('fetch', fetchMock);
+    function User() {
+      useSleepTimer();
+      return null;
+    }
+    await act(async () => root.render(<User />));
+    await act(async () => listeners[0].onOpen?.());
+    await send(makeState());
+    await wait(5_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => root.render(null));
+    await act(async () => root.render(<User />));
+    await wait(399);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await wait(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks right away when the stream is lost before it said anything', async () => {
+    vi.useFakeTimers();
+    isConnecting = true;
+    const fetchMock = answerWith(running(60_000));
+    vi.stubGlobal('fetch', fetchMock);
+    let active = false;
+    function User() {
+      active = useSleepTimer().active;
+      return null;
+    }
+    await act(async () => root.render(<User />));
+    await act(async () => listeners[0].onLost?.(true));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(active).toBe(true);
+    await wait(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let an older answer undo what the stream said', async () => {
+    let answer: (response: Response) => void = () => {};
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (answer = resolve)));
+    let active = false;
+    function User() {
+      active = useSleepTimer().active;
+      return null;
+    }
+    await act(async () => root.render(<User />));
+    await send(running(60_000));
+    await act(async () => answer(new Response(JSON.stringify(makeState()))));
+    expect(active).toBe(true);
+  });
+
+  it('forgets an answer that comes when nobody listens any more', async () => {
+    const answers: Array<(response: Response) => void> = [];
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => answers.push(resolve)));
+    let current: UseSleepTimerResult | null = null;
+    function User() {
+      current = useSleepTimer();
+      return null;
+    }
+    await act(async () => root.render(<User />));
+    const setting = current!.setDuration(15);
+    await act(async () => root.render(null));
+    await act(async () => {
+      answers[1](new Response(JSON.stringify(running(60_000))));
+      await setting;
+    });
+    await act(async () => root.render(<User />));
+    expect(current!.active).toBe(false);
+    expect(answers).toHaveLength(3);
+  });
+
+  describe('counting down', () => {
+    let rootRenders: number;
+    let shown: number | null;
+    function Badge() {
+      shown = useSleepTimerRemaining();
+      return null;
+    }
+    function Page({ hasBadge = true }: { hasBadge?: boolean }) {
+      useSleepTimer();
+      rootRenders += 1;
+      return hasBadge ? <Badge /> : null;
+    }
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('fetch', answerWith(makeState()));
+      rootRenders = 0;
+      shown = null;
+    });
+
+    it('moves only what shows it', async () => {
+      await act(async () => root.render(<Page />));
+      expect(vi.getTimerCount()).toBe(0);
+
+      await send(running(60_000));
+      expect(shown).toBe(60_000);
+      expect(vi.getTimerCount()).toBe(1);
+      const before = rootRenders;
+      await wait(3_000);
+      expect(shown).toBe(57_000);
+      expect(rootRenders).toBe(before);
+    });
+
+    it('runs no clock without a badge, at its end, or once it is cancelled', async () => {
+      await act(async () => root.render(<Page hasBadge={false} />));
+      await send(running(5_000));
+      expect(vi.getTimerCount()).toBe(0);
+
+      await act(async () => root.render(<Page />));
+      expect(vi.getTimerCount()).toBe(1);
+      await wait(6_000);
+      expect(shown).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+
+      await send(running(5_000));
+      expect(vi.getTimerCount()).toBe(1);
+      await send(makeState());
+      expect(shown).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('shows the right time at once when a badge comes later', async () => {
+      await act(async () => root.render(<Page hasBadge={false} />));
+      await send(running(60_000));
+      await wait(20_000);
+      const seen: Array<number | null> = [];
+      function LateBadge() {
+        seen.push(useSleepTimerRemaining());
+        return null;
+      }
+      await act(async () => root.render(<LateBadge />));
+      expect(seen[0]).toBe(40_000);
+    });
+
+    it('rests while the page is hidden and is right as soon as it is back', async () => {
+      await act(async () => root.render(<Page />));
+      await send(running(60_000));
+      await setVisibility('hidden');
+      expect(vi.getTimerCount()).toBe(0);
+      await wait(30_000);
+      expect(shown).toBe(60_000);
+
+      await setVisibility('visible');
+      expect(shown).toBe(30_000);
+      await wait(1_000);
+      expect(shown).toBe(29_000);
+    });
   });
 });

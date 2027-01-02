@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { keepScroll, placeOf } from '@/components/shell/scrollMemory';
+import { placePage } from '@/hooks/useVirtualWindow';
 import { cn } from '@/lib/utils';
 
 /**
@@ -27,14 +28,14 @@ export function PagePlace({
   useEffect(() => {
     const scroller = scrollerRef.current!;
     const top = placeOf(stepKey);
-    if (scroller.scrollTop !== top) scroller.scrollTop = top;
+    if (scroller.scrollTop !== top) placePage(scroller, top);
   }, [stepKey]);
 
   const shownRef = useRef({ stepKey, subject });
   useLayoutEffect(() => {
     const shown = shownRef.current;
     shownRef.current = { stepKey, subject };
-    if (shown.stepKey === stepKey && shown.subject !== subject) scrollerRef.current!.scrollTop = 0;
+    if (shown.stepKey === stepKey && shown.subject !== subject) placePage(scrollerRef.current!, 0);
   }, [stepKey, subject]);
 
   return (
