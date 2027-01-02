@@ -961,7 +961,7 @@ mod tests {
         let app = build_router(db_path.clone(), Arc::new(LiveHub::new(15, true)));
 
         // Foreign Host is rejected on API, SSE and static routes.
-        for uri in ["/api/overview", "/api/live/stream", "/", "/index.html"] {
+        for uri in ["/api/overview", "/api/live/stream", "/", "/mini", "/index.html"] {
             let (status, code) =
                 guarded_send(&app, Method::GET, uri, &[("host", "evil.example:8787")]).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri}");

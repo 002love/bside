@@ -9,25 +9,13 @@ use rust_embed::{Embed, EmbeddedFile};
 #[folder = "web/dist"]
 struct WebAssets;
 
+const DASHBOARD: &str = "index.html";
+
 pub(super) async fn serve_static(uri: Uri, headers: HeaderMap) -> Response {
-    let raw_path = uri.path().trim_start_matches('/');
-    let path = if raw_path.is_empty() {
-        "index.html"
-    } else {
-        raw_path
-    };
-
-    if path != ".gitkeep"
-        && let Some(asset) = WebAssets::get(path)
-    {
-        return embedded_asset_response(path, asset, &headers);
-    }
-
-    // SPA fallback for client-side routes (only when not requesting a missing file with an extension)
-    if !path.contains('.')
-        && let Some(index) = WebAssets::get("index.html")
-    {
-        return embedded_asset_response("index.html", index, &headers);
+    for file in files_for(uri.path()).into_iter().flatten() {
+        if let Some(asset) = WebAssets::get(file) {
+            return embedded_asset_response(file, asset, &headers);
+        }
     }
 
     (
@@ -35,6 +23,23 @@ pub(super) async fn serve_static(uri: Uri, headers: HeaderMap) -> Response {
         "Web UI assets not built. Run `npm install && npm run build` inside `web/`.",
     )
         .into_response()
+}
+
+/// The files that can answer `path`, the best one first.
+fn files_for(path: &str) -> [Option<&str>; 2] {
+    let path = path.trim_start_matches('/');
+    let file = match path {
+        "" => DASHBOARD,
+        // The window of the mini player. The address has no dot, so a bside from before this page
+        // answers with the dashboard, which shows the mini player there as well.
+        "mini" => "mini.html",
+        _ => path,
+    };
+    [
+        (file != ".gitkeep").then_some(file),
+        // The dashboard has pages of its own. What looks like a file and is none stays missing.
+        (!path.contains('.')).then_some(DASHBOARD),
+    ]
 }
 
 /// Files in `assets/` carry a hash of their content in the name, so a copy never goes out of date.
@@ -158,6 +163,41 @@ fn asset_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mini_player_has_a_page_of_its_own_and_everything_else_is_the_dashboard() {
+        let page = |path| files_for(path).into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(page("/mini"), ["mini.html", DASHBOARD]);
+        assert_eq!(page("/")[0], DASHBOARD);
+        for path in ["/jam", "/mini/", "/miniature", "/party/ABCDEFGH"] {
+            assert_eq!(page(path)[1], DASHBOARD, "{path}");
+            assert_ne!(page(path)[0], "mini.html", "{path}");
+        }
+        assert_eq!(page("/assets/gone-1234.js"), ["assets/gone-1234.js"]);
+        assert!(page("/.gitkeep").is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_mini_page_is_checked_again_on_every_visit() {
+        // Without a build of the web UI from now on there is only the dashboard.
+        let file = WebAssets::get("mini.html").or_else(|| WebAssets::get(DASHBOARD));
+        let Some(file) = file else {
+            return;
+        };
+        let get = |headers| serve_static(Uri::from_static("/mini"), headers);
+        let page = get(HeaderMap::new()).await;
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.headers()[header::CONTENT_TYPE], "text/html");
+        assert_eq!(page.headers()[header::CACHE_CONTROL], "no-cache");
+        let etag = page.headers()[header::ETAG].clone();
+        assert_eq!(etag, format_etag(&file.metadata.sha256_hash()).as_str());
+        let body = axum::body::to_bytes(page.into_body(), usize::MAX).await;
+        assert_eq!(body.unwrap(), file.data.as_ref());
+
+        let known = get(HeaderMap::from_iter([(header::IF_NONE_MATCH, etag)])).await;
+        assert_eq!(known.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(known.headers()[header::CACHE_CONTROL], "no-cache");
+    }
 
     #[test]
     fn only_files_with_a_hash_in_their_name_are_kept_for_good() {

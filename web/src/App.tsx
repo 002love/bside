@@ -2173,6 +2173,7 @@ export function App() {
   return (
     <PasswordGate>
       <PlaybackProvider>
+        {/* Only for a desktop app from before the page `/mini`, which opens `/` in this window too. */}
         {isMini() ? (
           <Suspense fallback={null}>
             <MiniPlayer />

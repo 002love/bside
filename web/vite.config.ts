@@ -54,6 +54,8 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: false,
     rollupOptions: {
+      // The dashboard, and the window of the mini player with what both need in common files.
+      input: { index: 'index.html', mini: 'mini.html' },
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;

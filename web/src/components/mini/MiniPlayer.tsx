@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  createElement,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Minus, PanelsTopLeft, Pin, Plus } from 'lucide-react';
 import { ChangeNotice } from '@/components/library/edit/ChangeNotice';
 import { question } from '@/components/library/edit/dialogs';
 import { tellTrouble } from '@/components/library/edit/notice';
 import { useOpenedPicker } from '@/components/library/edit/picker';
-import { PlaylistDialogs } from '@/components/library/edit/PlaylistDialogs';
 import { SaveButton } from '@/components/library/edit/SaveButton';
-import { SongPicker } from '@/components/library/edit/SongPicker';
 import { LibraryProvider, type LibraryNav, type LibraryPeople } from '@/components/library/LibraryNav';
 import {
   CloseIcon,
@@ -30,15 +35,19 @@ import {
 } from '@/hooks/usePlaybackTransport';
 import { useSpaceKey } from '@/hooks/useSpaceKey';
 import { useCoverAccent } from '@/lib/extractColor';
+import { whenIdle } from '@/lib/idle';
 import { jamButtons } from '@/lib/jamApi';
 import { chooseMini, miniAction, presets, presetKeys, scales, useMiniChoice } from '@/lib/miniPlayer';
 import { isMiniHotkey, isTypingTarget } from '@/lib/nowPlaying';
+import { createPart } from '@/lib/part';
 import { getNextRepeatMode, getNextShuffleMode } from '@/lib/playerApi';
 import { useServerGone } from '@/lib/serverReach';
 import { formatDuration } from '@/lib/utils';
 import { MiniArt } from './MiniLook';
 import { MiniLyrics } from './MiniLyrics';
 
+/** Most of the time the window only plays. Their file comes once the player is there. */
+const dialogs = createPart(() => import('./MiniDialogs').then((m) => m.MiniDialogs));
 const goBack = () => miniAction('main');
 const wayland = window.__bsideWayland;
 // The same ones every time, or the dialogs would be drawn with the player.
@@ -100,6 +109,8 @@ export default function MiniPlayer() {
   const [options, setOptions] = useState(false);
   const picker = useOpenedPicker();
   const dialog = question.use();
+  const MiniDialogs = dialogs.use(!!picker || !!dialog);
+  useEffect(() => whenIdle(dialogs.preload), []);
   const { preset, pinned, scale, width, height, sizes } = useWindowLayout(
     options,
     !!picker || !!dialog,
@@ -413,8 +424,7 @@ export default function MiniPlayer() {
         )}
       </main>
       <LibraryProvider nav={NAV} people={PEOPLE}>
-        <SongPicker />
-        <PlaylistDialogs />
+        {MiniDialogs && createElement(MiniDialogs)}
         <ChangeNotice />
       </LibraryProvider>
     </>

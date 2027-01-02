@@ -14,6 +14,7 @@ export default mergeConfig(
     build: {
       outDir: 'dist/p',
       emptyOutDir: true,
+      // In place of the pages of the dashboard.
       rollupOptions: { input: 'guest.html' },
     },
   }),
