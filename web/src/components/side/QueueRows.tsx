@@ -89,7 +89,8 @@ export function QueueRows({
       ref={listRef}
       aria-describedby={hintId}
       className="relative"
-      onFocus={isLong ? handleFocus : undefined}
+      // In a short one too, as it can grow while a row has the focus.
+      onFocus={handleFocus}
     >
       {rows}
       {children}

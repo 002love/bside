@@ -240,6 +240,19 @@ describe('a long queue', () => {
     expect(row(4)!.contains(document.activeElement)).toBe(true);
     await act(async () => finish({ ok: true }));
   });
+
+  it('keeps the row that has the focus when the forty-first comes', async () => {
+    player.queueNext = songs(40);
+    await render();
+    const button = row(0)!.querySelector('button')!;
+    act(() => button.focus());
+    await scrollTo(1_500);
+    player = { ...player, queueNext: songs(41) };
+    await render();
+    await frame();
+    expect(row(1)).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
 });
 
 describe('the queue', () => {
