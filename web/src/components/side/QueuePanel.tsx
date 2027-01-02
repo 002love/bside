@@ -22,6 +22,7 @@ import { Caption, EmptyLine, SONG_ROW_PX, Scroller, SongRow } from '@/components
 import { playsFrom } from '@/components/side/playsFrom';
 import { queueLanding, reorderKeys, useQueueDrag } from '@/components/side/queueDrag';
 import { queueParts, type QueuedSong } from '@/components/side/queueParts';
+import { QueueRows } from '@/components/side/QueueRows';
 import { ThingLink } from '@/components/side/ThingLink';
 import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { GuestAvatar } from '@/components/party/GuestAvatar';
@@ -36,6 +37,8 @@ import type { PartyHostState, PartyQueueEntry } from '@/types/party';
 
 const NO_REQUESTS: PartyQueueEntry[] = [];
 const CONTROLS = 'button, a';
+/** What the player said so lately is what it would say again. */
+const FRESH_MS = 10_000;
 
 export interface QueuePanelProps {
   jam: UseJamResult;
@@ -55,8 +58,14 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
   const requests = party?.requests ?? NO_REQUESTS;
   const queued = snapshot?.queued ?? 0;
 
+  const known = useRef(snapshot);
+  useLayoutEffect(() => {
+    known.current = snapshot;
+  }, [snapshot]);
   // Runs whenever the tab is shown.
   useEffect(() => {
+    const last = known.current;
+    if (last?.connected && Math.abs(Date.now() - last.updated_at_ms) < FRESH_MS) return;
     void refresh();
   }, [refresh]);
 
@@ -87,11 +96,20 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
     const preview = ordered.findIndex((song) => song.orderIndex !== undefined);
     return preview < 0 ? ordered : ordered.slice(0, preview);
   }, [ordered]);
-  const canReorder = draggableSongs.filter((song) => song.move !== null).length > 1;
+  const canReorder = useMemo(
+    () => draggableSongs.filter((song) => song.move !== null).length > 1,
+    [draggableSongs],
+  );
   const canControlJam = !isShared || Boolean(jamState?.can_control);
   const effectiveContext = isShared ? (jamState?.context ?? null) : context;
-  const from = ordered.some((song) => !song.isQueued) ? playsFrom(effectiveContext) : null;
-  const hasQueued = isShared ? ordered.some((song) => song.isQueued) : queued > 0;
+  const from = useMemo(
+    () => (ordered.some((song) => !song.isQueued) ? playsFrom(effectiveContext) : null),
+    [ordered, effectiveContext],
+  );
+  const hasQueued = useMemo(
+    () => (isShared ? ordered.some((song) => song.isQueued) : queued > 0),
+    [isShared, ordered, queued],
+  );
   const previewUri = isShared || snapshot?.shuffle ? undefined : context?.uri;
   const {
     playQueueItem: playJamQueueItem,
@@ -297,22 +315,25 @@ export function QueuePanel({ jam, party, onOpenParty, onOpenJam }: QueuePanelPro
                 ) : undefined
               }
               list={
-                <ol ref={listRef} aria-describedby={canReorder ? hintId : undefined} className="relative">
-                  {ordered.map((song, index) => (
-                    <li key={song.key}>
-                      <QueueSong
-                        song={song}
-                        rowIndex={index}
-                        canMove={canReorder && song.move !== null}
-                        isDragged={dragged?.key === song.key}
-                        onPlay={canControlJam ? playUpcoming : undefined}
-                        onRemove={removeSong}
-                        onMenu={openTrackMenu}
-                      />
-                    </li>
-                  ))}
+                <QueueRows
+                  songs={ordered}
+                  listRef={listRef}
+                  hintId={canReorder ? hintId : undefined}
+                  draggedKey={dragged?.key ?? null}
+                  renderRow={(song, index) => (
+                    <QueueSong
+                      song={song}
+                      rowIndex={index}
+                      canMove={canReorder && song.move !== null}
+                      isDragged={dragged?.key === song.key}
+                      onPlay={canControlJam ? playUpcoming : undefined}
+                      onRemove={removeSong}
+                      onMenu={openTrackMenu}
+                    />
+                  )}
+                >
                   {dragged && <SongDragLine lineRef={lineRef} />}
-                </ol>
+                </QueueRows>
               }
             />
           )}

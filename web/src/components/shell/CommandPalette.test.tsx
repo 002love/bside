@@ -26,8 +26,13 @@ const player = vi.hoisted(() => ({
   ],
 }));
 const toggle = vi.hoisted(() => vi.fn());
+const drawn = vi.hoisted(() => ({ times: 0 }));
 vi.mock('@/headless', () => ({
-  usePlayerState: () => player,
+  // The palette itself asks for this, so it counts how often all of it is drawn.
+  usePlayerState: () => {
+    drawn.times += 1;
+    return player;
+  },
   useListenAlongState: () => ({ toggle }),
 }));
 
@@ -336,6 +341,41 @@ describe('Command palette', () => {
       );
     });
     expect(actions.onNavigate.mock.calls).toEqual([['podcasts']]);
+  });
+});
+
+describe('a running sleep timer', () => {
+  it('counts down in its row without drawing the palette again', async () => {
+    const answer = globalThis.fetch;
+    const now = Date.now();
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
+      path === '/api/player/sleep-timer'
+        ? Response.json({
+            active: true,
+            mode: 'duration',
+            ends_at_ms: now + 90_000,
+            remaining_ms: 90_000,
+            duration_ms: 90_000,
+            track_uri: null,
+            track_name: null,
+            updated_at_ms: now,
+          })
+        : answer(path, init),
+    );
+    await type('sleep timer');
+    await press('Enter');
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const row = () =>
+      [...document.querySelectorAll('[role="option"]')].find((option) =>
+        option.textContent?.startsWith('Cancel sleep timer'),
+      );
+    const left = () => /\d+:\d\d/.exec(row()!.textContent!)![0];
+    const from = left();
+    const before = drawn.times;
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(from).toBe('1:30');
+    expect(left()).toBe('1:25');
+    expect(drawn.times).toBe(before);
   });
 });
 
