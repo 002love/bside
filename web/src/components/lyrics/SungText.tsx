@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
+import { normalizedSpeed } from '@/hooks/useSongClock';
 import { WORD_LEAD_MS, countSungSyllables } from '@/lib/lyrics';
 import type { LyricSyllable } from '@/types/player';
 
-const TICK_MS = 40;
 /** For a last syllable that does not say how long it is. */
 const DEFAULT_SYLLABLE_MS = 400;
 
@@ -17,12 +17,22 @@ export function SungText({
   syllables,
   getPositionMs,
   isRtl,
+  isRunning = true,
+  playbackSpeed = 1,
+  clockKey,
 }: {
   syllables: readonly LyricSyllable[];
   /** Where the song is, with the timing the listener has set. */
   getPositionMs: () => number;
   isRtl: boolean;
+  /** False when paused, buffering, or covered beneath fullscreen: stops cue timers. */
+  isRunning?: boolean;
+  /** Playback speed multiplier (default 1). */
+  playbackSpeed?: number;
+  /** Changes on seek, clock anchor, or offset changes to re-arm syllable cues immediately. */
+  clockKey?: string | number;
 }) {
+  const speed = normalizedSpeed(playbackSpeed);
   // Somebody may come in the middle of a syllable. It starts where it would be by now, and fills up
   // in the time that is left, or it would still be filling while the next one is sung.
   const [entry] = useState(() => {
@@ -36,50 +46,76 @@ export function SungText({
   const [begun, setBegun] = useState(entry?.index ?? 0);
 
   useEffect(() => {
-    const update = () =>
-      setBegun(countSungSyllables(syllables, getPositionMs() + WORD_LEAD_MS));
     let timer: number | null = null;
-    const stop = () => {
+    let frame: number | null = null;
+
+    const stopTimer = () => {
       if (timer != null) {
-        window.clearInterval(timer);
+        window.clearTimeout(timer);
         timer = null;
       }
     };
-    const start = () => {
-      if (timer != null) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      timer = window.setInterval(() => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          stop();
-          return;
-        }
-        update();
-      }, TICK_MS);
+    const stopFrame = () => {
+      if (frame != null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+      }
     };
-    const frame = window.requestAnimationFrame(update);
-    start();
+    const armNext = (posMs: number, count: number) => {
+      stopTimer();
+      if (!isRunning || count >= syllables.length) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const nextStartMs = syllables[count].start_time_ms;
+      const delayMs = Math.max(1, Math.ceil((nextStartMs - posMs) / speed));
+      timer = window.setTimeout(sync, delayMs);
+    };
+    const sync = () => {
+      stopFrame();
+      stopTimer();
+      const posMs = getPositionMs() + WORD_LEAD_MS;
+      const count = countSungSyllables(syllables, posMs);
+      setBegun(count);
+      armNext(posMs, count);
+    };
+    const onFrame = () => {
+      frame = null;
+      sync();
+    };
+
+    const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (!isHidden) {
+      // One rAF lets an entry mid-syllable commit its starting fill before transitioning to 100%.
+      frame = window.requestAnimationFrame(onFrame);
+      if (isRunning) {
+        const initialPos = getPositionMs() + WORD_LEAD_MS;
+        armNext(initialPos, countSungSyllables(syllables, initialPos));
+      }
+    }
+
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') stop();
-      else {
-        update();
-        start();
+      if (document.visibilityState === 'hidden') {
+        stopFrame();
+        stopTimer();
+      } else {
+        sync();
       }
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
     }
     return () => {
-      window.cancelAnimationFrame(frame);
-      stop();
+      stopFrame();
+      stopTimer();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [syllables, getPositionMs]);
+  }, [syllables, getPositionMs, isRunning, speed, clockKey]);
 
   return syllables.map((syllable, index) => {
     const share = index < begun ? 1 : index === entry?.index ? entry.share : 0;
-    const lengthMs = index === entry?.index ? entry.restMs : lengthOf(syllables, index);
+    const rawMs = index === entry?.index ? entry.restMs : lengthOf(syllables, index);
+    const lengthMs = speed === 1 ? rawMs : Math.round(rawMs / speed);
     return (
       <span
         key={index}

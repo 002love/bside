@@ -220,11 +220,55 @@ describe('RecordLyrics', () => {
       expect(fitted / 0.88).toBeGreaterThan(0.45);
       // Binary search instead of linear scan (step 7 would have taken 8 checks linearly).
       expect(heightReads).toBeLessThanOrEqual(5);
+
+      // Revisiting the exact same chorus line at the same container size hits the font-fit cache
+      // with zero additional layout measurements while applying the identical fitted fontSize.
+      const repeatedLyrics: TrackLyrics = {
+        ...LYRICS,
+        lines: [
+          { start_time_ms: 8_000, text: 'A long line that needs several shrink steps' },
+          { start_time_ms: 14_000, text: 'Short bridge' },
+          { start_time_ms: 20_000, text: 'A long line that needs several shrink steps' },
+        ],
+      };
+      await show(9_000, repeatedLyrics);
+      await show(15_000, repeatedLyrics);
+      heightReads = 0;
+      await show(21_000, repeatedLyrics);
+      expect(heightReads).toBe(0);
+      expect(parseFloat(container.querySelector<HTMLParagraphElement>('.lyrics-record-words p')!.style.fontSize)).toBe(
+        fitted,
+      );
     } finally {
       if (origClientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
       if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
       if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+    }
+  });
+
+  it('keeps a single lifted ResizeObserver across lyric line changes', async () => {
+    let createdObservers = 0;
+    const origResizeObserver = globalThis.ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor() {
+          createdObservers += 1;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      await show(9_000);
+      expect(createdObservers).toBe(1);
+      await show(13_000);
+      await show(41_000);
+      expect(createdObservers).toBe(1);
+    } finally {
+      if (origResizeObserver) vi.stubGlobal('ResizeObserver', origResizeObserver);
+      else vi.unstubAllGlobals();
     }
   });
 });

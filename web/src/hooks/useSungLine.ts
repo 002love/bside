@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { positionNow, useSongClock } from '@/hooks/useSongClock';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { normalizedSpeed, positionNow, useSongClock } from '@/hooks/useSongClock';
 import { findActiveLyricIndex, lineCues, withBreaks } from '@/lib/lyrics';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
-import type { LyricLine, TrackLyrics } from '@/types/player';
-
-const TICK_MS = 60;
+import type { LyricLine, PlayerSnapshot, TrackLyrics } from '@/types/player';
 
 export interface SungLine {
   isSynced: boolean;
@@ -18,6 +16,26 @@ export interface SungLine {
   getPositionMs: () => number;
 }
 
+/** Finds the earliest cue timestamp strictly after `currentPosMs`, or `null` after the last cue. */
+function nextCueTimeMs(
+  cues: readonly Pick<LyricLine, 'start_time_ms'>[],
+  activeIndex: number,
+  currentPosMs: number,
+): number | null {
+  for (let i = Math.max(0, activeIndex + 1); i < cues.length; i += 1) {
+    const start = cues[i]?.start_time_ms;
+    if (start != null && start > currentPosMs) return start;
+  }
+  let earliest: number | null = null;
+  for (let i = 0; i < cues.length; i += 1) {
+    const start = cues[i]?.start_time_ms;
+    if (start != null && start > currentPosMs && (earliest == null || start < earliest)) {
+      earliest = start;
+    }
+  }
+  return earliest;
+}
+
 /** Follows the song through its lyrics. The player tells the position only now and then. */
 export function useSungLine(
   lyrics: TrackLyrics | null,
@@ -27,8 +45,13 @@ export function useSungLine(
   onLine?: () => void,
   /** When the position was true. It also tells a restart or a seek to the same place apart. */
   positionAt?: number,
+  /** Playback speed multiplier (default 1). */
+  playbackSpeed = 1,
+  /** Latest clock snapshot for >50ms drift recovery against `computeInterpolatedPositionMs`. */
+  clockSnapshot: PlayerSnapshot | null = null,
 ): SungLine {
   const { offsetMs } = useLyricsPrefs();
+  const speed = normalizedSpeed(playbackSpeed);
   const isSynced = lyrics?.sync_type === 'synced';
   const lines = useMemo(() => {
     const all = lyrics?.lines ?? [];
@@ -36,22 +59,31 @@ export function useSungLine(
   }, [lyrics, isSynced]);
   const cues = useMemo(() => (isSynced ? lineCues(lines) : []), [lines, isSynced]);
 
-  const getPositionMs = useSongClock(positionMs, isRunning, lyrics?.track_uri, positionAt);
-  const reportedRef = useRef({ baseMs: positionMs, positionAt });
-  useEffect(() => {
-    reportedRef.current = { baseMs: positionMs, positionAt };
-  }, [positionMs, positionAt]);
+  const getPositionMs = useSongClock(
+    positionMs,
+    isRunning,
+    lyrics?.track_uri,
+    positionAt,
+    speed,
+    clockSnapshot,
+  );
 
   // The line at once, also for words that open long after the report.
   const reported = useMemo(
-    () => findActiveLyricIndex(cues, positionNow(positionMs, isRunning, positionAt), offsetMs),
-    [cues, positionMs, isRunning, positionAt, offsetMs],
+    () =>
+      findActiveLyricIndex(
+        cues,
+        positionNow(positionMs, isRunning, positionAt, speed),
+        offsetMs,
+      ),
+    [cues, positionMs, isRunning, positionAt, speed, offsetMs],
   );
   // Between two reports. It only counts for the report it was reckoned from.
   const [ticked, setTicked] = useState<{
     cues: SungLine['cues'];
     baseMs: number;
     positionAt: number | undefined;
+    playbackSpeed: number;
     offsetMs: number;
     index: number;
   } | null>(null);
@@ -60,51 +92,51 @@ export function useSungLine(
     ticked.cues === cues &&
     ticked.baseMs === positionMs &&
     ticked.positionAt === positionAt &&
+    ticked.playbackSpeed === speed &&
     ticked.offsetMs === offsetMs
       ? ticked.index
       : reported;
 
+  const latestIndexRef = useRef(activeIndex);
+  useLayoutEffect(() => {
+    latestIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
   useEffect(() => {
     if (!isRunning || cues.length === 0) return;
     let timer: number | null = null;
-    const tick = () => {
-      const { baseMs, positionAt: currentPositionAt } = reportedRef.current;
-      const index = findActiveLyricIndex(cues, getPositionMs());
-      setTicked((prev) =>
-        prev &&
-        prev.cues === cues &&
-        prev.baseMs === baseMs &&
-        prev.positionAt === currentPositionAt &&
-        prev.offsetMs === offsetMs &&
-        prev.index === index
-          ? prev
-          : { cues, baseMs, positionAt: currentPositionAt, offsetMs, index },
-      );
-    };
     const stop = () => {
       if (timer != null) {
-        window.clearInterval(timer);
+        window.clearTimeout(timer);
         timer = null;
       }
     };
-    const start = () => {
-      if (timer != null) return;
+    const syncAndArm = () => {
+      stop();
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      timer = window.setInterval(() => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          stop();
-          return;
-        }
-        tick();
-      }, TICK_MS);
+      const posMs = getPositionMs();
+      const index = findActiveLyricIndex(cues, posMs);
+      if (index !== latestIndexRef.current) {
+        latestIndexRef.current = index;
+        setTicked({
+          cues,
+          baseMs: positionMs,
+          positionAt,
+          playbackSpeed: speed,
+          offsetMs,
+          index,
+        });
+      }
+      const nextMs = nextCueTimeMs(cues, index, posMs);
+      if (nextMs == null) return;
+      const delayMs = Math.max(1, Math.ceil((nextMs - posMs) / speed));
+      timer = window.setTimeout(syncAndArm, delayMs);
     };
-    start();
+
+    syncAndArm();
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') stop();
-      else {
-        tick();
-        start();
-      }
+      else syncAndArm();
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
@@ -115,7 +147,7 @@ export function useSungLine(
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [isRunning, cues, offsetMs, getPositionMs]);
+  }, [isRunning, cues, positionMs, positionAt, speed, offsetMs, clockSnapshot, getPositionMs]);
 
   const onLineRef = useRef(onLine);
   useEffect(() => {

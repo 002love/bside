@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -6,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react';
@@ -16,13 +18,13 @@ import { SungText } from '@/components/lyrics/SungText';
 import { EASE_OUT_EXPO, EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { useSungLine } from '@/hooks/useSungLine';
 import { useUntimedScroll } from '@/hooks/useUntimedScroll';
-import { fadeIn, glide } from '@/lib/glide';
+import { fadeIn, playGlide, prepareGlide } from '@/lib/glide';
 import { formatLyricsCredit, isInstrumentalLine } from '@/lib/lyrics';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import { RETURN_AFTER_MS, type TextSize } from '@/lib/lyricsScroll';
 import { FOCUS_RING } from '@/lib/playerBarLayout';
 import { cn } from '@/lib/utils';
-import type { TrackLyrics } from '@/types/player';
+import type { LyricLine, PlayerSnapshot, TrackLyrics } from '@/types/player';
 
 const ACTIVE_SCROLL_RATIO = 0.36;
 /** A line that is alone looks better closer to the middle. */
@@ -78,6 +80,10 @@ export interface LyricsViewProps {
   positionMs: number;
   /** When the song was there, see `useReportedPosition`. */
   positionAt?: number;
+  /** Playback speed multiplier (default 1). */
+  playbackSpeed?: number;
+  /** Latest clock snapshot for >50ms drift recovery against `computeInterpolatedPositionMs`. */
+  clockSnapshot?: PlayerSnapshot | null;
   /** Of the song. Without it, words without times stand still. */
   durationMs?: number;
   isActivelyPlaying: boolean;
@@ -104,6 +110,8 @@ export function LyricsView({
   onRetry,
   positionMs,
   positionAt,
+  playbackSpeed = 1,
+  clockSnapshot = null,
   durationMs = 0,
   isActivelyPlaying,
   isBuffering,
@@ -122,7 +130,10 @@ export function LyricsView({
     isRunning,
     onLine,
     positionAt,
+    playbackSpeed,
+    clockSnapshot,
   );
+  const clockKey = `${positionMs}:${positionAt ?? ''}:${playbackSpeed}:${prefs.offsetMs}`;
   const trackUri = lyrics?.track_uri ?? null;
   const credit = useMemo(() => formatLyricsCredit(lyrics), [lyrics]);
   const scrollRatio =
@@ -131,16 +142,14 @@ export function LyricsView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<Map<number, HTMLElement>>(new Map());
-  const lineRefCallbacks = useMemo(() => {
-    const map = new Map<number, (el: HTMLElement | null) => void>();
-    for (let index = 0; index <= lines.length; index++) {
-      map.set(index, (el: HTMLElement | null) => {
-        if (el) lineRefs.current.set(index, el);
-        else lineRefs.current.delete(index);
-      });
-    }
-    return map;
-  }, [lines.length]);
+  const registerLine = useCallback((index: number, el: HTMLElement | null) => {
+    if (el) lineRefs.current.set(index, el);
+    else lineRefs.current.delete(index);
+  }, []);
+  const setCreditRef = useCallback(
+    (el: HTMLElement | null) => registerLine(lines.length, el),
+    [lines.length, registerLine],
+  );
   /** Where every line was within the text when it was last looked at. */
   const topsRef = useRef<Map<number, number>>(new Map());
   /** Where the text was put. Anywhere else is where the listener has scrolled to. */
@@ -175,36 +184,54 @@ export function LyricsView({
       const lineEl = lineRefs.current.get(index);
       if (!container || (index >= 0 && !lineEl)) return false;
 
+      // Pass 1 (READS ONLY): batch all DOM measurements before calling `scrollTo` so we never
+      // interleave write→read forced synchronous layouts.
       const oldTops = topsRef.current;
       const oldScroll = container.scrollTop;
-      const tops = measureLines();
-      topsRef.current = tops;
       const room = container.clientHeight;
+      const scrollHeight = container.scrollHeight;
+      const maxScroll = Math.max(0, scrollHeight - room);
+      const tops = new Map<number, number>();
+      const heights = new Map<number, number>();
+      lineRefs.current.forEach((el, lineIndex) => {
+        tops.set(lineIndex, offsetTopWithin(el, container));
+        heights.set(lineIndex, el.offsetHeight);
+      });
+
       const top = lineEl
-        ? Math.max(0, tops.get(index)! - room * scrollRatio + lineEl.offsetHeight / 2)
+        ? Math.max(0, tops.get(index)! - room * scrollRatio + (heights.get(index) ?? 0) / 2)
         : 0;
-      container.scrollTo({ top, behavior: 'instant' });
-      const scroll = container.scrollTop;
+      const scroll = scrollHeight > 0 || room > 0 ? Math.min(top, maxScroll) : top;
+      const shouldFade = isMove && Math.abs(scroll - oldScroll) > room;
+      const first = Math.max(0, index - 1);
+      const pendingGlide =
+        isMove && !shouldFade
+          ? prepareGlide(
+              [...lineRefs.current].map(([line, el]) => ({
+                el,
+                from: (oldTops.get(line) ?? tops.get(line)!) - oldScroll,
+                to: tops.get(line)! - scroll,
+                order: line - first,
+                height: heights.get(line),
+              })),
+              room,
+            )
+          : null;
+
+      // Pass 2 (WRITES ONLY): apply scroll and animations after all layout reads have completed.
+      topsRef.current = tops;
       ownTopRef.current = scroll;
+      container.scrollTo({ top, behavior: 'instant' });
       if (!isMove) return true;
 
-      if (Math.abs(scroll - oldScroll) > room) {
+      if (shouldFade) {
         fadeIn(container);
-        return true;
+      } else if (pendingGlide && pendingGlide.length > 0) {
+        playGlide(pendingGlide);
       }
-      const first = Math.max(0, index - 1);
-      glide(
-        [...lineRefs.current].map(([line, el]) => ({
-          el,
-          from: (oldTops.get(line) ?? tops.get(line)!) - oldScroll,
-          to: tops.get(line)! - scroll,
-          order: line - first,
-        })),
-        room,
-      );
       return true;
     },
-    [scrollRatio, measureLines],
+    [scrollRatio],
   );
 
   // Before paint: at once when the lyrics open or the track changes, then along with the song.
@@ -323,29 +350,71 @@ export function LyricsView({
     onReturnRef.current?.();
   }, []);
 
-  // While the song is paused there is nothing to go back to, and time to read.
+  // While the song is paused or hidden there is nothing to go back to, and time to read.
   useEffect(() => {
     if (!isAway || !isRunning) return;
     lastTouchedAtRef.current = performance.now();
-    const timer = window.setInterval(() => {
-      if (performance.now() - lastTouchedAtRef.current >= RETURN_AFTER_MS) follow();
-    }, 250);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const schedule = () => {
+      stop();
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const remaining = RETURN_AFTER_MS - (performance.now() - lastTouchedAtRef.current);
+      if (remaining <= 0) {
+        follow();
+        return;
+      }
+      timer = window.setTimeout(schedule, Math.ceil(remaining));
+    };
+    schedule();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else schedule();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [isAway, isRunning, follow]);
 
   // The text moves on by itself. A line that ends up under a pointer lying still is not being
   // pointed at, and lit up it would look like the one being sung.
   const pointerRef = useRef({ x: -1, y: -1 });
+  const pointedDuringRef = useRef<number | null>(null);
   const [pointedDuring, setPointedDuring] = useState<number | null>(null);
   const isPointing = isAway || pointedDuring === activeIndex;
-  const handlePointerMove = (event: PointerEvent) => {
+  const handlePointerMove = useCallback((event: PointerEvent) => {
     const { clientX: x, clientY: y } = event;
+    const last = pointerRef.current;
     // Some browsers report a move when the page moves under the pointer.
-    if (pointerRef.current.x === x && pointerRef.current.y === y) return;
-    pointerRef.current = { x, y };
+    if (last.x === x && last.y === y) return;
+    last.x = x;
+    last.y = y;
     lastTouchedAtRef.current = performance.now();
-    setPointedDuring(activeIndex);
-  };
+    const currentActive = latestRef.current.activeIndex;
+    if (pointedDuringRef.current !== currentActive) {
+      pointedDuringRef.current = currentActive;
+      setPointedDuring(currentActive);
+    }
+  }, []);
+
+  const handleSelectLine = useCallback(
+    (startTimeMs: number) => {
+      follow();
+      onSeek(startTimeMs);
+    },
+    [follow, onSeek],
+  );
 
   if (loading) {
     return (
@@ -432,7 +501,7 @@ export function LyricsView({
             isCentered ? 'mx-auto items-center text-center' : 'items-start text-start',
             // With the screen to themselves, lines that start at the left still sit in the middle.
             room !== 'beside' && 'mx-auto',
-            !isSynced && 'gap-[0.15em] will-change-transform',
+            !isSynced && 'gap-[0.15em]',
           )}
         >
           {!isSynced && (
@@ -445,24 +514,13 @@ export function LyricsView({
 
           {lines.map((line, index) => {
             if (!isSynced) {
-              if (line.text.trim().length === 0) {
-                return (
-                  <div
-                    key={`gap-${index}`}
-                    ref={lineRefCallbacks.get(index)}
-                    className="h-[0.4em]"
-                    aria-hidden="true"
-                  />
-                );
-              }
               return (
-                <p
-                  key={`plain-${index}`}
-                  ref={lineRefCallbacks.get(index)}
-                  className="text-[0.62em] leading-[1.6] font-medium text-white/88"
-                >
-                  {line.text}
-                </p>
+                <PlainLyricRow
+                  key={line.text.trim().length === 0 ? `gap-${index}` : `plain-${index}`}
+                  index={index}
+                  text={line.text}
+                  onRegisterLine={registerLine}
+                />
               );
             }
 
@@ -471,13 +529,15 @@ export function LyricsView({
 
             if (isInstrumentalLine(line)) {
               return (
-                <LyricsBreak
+                <BreakLyricRow
                   key={`spacer-${index}-${line.start_time_ms ?? index}`}
-                  ref={lineRefCallbacks.get(index)}
+                  index={index}
                   startMs={line.start_time_ms ?? 0}
                   endMs={cues[index + 1]?.start_time_ms ?? null}
                   isActive={isActive}
+                  isRunning={isActive && isRunning}
                   getPositionMs={getPositionMs}
+                  onRegisterLine={registerLine}
                 />
               );
             }
@@ -490,47 +550,28 @@ export function LyricsView({
                   ? BROWSED_LINE
                   : brightness(index - activeIndex);
             return (
-              <button
+              <SyncedLyricRow
                 key={`line-${index}-${line.start_time_ms ?? index}`}
-                ref={lineRefCallbacks.get(index)}
-                type="button"
-                disabled={!isSeekable}
-                // Keeps the focus where it was, so that Space still pauses the song.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  if (line.start_time_ms == null) return;
-                  follow();
-                  onSeek(line.start_time_ms);
-                }}
-                aria-current={isActive ? 'true' : undefined}
-                style={
-                  {
-                    '--ink': ink,
-                    transform: `scale(${isActive ? 1 : OTHER_LINE_SCALE})`,
-                  } as CSSProperties
-                }
-                className={cn(
-                  'w-fit max-w-full rounded-[6px] py-[0.14em] leading-[1.18] font-bold text-[rgb(255_255_255/var(--ink))] text-balance transition-[color,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:text-white focus-visible:ring-2 focus-visible:ring-white/35 focus-visible:outline-none',
-                  // Arabic letters hold on to each other, and closer together they would overlap.
-                  !isRtl && 'tracking-[-0.028em]',
-                  isCentered
-                    ? 'origin-center text-center'
-                    : cn('text-start', isRtl ? 'origin-right' : 'origin-left'),
-                  isSeekable ? 'cursor-pointer' : 'cursor-default',
-                  isSeekable && isPointing && !isActive && 'hover:text-white/75',
-                )}
-              >
-                {isActive && line.syllables?.length ? (
-                  <SungText syllables={line.syllables} getPositionMs={getPositionMs} isRtl={isRtl} />
-                ) : (
-                  line.text
-                )}
-              </button>
+                index={index}
+                line={line}
+                isActive={isActive}
+                ink={ink}
+                isSeekable={isSeekable}
+                isPointing={isPointing}
+                isRtl={isRtl}
+                isCentered={isCentered}
+                isRunning={isActive && isRunning}
+                playbackSpeed={isActive ? playbackSpeed : 1}
+                clockKey={isActive ? clockKey : undefined}
+                getPositionMs={getPositionMs}
+                onSelectLine={handleSelectLine}
+                onRegisterLine={registerLine}
+              />
             );
           })}
 
           {credit && (
-            <p ref={lineRefCallbacks.get(lines.length)} className="mt-8 text-[13px] text-white/45">
+            <p ref={setCreditRef} className="mt-8 text-[13px] text-white/45">
               {credit}
             </p>
           )}
@@ -564,6 +605,146 @@ export function LyricsView({
     </motion.div>
   );
 }
+
+const preventMouseDown = (event: MouseEvent) => event.preventDefault();
+
+const PlainLyricRow = memo(function PlainLyricRow({
+  index,
+  text,
+  onRegisterLine,
+}: {
+  index: number;
+  text: string;
+  onRegisterLine: (index: number, el: HTMLElement | null) => void;
+}) {
+  const setRef = useCallback(
+    (el: HTMLElement | null) => onRegisterLine(index, el),
+    [index, onRegisterLine],
+  );
+  if (text.trim().length === 0) {
+    return <div ref={setRef} className="h-[0.4em]" aria-hidden="true" />;
+  }
+  return (
+    <p ref={setRef} className="text-[0.62em] leading-[1.6] font-medium text-white/88">
+      {text}
+    </p>
+  );
+});
+
+const BreakLyricRow = memo(function BreakLyricRow({
+  index,
+  startMs,
+  endMs,
+  isActive,
+  isRunning,
+  getPositionMs,
+  onRegisterLine,
+}: {
+  index: number;
+  startMs: number;
+  endMs: number | null;
+  isActive: boolean;
+  isRunning: boolean;
+  getPositionMs: () => number;
+  onRegisterLine: (index: number, el: HTMLElement | null) => void;
+}) {
+  const setRef = useCallback(
+    (el: HTMLElement | null) => onRegisterLine(index, el),
+    [index, onRegisterLine],
+  );
+  return (
+    <LyricsBreak
+      ref={setRef}
+      startMs={startMs}
+      endMs={endMs}
+      isActive={isActive}
+      isRunning={isRunning}
+      getPositionMs={getPositionMs}
+    />
+  );
+});
+
+const SyncedLyricRow = memo(function SyncedLyricRow({
+  index,
+  line,
+  isActive,
+  ink,
+  isSeekable,
+  isPointing,
+  isRtl,
+  isCentered,
+  isRunning,
+  playbackSpeed,
+  clockKey,
+  getPositionMs,
+  onSelectLine,
+  onRegisterLine,
+}: {
+  index: number;
+  line: LyricLine;
+  isActive: boolean;
+  ink: number;
+  isSeekable: boolean;
+  isPointing: boolean;
+  isRtl: boolean;
+  isCentered: boolean;
+  isRunning: boolean;
+  playbackSpeed: number;
+  clockKey?: string;
+  getPositionMs: () => number;
+  onSelectLine: (startTimeMs: number) => void;
+  onRegisterLine: (index: number, el: HTMLElement | null) => void;
+}) {
+  const setRef = useCallback(
+    (el: HTMLElement | null) => onRegisterLine(index, el),
+    [index, onRegisterLine],
+  );
+  const handleClick = useCallback(() => {
+    if (line.start_time_ms == null) return;
+    onSelectLine(line.start_time_ms);
+  }, [line.start_time_ms, onSelectLine]);
+
+  return (
+    <button
+      ref={setRef}
+      type="button"
+      disabled={!isSeekable}
+      // Keeps the focus where it was, so that Space still pauses the song.
+      onMouseDown={preventMouseDown}
+      onClick={handleClick}
+      aria-current={isActive ? 'true' : undefined}
+      style={
+        {
+          '--ink': ink,
+          transform: `scale(${isActive ? 1 : OTHER_LINE_SCALE})`,
+        } as CSSProperties
+      }
+      className={cn(
+        'w-fit max-w-full rounded-[6px] py-[0.14em] leading-[1.18] font-bold text-[rgb(255_255_255/var(--ink))] text-balance transition-[color,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:text-white focus-visible:ring-2 focus-visible:ring-white/35 focus-visible:outline-none',
+        // Arabic letters hold on to each other, and closer together they would overlap.
+        !isRtl && 'tracking-[-0.028em]',
+        isCentered
+          ? 'origin-center text-center'
+          : cn('text-start', isRtl ? 'origin-right' : 'origin-left'),
+        isSeekable ? 'cursor-pointer' : 'cursor-default',
+        isSeekable && isPointing && !isActive && 'hover:text-white/75',
+      )}
+    >
+      {isActive && line.syllables?.length ? (
+        <SungText
+          syllables={line.syllables}
+          getPositionMs={getPositionMs}
+          isRtl={isRtl}
+          isRunning={isRunning}
+          playbackSpeed={playbackSpeed}
+          clockKey={clockKey}
+        />
+      ) : (
+        line.text
+      )}
+    </button>
+  );
+});
 
 /** Instead of the words, at the place where they would begin. */
 function Message({
