@@ -1,5 +1,5 @@
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync,
   symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,16 +10,19 @@ import { pruneOldAssets } from './vite.assets';
 
 let root: string;
 const file = (name: string) => path.join(root, name);
-const old = 'dist/assets/index-Abcd1234.js';
+let old: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   root = mkdtempSync(path.join(realpathSync(tmpdir()), 'bside-assets-'));
   for (const page of ['index.html', 'mini.html']) {
     writeFileSync(file(page), '<script type="module" src="./app.js"></script>');
   }
   writeFileSync(file('app.js'), 'console.log("app")');
-  mkdirSync(file('dist/assets'), { recursive: true });
-  writeFileSync(file(old), 'old');
+  await compile();
+  const generated = readdirSync(file('dist/assets')).find((name) => name.endsWith('.js'));
+  expect(generated).toBeDefined();
+  old = 'dist/assets/' + generated;
+  writeFileSync(file('app.js'), 'console.log("next version")');
 });
 afterEach(() => rmSync(root, { force: true, recursive: true }));
 
@@ -39,12 +42,31 @@ function compile(options: BuildOptions = {}, plugins: Plugin[] = []) {
 
 it('prunes only obsolete hashed assets after writing both pages', async () => {
   mkdirSync(file('dist/p/assets'), { recursive: true });
-  const kept = ['dist/.gitkeep', 'dist/assets/manual.js', 'dist/p/assets/guest-Abcd1234.js'];
+  const kept = [
+    'dist/.gitkeep', 'dist/assets/manual.js', 'dist/assets/office-calendar.js',
+    'dist/p/assets/guest-Abcd1234.js',
+  ];
   for (const name of kept) writeFileSync(file(name), 'keep');
+  mkdirSync(file('public/assets'), { recursive: true });
+  writeFileSync(file('public/assets/company-branding.css'), 'body { color: red }');
   await compile();
   expect(existsSync(file(old))).toBe(false);
   for (const name of kept) expect(existsSync(file(name))).toBe(true);
+  expect(existsSync(file('dist/assets/company-branding.css'))).toBe(true);
   expect(readdirSync(file('dist/assets')).some((name) => /-[\w-]{8}\.js$/.test(name))).toBe(true);
+});
+
+it('preserves a file that replaced a previous output', async () => {
+  writeFileSync(file(old), 'manual replacement');
+  await compile();
+  expect(existsSync(file(old))).toBe(true);
+});
+
+it('preserves a previous output that is now a public asset', async () => {
+  mkdirSync(file('public/assets'), { recursive: true });
+  copyFileSync(file(old), file('public/assets/' + path.basename(old)));
+  await compile();
+  expect(existsSync(file(old))).toBe(true);
 });
 
 it('keeps the previous files on failure and during non-writing builds', async () => {
@@ -67,8 +89,8 @@ it('skips watch mode and custom asset paths', async () => {
 
 it('never prunes a different output directory or follows a linked asset directory', async () => {
   mkdirSync(file('other/assets'), { recursive: true });
-  const other = file('other/assets/index-Abcd1234.js');
-  writeFileSync(other, 'keep');
+  const other = file('other/assets/' + path.basename(old));
+  copyFileSync(file(old), other);
   await compile({ outDir: 'other' });
   expect(existsSync(other)).toBe(true);
   expect(existsSync(file(old))).toBe(true);

@@ -21,6 +21,7 @@ src-tauri/**
 
 # Web: dependencies and build output are produced inside the image
 web/node_modules
+web/.bside-assets
 web/dist
 **/*.tsbuildinfo
 
