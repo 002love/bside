@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   RESOURCE_CACHE_LIMIT,
+  RESOURCE_TEXT_LIMIT,
   cachedResource,
   clearResourceCache,
   invalidateResourceCache,
   isResourceFresh,
+  knownAnswers,
   loadResource,
   prefetchResource,
+  restoreAnswers,
 } from './resourceCache';
 
 const isNumber = (value: unknown): value is number => typeof value === 'number';
@@ -154,6 +157,26 @@ describe('resourceCache', () => {
     for (let i = 0; i <= RESOURCE_CACHE_LIMIT; i += 1) await load(`/${i}`, i);
     expect(cachedResource('/0', isNumber)).toBeNull();
     expect(cachedResource('/1', isNumber)).toBe(1);
+  });
+
+  it('keeps the text only of the newest answers, and the answers themselves all the same', async () => {
+    const isText = (value: unknown): value is string => typeof value === 'string';
+    const long = (letter: string) => letter.repeat(RESOURCE_TEXT_LIMIT / 4);
+    const loadText = (url: string, value: string) => {
+      const result = loadResource(url, isText);
+      answers.at(-1)!(value);
+      return result;
+    };
+    // Nobody has looked at it yet, so the text is all there is of it.
+    restoreAnswers([{ url: '/unread', text: JSON.stringify('kept') }]);
+    for (const letter of 'abcdef') await loadText(`/${letter}`, long(letter));
+
+    const known = knownAnswers();
+    const withText = known.filter(({ data }) => String(data).startsWith('"'));
+    expect(withText.map(({ url }) => url)).toEqual(['/f', '/e', '/d', '/unread']);
+    expect(cachedResource('/a', isText)).toBe(long('a'));
+    expect(known.find(({ url }) => url === '/a')!.text()).toBe(JSON.stringify(long('a')));
+    expect(cachedResource('/unread', isText)).toBe('kept');
   });
 
   it('preserves cached object identity and skips JSON.parse when refresh returns identical JSON text', async () => {

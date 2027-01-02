@@ -11,6 +11,12 @@ export type Validator<T> = (value: unknown) => value is T;
  */
 export const RESOURCE_CACHE_LIMIT = 200;
 
+/**
+ * Characters of all answers that are kept as text besides the data. The text tells that a refresh
+ * brought nothing new, and goes to the disk as it is. This is a third more than the disk takes.
+ */
+export const RESOURCE_TEXT_LIMIT = 8_000_000;
+
 /** Default freshness window for warm tab switches before revalidating in the background. */
 export const DEFAULT_STALE_TIME_MS = 20_000;
 
@@ -119,6 +125,15 @@ function abortError(): Error {
   return err;
 }
 
+/** Without its text an answer is read anew with the next refresh, so the oldest ones lose it. */
+function trimTexts(): void {
+  let room = RESOURCE_TEXT_LIMIT;
+  for (const entry of [...cache.values()].reverse()) {
+    room -= entry.rawText?.length ?? 0;
+    if (room < 0 && entry.data !== UNREAD) entry.rawText = undefined;
+  }
+}
+
 function store(url: string, data: unknown, seq: number, rawText?: string): void {
   const existing = cache.get(url);
   if (existing && existing.seq > seq) return;
@@ -127,6 +142,7 @@ function store(url: string, data: unknown, seq: number, rawText?: string): void 
   if (cache.size > RESOURCE_CACHE_LIMIT) {
     cache.delete(cache.keys().next().value as string);
   }
+  trimTexts();
   notify();
 }
 
