@@ -1,17 +1,12 @@
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type FocusEvent,
-  type ReactNode,
-  type RefObject,
-} from 'react';
+import { useMemo, useState, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import { SONG_ROW_PX } from '@/components/side/parts';
 import type { QueuedSong } from '@/components/side/queueParts';
 import { useVirtualWindow, type VirtualWindow } from '@/hooks/useVirtualWindow';
 
 /** Up to here every song has a row, as that costs less than finding out which ones are seen. */
 const ALL_ROWS = 40;
+/** Covers are asked for when their row comes. This far ahead they are there in time. */
+const AHEAD_PX = 600;
 
 /** The rows of the window, and those of `keep` wherever they are. From the first to the last. */
 function rowsToShow({ start, end }: VirtualWindow, keep: readonly number[]): number[] {
@@ -49,15 +44,7 @@ export function QueueRows({
     () => ({ count: isLong ? count : 0, rowHeight: SONG_ROW_PX }),
     [isLong, count],
   );
-  const range = useVirtualWindow(listRef, layout);
-
-  // A list that grows while it is scrolled keeps all its rows until the window is known.
-  const [isMeasured, setIsMeasured] = useState(isLong);
-  useEffect(() => {
-    if (isMeasured === isLong) return;
-    const frame = requestAnimationFrame(() => setIsMeasured(isLong));
-    return () => cancelAnimationFrame(frame);
-  }, [isMeasured, isLong]);
+  const range = useVirtualWindow(listRef, layout, AHEAD_PX);
 
   // Without its row the focus would be gone, and with it the place of whoever uses the keys.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -67,7 +54,7 @@ export function QueueRows({
   };
 
   const rows: ReactNode[] = [];
-  if (isLong && isMeasured) {
+  if (isLong) {
     const placeOf = (key: string | null) =>
       key === null ? -1 : songs.findIndex((song) => song.key === key);
     let next = 0;

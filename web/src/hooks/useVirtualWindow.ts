@@ -125,18 +125,21 @@ export function useVirtualWindow(
       }
     };
 
-    const measure = () => {
-      rafId = null;
+    const showRange = (isEnough: (range: VirtualWindow, next: VirtualWindow) => boolean) => {
       if (metricsDirty) refreshMetrics();
       const { layout, overscanPx, resetKey } = latest.current;
       const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
       const top = scrollTop - cachedOffsetTop;
       const next = visibleRange(layout, top, cachedViewportHeight, overscanPx);
       setState((prev) =>
-        prev.key === resetKey && prev.range.start === next.start && prev.range.end === next.end
+        prev.key === resetKey && isEnough(prev.range, next)
           ? prev
           : { key: resetKey, range: next },
       );
+    };
+    const measure = () => {
+      rafId = null;
+      showRange((range, next) => range.start === next.start && range.end === next.end);
     };
 
     const scheduleMeasure = () => {
@@ -149,6 +152,9 @@ export function useVirtualWindow(
     };
 
     schedule.current = invalidateMetrics;
+    // A list that begins above the page would be empty in its first picture, so what is missing
+    // there comes at once. The rest has time, as the page may still be scrolled to where it was.
+    showRange((range, next) => range.start <= next.start && range.end >= next.end);
     invalidateMetrics();
 
     const scrollTarget: EventTarget = scroller ?? window;

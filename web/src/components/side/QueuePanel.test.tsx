@@ -147,7 +147,7 @@ describe('a long queue', () => {
   it('has only the rows that can be seen, and room for the others', async () => {
     await render();
     await frame();
-    expect(shownRows().length).toBeLessThan(25);
+    expect(shownRows().length).toBeLessThan(30);
     expect(shownRows()[0]).toBe(0);
     expect(heightOf()).toBe(100 * ROW);
 

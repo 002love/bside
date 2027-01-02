@@ -3,6 +3,7 @@ import { ListenAlongButton } from '@/components/PlaybackActions';
 import { LIST_ROW_CLASS, TEXT_BUTTON_CLASS } from '@/components/friend/parts';
 import type { QuietFriend } from '@/components/friends/quietFriends';
 import { Section } from '@/components/library/Section';
+import { VirtualGrid } from '@/components/ui/VirtualGrid';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cn, formatRelativeTime } from '@/lib/utils';
 import type { LiveFriendItem } from '@/types/api';
@@ -70,6 +71,7 @@ export const EarlierRow = memo(function EarlierRow({
 });
 
 const INITIAL_EARLIER_FRIENDS = 20;
+const uriOf = (friend: QuietFriend) => friend.uri;
 
 /** Friends who are not playing, with the last thing they had on. */
 export const EarlierList = memo(function EarlierList({
@@ -82,11 +84,12 @@ export const EarlierList = memo(function EarlierList({
   const visible = canCollapse && !expanded ? friends.slice(0, INITIAL_EARLIER_FRIENDS) : friends;
   return (
     <Section title={hasPlaying ? 'Earlier' : 'Played last'}>
-      <ul>
-        {visible.map((friend) => (
-          <EarlierRow key={friend.uri} friend={friend} {...actions} />
-        ))}
-      </ul>
+      <VirtualGrid
+        items={visible}
+        allUpTo={INITIAL_EARLIER_FRIENDS}
+        getKey={uriOf}
+        renderItem={(friend) => <EarlierRow friend={friend} {...actions} />}
+      />
       {canCollapse && (
         <div className="mt-2">
           <button

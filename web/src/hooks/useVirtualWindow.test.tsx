@@ -143,4 +143,23 @@ describe('useVirtualWindow', () => {
     expect(listEl.dataset.range).toBe('6:12');
     expect(listRect).toHaveBeenCalledTimes(1);
   });
+
+  it('knows what is on the page before the first picture, also in the middle of a list', async () => {
+    host.style.overflowY = 'auto';
+    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 300 });
+    host.scrollTop = 1_000;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return { top: this === host ? 0 : -host.scrollTop } as DOMRect;
+    });
+    // No frame ever comes.
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    const range = () => host.querySelector<HTMLElement>('[data-testid="list"]')!.dataset.range;
+
+    act(() => root.render(<WindowProbe count={0} rowHeight={50} />));
+    expect(range()).toBe('0:0');
+    act(() => root.render(<WindowProbe count={100} rowHeight={50} />));
+    expect(range()).toBe('20:26');
+  });
 });
