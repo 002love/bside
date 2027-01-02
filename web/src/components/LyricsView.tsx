@@ -124,7 +124,7 @@ export function LyricsView({
 }: LyricsViewProps) {
   const prefs = useLyricsPrefs();
   const isRunning = isActivelyPlaying && !isBuffering;
-  const { isSynced, lines, cues, activeIndex, getPositionMs } = useSungLine(
+  const { isSynced, lines, cues, activeIndex, getPositionMs, getRenderPositionMs } = useSungLine(
     lyrics,
     positionMs,
     isRunning,
@@ -564,6 +564,7 @@ export function LyricsView({
                 playbackSpeed={isActive ? playbackSpeed : 1}
                 clockKey={isActive ? clockKey : undefined}
                 getPositionMs={getPositionMs}
+                getRenderPositionMs={isActive ? getRenderPositionMs : undefined}
                 onSelectLine={handleSelectLine}
                 onRegisterLine={registerLine}
               />
@@ -677,6 +678,7 @@ const SyncedLyricRow = memo(function SyncedLyricRow({
   playbackSpeed,
   clockKey,
   getPositionMs,
+  getRenderPositionMs,
   onSelectLine,
   onRegisterLine,
 }: {
@@ -692,6 +694,7 @@ const SyncedLyricRow = memo(function SyncedLyricRow({
   playbackSpeed: number;
   clockKey?: string;
   getPositionMs: () => number;
+  getRenderPositionMs?: () => number;
   onSelectLine: (startTimeMs: number) => void;
   onRegisterLine: (index: number, el: HTMLElement | null) => void;
 }) {
@@ -734,6 +737,7 @@ const SyncedLyricRow = memo(function SyncedLyricRow({
         <SungText
           syllables={line.syllables}
           getPositionMs={getPositionMs}
+          getRenderPositionMs={getRenderPositionMs}
           isRtl={isRtl}
           isRunning={isRunning}
           playbackSpeed={playbackSpeed}

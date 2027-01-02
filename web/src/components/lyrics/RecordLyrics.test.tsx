@@ -495,4 +495,85 @@ describe('RecordLyrics', () => {
       vi.useRealTimers();
     }
   });
+
+  it('passes render-fresh clock to Hero SungText so paused seeks and mid-syllable resumes never read lagged refs', async () => {
+    vi.useFakeTimers();
+    const syllableLyrics: TrackLyrics = {
+      track_uri: 'spotify:track:record-syllables',
+      sync_type: 'synced',
+      cached: false,
+      lines: [
+        {
+          start_time_ms: 1_000,
+          text: 'Hello world',
+          syllables: [
+            { start_time_ms: 1_000, end_time_ms: 1_500, text: 'Hel' },
+            { start_time_ms: 1_500, end_time_ms: 2_000, text: 'lo ' },
+            { start_time_ms: 2_000, end_time_ms: 2_600, text: 'world' },
+          ],
+        },
+      ],
+    };
+
+    const nextFrames: FrameRequestCallback[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => nextFrames.push(frame));
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      nextFrames.length = 0;
+    });
+
+    const renderRecord = async (positionMs: number, positionAt: number, isActivelyPlaying: boolean) => {
+      await act(async () =>
+        root.render(
+          <RecordLyrics
+            song={{ ...SONG, uri: syllableLyrics.track_uri }}
+            face={{ name: 'Robin', imageUrl: null }}
+            progress={0.1}
+            color="rgb(1, 2, 3)"
+            lyrics={syllableLyrics}
+            loading={false}
+            error={null}
+            onRetry={vi.fn()}
+            positionMs={positionMs}
+            positionAt={positionAt}
+            isActivelyPlaying={isActivelyPlaying}
+            isBuffering={false}
+            canSeek
+            onSeek={vi.fn()}
+          />,
+        ),
+      );
+    };
+
+    const spans = () => [...container.querySelectorAll<HTMLSpanElement>('.lyrics-record-word > span')];
+    const places = () => spans().map((s) => s.style.backgroundPositionX);
+    const transitions = () => spans().map((s) => s.style.transition);
+
+    try {
+      const t0 = performance.now();
+      // Paused at 1_140 (+110 = 1_250 => 50% through "Hel" [1000, 1500]).
+      await renderRecord(1_140, t0, false);
+      expect(places()).toEqual(['50%', '100%', '100%']);
+
+      // Same-line seek while paused to 1_590 (+110 = 1_700 => 40% through "lo " [1500, 2000]).
+      await renderRecord(1_590, t0, false);
+      expect(places()).toEqual(['0%', '60%', '100%']);
+      expect(transitions()).toEqual(['', '', '']);
+
+      // Resume after +200ms elapsed from t0 with pos=1_390 -> live 1_590 (+110 = 1_700 => 40%, restMs=300ms).
+      await renderRecord(1_390, t0, false);
+      await act(async () => vi.advanceTimersByTime(200));
+      nextFrames.length = 0;
+      await renderRecord(1_390, t0, true);
+      expect(places()).toEqual(['0%', '60%', '100%']);
+      await act(async () => nextFrames.splice(0).forEach((frame) => frame(performance.now())));
+      expect(places()).toEqual(['0%', '0%', '100%']);
+      expect(transitions()[1]).toBe('background-position-x 300ms linear');
+    } finally {
+      vi.stubGlobal('requestAnimationFrame', origRaf);
+      vi.stubGlobal('cancelAnimationFrame', origCancel);
+      vi.useRealTimers();
+    }
+  });
 });

@@ -1,5 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { normalizedSpeed, positionNow, useSongClock } from '@/hooks/useSongClock';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  normalizedSpeed,
+  readRenderPositionMs,
+  useSongClock,
+} from '@/hooks/useSongClock';
 import { findActiveLyricIndex, lineCues, withBreaks } from '@/lib/lyrics';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { LyricLine, PlayerSnapshot, TrackLyrics } from '@/types/player';
@@ -12,8 +16,10 @@ export interface SungLine {
   cues: Pick<LyricLine, 'start_time_ms'>[];
   /** -1 before the first line, and for lyrics without times. */
   activeIndex: number;
-  /** Where the song is right now, moved by the timing the listener has set. */
+  /** Stable ref-backed song position reader for effects, timers, and animation frames. */
   getPositionMs: () => number;
+  /** Pure render-phase song position reader derived directly from current render inputs. */
+  getRenderPositionMs: () => number;
 }
 
 /** Finds the earliest cue timestamp strictly after `currentPosMs`, or `null` after the last cue. */
@@ -88,6 +94,18 @@ export function useSungLine(
     speed,
     clockSnapshot,
   );
+  const getRenderPositionMs = useCallback(
+    () =>
+      readRenderPositionMs(
+        positionMs,
+        isRunning,
+        positionAt,
+        speed,
+        offsetMs,
+        clockSnapshot,
+      ),
+    [positionMs, isRunning, positionAt, speed, offsetMs, clockSnapshot],
+  );
 
   const resumeTracker = useMemo(() => new ResumeEpoch(), []);
   const resumeEpoch = resumeTracker.peek(isRunning);
@@ -97,14 +115,9 @@ export function useSungLine(
 
   // The line at once, also for words that open long after the report.
   const reported = useMemo(
-    () =>
-      findActiveLyricIndex(
-        cues,
-        positionNow(positionMs, isRunning, positionAt, speed),
-        offsetMs,
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `resumeEpoch` forces a fresh `positionNow` read on resume
-    [cues, positionMs, isRunning, positionAt, speed, offsetMs, resumeEpoch],
+    () => findActiveLyricIndex(cues, getRenderPositionMs()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `resumeEpoch` forces a fresh render-time read on resume
+    [cues, getRenderPositionMs, resumeEpoch],
   );
   // Between two reports. It only counts for the report it was reckoned from.
   const [ticked, setTicked] = useState<{
@@ -198,5 +211,5 @@ export function useSungLine(
     if (activeIndex >= 0) onLineRef.current?.();
   }, [activeIndex, cues]);
 
-  return { isSynced, lines, cues, activeIndex, getPositionMs };
+  return { isSynced, lines, cues, activeIndex, getPositionMs, getRenderPositionMs };
 }

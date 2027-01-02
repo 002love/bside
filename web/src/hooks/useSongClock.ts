@@ -75,6 +75,43 @@ const anchorAt = (
 });
 
 /**
+ * Pure (non-mutating) song position reader for render phase: computes the current position directly
+ * from render inputs without reading `anchorRef.current` (which only updates in `useLayoutEffect`).
+ */
+export function readRenderPositionMs(
+  positionMs: number,
+  isRunning: boolean,
+  positionAt: number | undefined,
+  playbackSpeed: number,
+  offsetMs: number,
+  clockSnapshot: PlayerSnapshot | null,
+): number {
+  const speed = normalizedSpeed(playbackSpeed);
+  const perfPos = positionNow(positionMs, isRunning, positionAt, speed);
+  if (isRunning && clockSnapshot) {
+    const snapAnchor =
+      clockSnapshot.position_timestamp_ms > 0
+        ? clockSnapshot.position_timestamp_ms
+        : clockSnapshot.updated_at_ms;
+    if (
+      snapAnchor > 0 &&
+      clockSnapshot.is_playing &&
+      !clockSnapshot.is_paused &&
+      !clockSnapshot.is_buffering
+    ) {
+      const nowWall = Date.now();
+      if (nowWall !== snapAnchor) {
+        const expectedPos = computeInterpolatedPositionMs(clockSnapshot, nowWall);
+        if (Math.abs(perfPos - expectedPos) > DRIFT_GUARD_MS) {
+          return expectedPos + offsetMs;
+        }
+      }
+    }
+  }
+  return perfPos + offsetMs;
+}
+
+/**
  * Where the song is right now. The player tells the position only now and then, and the listener
  * can move it in the settings if their speakers are late.
  */

@@ -103,7 +103,7 @@ export function RecordLyrics({
   };
 
   // Stop `RecordLyrics`'s own `useSungLine` scheduling while `LyricsView` is mounted and owns sync.
-  const { lines, cues, activeIndex, getPositionMs } = useSungLine(
+  const { lines, cues, activeIndex, getPositionMs, getRenderPositionMs } = useSungLine(
     lyrics,
     view.positionMs,
     isPlaying && !showsText,
@@ -280,6 +280,7 @@ export function RecordLyrics({
                     startMs={line?.start_time_ms ?? 0}
                     endMs={cues[activeIndex + 1]?.start_time_ms ?? null}
                     getPositionMs={getPositionMs}
+                    getRenderPositionMs={getRenderPositionMs}
                     isRtl={isRtl}
                     isRunning={isPlaying}
                     playbackSpeed={view.playbackSpeed}
@@ -325,6 +326,7 @@ function Hero({
   startMs,
   endMs,
   getPositionMs,
+  getRenderPositionMs,
   isRtl,
   isRunning,
   playbackSpeed = 1,
@@ -341,6 +343,7 @@ function Hero({
   startMs: number;
   endMs: number | null;
   getPositionMs: () => number;
+  getRenderPositionMs: () => number;
   isRtl: boolean;
   isRunning: boolean;
   playbackSpeed?: number;
@@ -463,6 +466,7 @@ function Hero({
                 <SungText
                   syllables={line.syllables}
                   getPositionMs={getPositionMs}
+                  getRenderPositionMs={getRenderPositionMs}
                   isRtl={isRtl}
                   isRunning={isRunning}
                   playbackSpeed={playbackSpeed}
