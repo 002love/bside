@@ -42,11 +42,32 @@ const DEFAULT_PALETTE: AccentPalette = {
 
 const FALLBACK_HUES = [18, 345, 212, 152, 268, 36, 188, 326] as const;
 
-/** Extracted palettes by image URL; `null` means the image had no usable pixels or failed. */
+/** Extracted palettes by image URL; `null` means the image had no usable pixels. */
 const PALETTE_CACHE_LIMIT = 256;
 const paletteCache = new Map<string, AccentPalette | null>();
 const inflight = new Map<string, Promise<AccentPalette | null>>();
 const paletteListeners = new Map<string, Set<() => void>>();
+/**
+ * Covers that could not be loaded the last time. Nothing else is kept of them, so whoever wants
+ * their colors asks `imageCache` again, and that alone decides when there is another request.
+ */
+const unloaded = new Set<string>();
+
+function noteLoaded(url: string, isLoaded: boolean): void {
+  unloaded.delete(url);
+  if (isLoaded) return;
+  unloaded.add(url);
+  if (unloaded.size > PALETTE_CACHE_LIMIT) unloaded.delete(unloaded.values().next().value!);
+}
+
+/**
+ * What `cache` has for the cover at `url`. Until one that could not be loaded is there it is `null`,
+ * so the cover has no colors, and not those of the one before it.
+ */
+function peek<T>(cache: ReadonlyMap<string, T>, key: string, url: string): T | null | undefined {
+  const known = cache.get(key);
+  return known === undefined && unloaded.has(url) ? null : known;
+}
 
 function subscribeKey(
   registry: Map<string, Set<() => void>>,
@@ -266,7 +287,7 @@ function rememberPalette(url: string, palette: AccentPalette | null): void {
  * or `undefined` if it hasn't been extracted yet.
  */
 export function peekPalette(url: string): AccentPalette | null | undefined {
-  return paletteCache.get(url);
+  return peek(paletteCache, url, url);
 }
 
 /** Covers are read this small: enough to tell their colors, and quick. */
@@ -390,7 +411,7 @@ export function paletteFromImage(img: CanvasImageSource): AccentPalette | null {
  */
 const PIXEL_CACHE_LIMIT = 16;
 const pixelCache = new Map<string, SampledCover | null>();
-const pixelInflight = new Map<string, Promise<SampledCover | null>>();
+const pixelInflight = new Map<string, Promise<SampledCover | null | undefined>>();
 
 function rememberSample(url: string, sample: SampledCover | null): void {
   pixelCache.delete(url);
@@ -402,7 +423,8 @@ function rememberSample(url: string, sample: SampledCover | null): void {
   }
 }
 
-function loadCoverSample(url: string): Promise<SampledCover | null> {
+/** `null` if the cover has no usable pixels, `undefined` if it could not be loaded for now. */
+function loadCoverSample(url: string): Promise<SampledCover | null | undefined> {
   const cached = pixelCache.get(url);
   if (cached !== undefined) {
     pixelCache.delete(url);
@@ -413,11 +435,15 @@ function loadCoverSample(url: string): Promise<SampledCover | null> {
   if (existing) return existing;
   if (typeof document === 'undefined') return Promise.resolve(null);
 
-  const promise = readCover(url, readPixels)
-    .then((rgba) => (rgba ? { rgba, oklab: pixelsToOklab(rgba) } : null))
+  const promise = readCover(url)
+    .then(
+      (rgba) => (rgba ? { rgba, oklab: pixelsToOklab(rgba) } : null),
+      () => undefined,
+    )
     .catch(() => null)
     .then((sample) => {
-      rememberSample(url, sample);
+      noteLoaded(url, sample !== undefined);
+      if (sample !== undefined) rememberSample(url, sample);
       pixelInflight.delete(url);
       return sample;
     });
@@ -430,9 +456,16 @@ function loadCoverSample(url: string): Promise<SampledCover | null> {
  * variant directly with CORS (falling back to the original URL with CORS on error),
  * eliminating the guaranteed `SecurityError` double-fetch + 640x640 decode. Other
  * same-origin/unknown URLs still reuse `loadImage(url)` and fall back to CORS only
- * if the canvas is tainted.
+ * if the canvas is tainted. Rejects only if the cover can't be loaded; `null` means it can't be read.
  */
-function readCover<T>(url: string, read: (img: HTMLImageElement) => T): Promise<T> {
+function readCover(url: string): Promise<Uint8ClampedArray | null> {
+  const read = (img: HTMLImageElement) => {
+    try {
+      return readPixels(img);
+    } catch {
+      return null;
+    }
+  };
   const sampleUrl = spotifyCoverUrl(url, 'sample');
   if (sampleUrl !== url) {
     return loadCorsImage(sampleUrl)
@@ -444,19 +477,17 @@ function readCover<T>(url: string, read: (img: HTMLImageElement) => T): Promise<
   }
   return loadImage(url).then((img) => {
     try {
-      return read(img);
+      return readPixels(img);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'SecurityError') {
-        return loadCorsImage(url).then(read);
-      }
-      throw err;
+      const isTainted = err instanceof DOMException && err.name === 'SecurityError';
+      return isTainted ? loadCorsImage(url).then(read) : null;
     }
   });
 }
 
 /**
  * Extracts the palette of the image at `url` (once per URL). Resolves to `null` if the image
- * can't be loaded or read.
+ * can't be read, or can't be loaded for now.
  */
 export function extractPalette(url: string): Promise<AccentPalette | null> {
   const known = paletteCache.get(url);
@@ -468,12 +499,13 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
   if (typeof document === 'undefined') return Promise.resolve(null);
 
   const promise = loadCoverSample(url)
-    .then((sample) => (sample ? paletteFromSample(sample) : null))
+    .then((sample) => sample && paletteFromSample(sample))
     .catch(() => null)
     .then((palette) => {
-      rememberPalette(url, palette);
       inflight.delete(url);
-      return palette;
+      if (palette !== undefined) rememberPalette(url, palette);
+      else notifyKey(paletteListeners, url);
+      return palette ?? null;
     });
 
   inflight.set(url, promise);
@@ -613,8 +645,7 @@ export function useCoverAccent(
   );
 
   useEffect(() => {
-    if (!url || peekPalette(url) !== undefined) return;
-    void extractPalette(url);
+    if (url && !paletteCache.has(url)) void extractPalette(url);
   }, [url]);
 
   return palette;
@@ -627,7 +658,7 @@ const BLUR_CACHE_LIMIT = 8;
 const glowCache = new Map<string, Promise<string | null>>();
 const glowResolved = new Map<string, string | null>();
 const glowListeners = new Map<string, Set<() => void>>();
-const blurCache = new Map<string, Promise<BlurredCoverOklab | null>>();
+const blurCache = new Map<string, Promise<BlurredCoverOklab | null | undefined>>();
 
 function encodeCanvasUrl(canvas: HTMLCanvasElement): Promise<string | null> {
   if (
@@ -663,12 +694,22 @@ function encodeGlowPixels(pixels: Uint8ClampedArray<ArrayBuffer>): Promise<strin
   return encodeCanvasUrl(canvas);
 }
 
-function loadBlurredCover(url: string): Promise<BlurredCoverOklab | null> {
+/** A cover that could not be loaded is not waited for any more: the next one who asks begins anew. */
+function forget<T>(cache: Map<string, Promise<T>>, key: string, own: Promise<T> | undefined): void {
+  if (cache.get(key) === own) cache.delete(key);
+}
+
+function loadBlurredCover(url: string): Promise<BlurredCoverOklab | null | undefined> {
   let cached = blurCache.get(url);
   if (!cached) {
-    cached = loadCoverSample(url)
-      .then((sample) => (sample ? blurCoverFromOklab(sample.oklab, SAMPLE_SIZE, GLOW_SIZE) : null))
-      .catch(() => null);
+    const own = loadCoverSample(url)
+      .then((sample) => sample && blurCoverFromOklab(sample.oklab, SAMPLE_SIZE, GLOW_SIZE))
+      .catch(() => null)
+      .then((blurred) => {
+        if (blurred === undefined) forget(blurCache, url, own);
+        return blurred;
+      });
+    cached = own;
   }
   blurCache.delete(url);
   blurCache.set(url, cached);
@@ -687,17 +728,16 @@ function loadGlow(url: string, isBright: boolean): Promise<string | null> {
   const key = glowKey(url, isBright);
   let glow = glowCache.get(key);
   if (!glow) {
-    glow = loadBlurredCover(url)
-      .then((blurred) => {
-        if (!blurred) return null;
-        return encodeGlowPixels(renderGlowFromBlur(blurred, isBright));
-      })
+    const own = loadBlurredCover(url)
+      .then((blurred) => blurred && encodeGlowPixels(renderGlowFromBlur(blurred, isBright)))
       .catch(() => null)
       .then((result) => {
-        glowResolved.set(key, result);
+        if (result === undefined) forget(glowCache, key, own);
+        else glowResolved.set(key, result);
         notifyKey(glowListeners, key);
-        return result;
+        return result ?? null;
       });
+    glow = own;
   }
   glowCache.delete(key);
   glowCache.set(key, glow);
@@ -728,7 +768,7 @@ export function useCoverGlow(coverUrl?: string | null, isBright = false): string
   );
   const glow = useStickyExternalValue<string | null>(
     subscribe,
-    () => (key ? glowResolved.get(key) : null),
+    () => (coverUrl && key ? peek(glowResolved, key, coverUrl) : null),
     () => null,
   );
 
@@ -748,16 +788,19 @@ const lampListeners = new Map<string, Set<() => void>>();
 function loadLamps(url: string): Promise<readonly string[] | null> {
   let lamps = lampCache.get(url);
   if (!lamps) {
-    lamps = loadCoverSample(url)
-      .then((sample) =>
-        sample ? lampColorsFromOklab(sample.oklab).map(([r, g, b]) => `rgb(${r} ${g} ${b})`) : null,
+    const own = loadCoverSample(url)
+      .then(
+        (sample) =>
+          sample && lampColorsFromOklab(sample.oklab).map(([r, g, b]) => `rgb(${r} ${g} ${b})`),
       )
       .catch(() => null)
       .then((result) => {
-        lampResolved.set(url, result);
+        if (result === undefined) forget(lampCache, url, own);
+        else lampResolved.set(url, result);
         notifyKey(lampListeners, url);
-        return result;
+        return result ?? null;
       });
+    lamps = own;
   }
   lampCache.delete(url);
   lampCache.set(url, lamps);
@@ -780,7 +823,7 @@ export function useCoverLamps(coverUrl?: string | null): readonly string[] | nul
   );
   const lamps = useStickyExternalValue<readonly string[] | null>(
     subscribe,
-    () => (key ? lampResolved.get(key) : null),
+    () => (key ? peek(lampResolved, key, key) : null),
     () => null,
   );
 
@@ -791,3 +834,16 @@ export function useCoverLamps(coverUrl?: string | null): readonly string[] | nul
 
   return lamps;
 }
+
+/** Covers that are on the screen without their colors get them once the network is back. */
+function askForShown(): void {
+  for (const url of [...unloaded]) {
+    if (paletteListeners.has(url)) void extractPalette(url);
+    if (lampListeners.has(url)) void loadLamps(url);
+    for (const isBright of [false, true]) {
+      if (glowListeners.has(glowKey(url, isBright))) void loadGlow(url, isBright);
+    }
+  }
+}
+// After `imageCache`, which has forgotten by then what failed: it is loaded before this module.
+if (typeof window !== 'undefined') window.addEventListener('online', askForShown);

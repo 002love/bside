@@ -49,6 +49,14 @@ function lookUp(cache: Cache, url: string): Entry | undefined {
   return entry?.status === 'error' && Date.now() >= entry.againAt ? undefined : entry;
 }
 
+/** The network is back, so whatever failed is worth another try right away. */
+function forgetFailures(): void {
+  for (const cache of [entries, corsEntries]) {
+    for (const [url, { status }] of cache) if (status === 'error') cache.delete(url);
+  }
+}
+if (typeof window !== 'undefined') window.addEventListener('online', forgetFailures);
+
 /** Puts `entry` to the end, where it stays the longest. */
 function touch(cache: Cache, url: string, entry: Entry): void {
   cache.delete(url);

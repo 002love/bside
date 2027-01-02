@@ -10,6 +10,7 @@ import {
   preloadCovers,
   useCoverAccent,
   useCoverGlow,
+  useCoverLamps,
 } from './extractColor';
 import { clearImageCache, isImageReady } from './imageCache';
 
@@ -37,6 +38,8 @@ class FakeImage {
 /** Solid color of each fake image, and URLs whose plain (non-CORS) copy taints the canvas. */
 const COLORS: Record<string, number> = {};
 const CROSS_ORIGIN = new Set<string>();
+/** Loads, but there is nothing to see on it. */
+const EMPTY = new Set<string>();
 
 function fakeContext() {
   let drawn: FakeImage | null = null;
@@ -54,10 +57,11 @@ function fakeContext() {
         data[i] = (color >> 16) & 255;
         data[i + 1] = (color >> 8) & 255;
         data[i + 2] = color & 255;
-        data[i + 3] = 255;
+        data[i + 3] = EMPTY.has(drawn!.src) ? 0 : 255;
       }
       return { data };
     },
+    putImageData() {},
   };
 }
 
@@ -139,6 +143,119 @@ describe('useCoverAccent', () => {
 
     await render(null);
     expect(accent()).toBe(fallbackPaletteForSeed('seed').accent);
+  });
+});
+
+describe('a cover that could not be loaded', () => {
+  const RED = paletteFromRgbInt(0xd0202a).accent;
+  const FALLBACK = fallbackPaletteForSeed('seed').accent;
+
+  const fail = (url: string) =>
+    act(async () => {
+      requestsFor(url).at(-1)!.onerror?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.stubGlobal('ImageData', class {});
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(new Blob()));
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:glow');
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gets its colors when the song comes up again', async () => {
+    COLORS['/lost-1.jpg'] = 0xd0202a;
+    await render('/lost-1.jpg');
+    await fail('/lost-1.jpg');
+    expect(accent()).toBe(FALLBACK);
+
+    await render(null);
+    later(31_000);
+    await render('/lost-1.jpg');
+    expect(requestsFor('/lost-1.jpg')).toHaveLength(2);
+    await finishLoading('/lost-1.jpg', 1);
+    expect(accent()).toBe(RED);
+  });
+
+  it('never has the colors of the song before it, and is not asked for too early', async () => {
+    COLORS['/blue-2.jpg'] = 0x2040d0;
+    await render('/lost-2.jpg');
+    await fail('/lost-2.jpg');
+    await render('/blue-2.jpg');
+    await finishLoading('/blue-2.jpg');
+
+    await render('/lost-2.jpg');
+    expect(accent()).toBe(FALLBACK);
+    expect(peekPalette('/lost-2.jpg')).toBeNull();
+    expect(requestsFor('/lost-2.jpg')).toHaveLength(1);
+
+    await render('/blue-2.jpg');
+    later(31_000);
+    await render('/lost-2.jpg');
+    expect(requestsFor('/lost-2.jpg')).toHaveLength(2);
+    expect(accent()).toBe(FALLBACK);
+  });
+
+  it('gets its light and its lamps as well', async () => {
+    COLORS['/lost-3.jpg'] = 0xd0202a;
+    function Room({ url }: { url: string | null }) {
+      const dark = useCoverGlow(url, false);
+      const bright = useCoverGlow(url, true);
+      const lamps = useCoverLamps(url);
+      return <p>{[dark, bright, lamps?.length].join(' ')}</p>;
+    }
+    const show = (url: string | null) => act(async () => root.render(<Room url={url} />));
+    await show('/lost-3.jpg');
+    await fail('/lost-3.jpg');
+    expect(container.textContent).toBe('  ');
+    await show(null);
+    later(31_000);
+    await show('/lost-3.jpg');
+    await finishLoading('/lost-3.jpg', 1);
+    expect(container.textContent).toBe('blob:glow blob:glow 4');
+    expect(requestsFor('/lost-3.jpg')).toHaveLength(2);
+  });
+
+  it('gets its colors on the screen once the network is back', async () => {
+    COLORS['/lost-4.jpg'] = 0xd0202a;
+    const online = () =>
+      act(async () => {
+        window.dispatchEvent(new Event('online'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    await render('/lost-4.jpg');
+    await fail('/lost-4.jpg');
+    later(60 * 60_000);
+    expect(requestsFor('/lost-4.jpg')).toHaveLength(1);
+
+    // Right away, whatever is left of the wait, and once for every time.
+    await online();
+    expect(requestsFor('/lost-4.jpg')).toHaveLength(2);
+    await fail('/lost-4.jpg');
+    expect(requestsFor('/lost-4.jpg')).toHaveLength(2);
+    await online();
+    await finishLoading('/lost-4.jpg', 2);
+    expect(accent()).toBe(RED);
+
+    await online();
+    expect(requestsFor('/lost-4.jpg')).toHaveLength(3);
+  });
+
+  it('is something else than one without any color, which is read only once', async () => {
+    EMPTY.add('/empty-5.jpg');
+    await render('/empty-5.jpg');
+    await finishLoading('/empty-5.jpg');
+    expect(peekPalette('/empty-5.jpg')).toBeNull();
+    await render(null);
+    clearImageCache();
+    later(60 * 60_000);
+    await render('/empty-5.jpg');
+    expect(accent()).toBe(FALLBACK);
+    expect(requestsFor('/empty-5.jpg')).toHaveLength(1);
   });
 });
 
