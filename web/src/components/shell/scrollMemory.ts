@@ -1,3 +1,5 @@
+import { placePage } from '@/hooks/useVirtualWindow';
+
 /** How long a page that somebody came back to waits for its content to be as long as it was. */
 const PATIENCE_MS = 8_000;
 const HANDS = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
@@ -15,7 +17,7 @@ export const placeOf = (step: string): number => places.get(step) ?? 0;
 export function keepScroll(scroller: HTMLElement, step: string): () => void {
   const wanted = placeOf(step);
   const goThere = () => {
-    scroller.scrollTop = wanted;
+    placePage(scroller, wanted);
     return scroller.scrollTop >= wanted - 1;
   };
 

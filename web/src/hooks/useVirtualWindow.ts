@@ -2,6 +2,16 @@ import { useLayoutEffect, useRef, useState, type Key, type RefObject } from 'rea
 
 /** Rows this far above and below the viewport are rendered too, so fast scrolling shows no gaps. */
 const OVERSCAN_PX = 280;
+const PLACED = 'bside:placed';
+
+/**
+ * Puts a page somewhere before it is seen. The lists on it are told at once and have the rows for
+ * that place in the next picture, and not only in the one after it.
+ */
+export function placePage(scroller: HTMLElement, top: number) {
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event(PLACED));
+}
 
 export interface VirtualWindow {
   start: number;
@@ -151,13 +161,20 @@ export function useVirtualWindow(
       scheduleMeasure();
     };
 
+    /** Adds what is missing on the page before the next picture. Rows too many have time. */
+    const fillPage = () => {
+      metricsDirty = true;
+      showRange((range, next) => range.start <= next.start && range.end >= next.end);
+    };
+
     schedule.current = invalidateMetrics;
-    // A list that begins above the page would be empty in its first picture, so what is missing
-    // there comes at once. The rest has time, as the page may still be scrolled to where it was.
-    showRange((range, next) => range.start <= next.start && range.end >= next.end);
+    // A list that begins above the page would be empty in its first picture. The page itself is put
+    // in its place after this, as effects of a parent come later. Then it asks again.
+    fillPage();
     invalidateMetrics();
 
     const scrollTarget: EventTarget = scroller ?? window;
+    scrollTarget.addEventListener(PLACED, fillPage);
     scrollTarget.addEventListener('scroll', scheduleMeasure, { passive: true });
     window.addEventListener('resize', invalidateMetrics, { passive: true });
     const observer = typeof ResizeObserver !== 'undefined'
@@ -177,6 +194,7 @@ export function useVirtualWindow(
     return () => {
       schedule.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      scrollTarget.removeEventListener(PLACED, fillPage);
       scrollTarget.removeEventListener('scroll', scheduleMeasure);
       window.removeEventListener('resize', invalidateMetrics);
       observer?.disconnect();
