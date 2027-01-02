@@ -23,7 +23,8 @@ use super::api::jam::{
     JamCommands, api_jam_clear_queue, api_jam_join, api_jam_leave, api_jam_look,
     api_jam_move_song, api_jam_play_queue_item, api_jam_queue, api_jam_rejoin,
     api_jam_remove_person, api_jam_remove_song, api_jam_search, api_jam_settings, api_jam_start,
-    api_jam_state, api_jam_stream, load_jam_protocol, player_commands_for_the_room,
+    api_jam_state, api_jam_stream, load_jam_protocol, load_jam_protocol_from_db,
+    player_commands_for_the_room,
 };
 use super::api::library::{
     api_album, api_artist, api_artist_releases, api_discovery, api_friends_songs, api_library,
@@ -327,12 +328,37 @@ pub fn build_router_with_options(
     listen_along: Arc<ListenAlongManager>,
     options: RouterOptions,
 ) -> Router {
-    let embeds = options
-        .embeds
-        .unwrap_or_else(|| Arc::new(EmbedHub::load_from_db(&db_path)));
-    let api_token = options
-        .api_token
-        .unwrap_or_else(|| ApiToken::load_with_db(None, &db_path));
+    let startup_db = crate::db::Database::open(&db_path).ok();
+    build_router_with_options_and_db(
+        db_path,
+        cache_dir,
+        live,
+        player,
+        listen_along,
+        options,
+        startup_db.as_ref(),
+    )
+}
+
+pub(super) fn build_router_with_options_and_db(
+    db_path: PathBuf,
+    cache_dir: PathBuf,
+    live: Arc<LiveHub>,
+    player: Arc<PlayerHub>,
+    listen_along: Arc<ListenAlongManager>,
+    options: RouterOptions,
+    startup_db: Option<&crate::db::Database>,
+) -> Router {
+    let embeds = options.embeds.unwrap_or_else(|| {
+        Arc::new(match startup_db {
+            Some(db) => EmbedHub::load_from_database(db),
+            None => EmbedHub::load_from_db(&db_path),
+        })
+    });
+    let api_token = options.api_token.unwrap_or_else(|| match startup_db {
+        Some(db) => ApiToken::load_from_database(None, db),
+        None => ApiToken::load_with_db(None, &db_path),
+    });
     let party = options.party.unwrap_or_else(|| {
         Arc::new(PartyManager::new(
             Arc::new(HubPartyAdapter::new(Arc::clone(&player))),
@@ -344,7 +370,10 @@ pub fn build_router_with_options(
         Arc::new(JamManager::new(Arc::clone(&party), Arc::new(adapter)))
     });
     jam.attach_player_hub(Arc::clone(&player));
-    jam.set_preferred_protocol(load_jam_protocol(&db_path));
+    jam.set_preferred_protocol(match startup_db {
+        Some(db) => load_jam_protocol_from_db(db),
+        None => load_jam_protocol(&db_path),
+    });
     let sleep_timer = options.sleep_timer.unwrap_or_else(|| {
         Arc::new(SleepTimerManager::new(Arc::new(HubPlayerAdapter::new(
             Arc::clone(&player),
@@ -368,15 +397,21 @@ pub fn build_router_with_options(
     let dj = DjHub::new(dj_source, db_path.clone());
     let account_profile = live.account_profile_handle();
     let auth_in_progress = live.auth_in_progress_handle();
-    let pictures = options
-        .pictures
-        .unwrap_or_else(|| PictureStore::beside(&db_path));
+    let pictures = options.pictures.unwrap_or_else(|| match startup_db {
+        Some(db) => PictureStore::beside_with_db(db, &db_path),
+        None => PictureStore::beside(&db_path),
+    });
     let http = reqwest::Client::builder()
         .user_agent(format!("bside/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
+    let readers = Arc::new(if startup_db.is_some() {
+        ReadPool::new_initialized(&db_path)
+    } else {
+        ReadPool::new(&db_path)
+    });
     let state = AppState {
-        readers: Arc::new(ReadPool::new(&db_path)),
+        readers,
         db_path: Arc::new(db_path),
         cache_dir: Arc::new(cache_dir),
         live,
@@ -404,7 +439,7 @@ pub fn build_router_with_options(
         history_import_lock: Arc::new(Semaphore::new(1)),
         http,
     };
-    let discord = super::discord::routes(&state, options.relay_until.clone());
+    let discord = super::discord::routes_with_db(&state, startup_db, options.relay_until.clone());
     if let Some(shutdown) = options.relay_until {
         tokio::spawn(relay::client::publish(state.clone(), shutdown.clone()));
         tokio::spawn(relay::party::host::keep_open(

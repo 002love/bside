@@ -17,7 +17,7 @@ mod tests;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
@@ -234,6 +234,9 @@ pub struct LibraryHub {
     names: Remembered<String, Option<String>>,
     songs: Mutex<HashMap<String, Song>>,
     tunings: Mutex<KnownTunings>,
+    /// Per-account shelf arrangement and monotonic mutation generation kept together under one
+    /// lock so generation bumps and map updates are atomic against concurrent cache-miss loads.
+    shelves: RwLock<(u64, HashMap<String, Shelf>)>,
 }
 
 impl LibraryHub {
@@ -280,6 +283,7 @@ impl LibraryHub {
             ),
             songs: Mutex::new(HashMap::new()),
             tunings: Mutex::default(),
+            shelves: RwLock::new((0, HashMap::new())),
         }
     }
 
@@ -661,6 +665,9 @@ impl LibraryHub {
         self.sizes.lock().expect("library sizes").clear();
         self.moved_songs.lock().expect("moved songs").clear();
         self.songs.lock().expect("library songs").clear();
+        let mut shelves = self.shelves.write().expect("library shelves");
+        shelves.0 = shelves.0.wrapping_add(1);
+        shelves.1.clear();
     }
 
     /// The account to answer for. What was remembered for another one is dropped.
@@ -975,14 +982,37 @@ impl LibraryHub {
         last.filter(|last| account.is_none_or(|account| last.account == account))
     }
 
+    fn shelf_cache_lookup_or_gen(&self, account: &str) -> Result<Shelf, u64> {
+        let shelves = self.shelves.read().expect("library shelves");
+        match shelves.1.get(account) {
+            Some(cached) => Ok(cached.clone()),
+            None => Err(shelves.0),
+        }
+    }
+
+    fn cache_loaded_shelf(&self, account: &str, generation: u64, loaded: Shelf) -> Shelf {
+        let mut shelves = self.shelves.write().expect("library shelves");
+        if shelves.0 == generation {
+            shelves.1.insert(account.to_string(), loaded.clone());
+            loaded
+        } else {
+            shelves.1.get(account).cloned().unwrap_or(loaded)
+        }
+    }
+
     async fn shelf(&self, account: &str) -> anyhow::Result<Shelf> {
+        let generation = match self.shelf_cache_lookup_or_gen(account) {
+            Ok(cached) => return Ok(cached),
+            Err(generation) => generation,
+        };
         let db_path = self.db_path.clone();
         let key = format!("{SHELF_KEY}{account}");
-        let shelf = tokio::task::spawn_blocking(move || {
+        let loaded = tokio::task::spawn_blocking(move || {
             Database::open(&db_path)?.get_setting_json::<Shelf>(&key)
         })
-        .await??;
-        Ok(shelf.unwrap_or_default())
+        .await??
+        .unwrap_or_default();
+        Ok(self.cache_loaded_shelf(account, generation, loaded))
     }
 }
 

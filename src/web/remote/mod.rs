@@ -50,7 +50,12 @@ pub struct ServerChoice {
 
 impl ServerChoice {
     pub fn load(db_path: PathBuf, own_port: u16) -> Result<Self> {
-        let stored = Database::open(&db_path)?
+        let db = Database::open(&db_path)?;
+        Self::load_from_db(&db, db_path, own_port)
+    }
+
+    pub fn load_from_db(db: &Database, db_path: PathBuf, own_port: u16) -> Result<Self> {
+        let stored = db
             .get_setting_json::<Option<Stored>>(SETTINGS_KEY)
             .context("Failed to read which server the app is connected to")?
             .flatten()

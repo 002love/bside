@@ -138,4 +138,62 @@ describe('ListenAlongProvider SSE deduplication', () => {
     expect(renders).toBeGreaterThan(rendersAfterHydration);
     expect(latestSyncCount).toBe(2);
   });
+
+  it('defers startup REST GET while SSE is connecting and falls back after 400ms', async () => {
+    vi.useFakeTimers();
+    class ConnectingEventSource extends EventTarget {
+      static CLOSED = 2;
+      static last: ConnectingEventSource;
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        super();
+        ConnectingEventSource.last = this;
+      }
+      close() {
+        this.readyState = 2;
+      }
+    }
+    vi.stubGlobal('EventSource', ConnectingEventSource);
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(BASE_STATE),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    let latestSync = 0;
+    function Consumer() {
+      latestSync = useListenAlongState().syncCount;
+      return null;
+    }
+
+    try {
+      await act(async () => {
+        root.render(
+          <ListenAlongProvider options={{ fallbackPollMs: 5_000 }}>
+            <Consumer />
+          </ListenAlongProvider>,
+        );
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // SSE delivers before 400ms -> no REST GET.
+      await act(async () => {
+        ConnectingEventSource.last.readyState = 1;
+        ConnectingEventSource.last.onopen?.();
+        ConnectingEventSource.last.dispatchEvent(
+          new MessageEvent('listen_along', {
+            data: JSON.stringify({ ...BASE_STATE, sync_count: 7 }),
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(latestSync).toBe(7);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

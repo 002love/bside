@@ -1,15 +1,15 @@
 use std::borrow::Cow;
 
 use axum::body::Bytes;
-use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use rust_embed::Embed;
+use rust_embed::{Embed, EmbeddedFile};
 
 #[derive(Embed)]
 #[folder = "web/dist"]
 struct WebAssets;
 
-pub(super) async fn serve_static(uri: Uri) -> Response {
+pub(super) async fn serve_static(uri: Uri, headers: HeaderMap) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
     let path = if raw_path.is_empty() {
         "index.html"
@@ -20,14 +20,14 @@ pub(super) async fn serve_static(uri: Uri) -> Response {
     if path != ".gitkeep"
         && let Some(asset) = WebAssets::get(path)
     {
-        return asset_response(path, asset.data.into_owned());
+        return embedded_asset_response(path, asset, &headers);
     }
 
     // SPA fallback for client-side routes (only when not requesting a missing file with an extension)
     if !path.contains('.')
         && let Some(index) = WebAssets::get("index.html")
     {
-        return asset_response("index.html", index.data.into_owned());
+        return embedded_asset_response("index.html", index, &headers);
     }
 
     (
@@ -39,12 +39,47 @@ pub(super) async fn serve_static(uri: Uri) -> Response {
 
 /// Files in `assets/` carry a hash of their content in the name, so a copy never goes out of date.
 /// Everything else, above all the page that names them, is checked again on every visit.
+fn is_immutable_asset(path: &str) -> bool {
+    path.starts_with("assets/")
+}
+
 fn cache_control(path: &str) -> HeaderValue {
-    HeaderValue::from_static(if path.starts_with("assets/") {
+    HeaderValue::from_static(if is_immutable_asset(path) {
         "max-age=31536000, immutable"
     } else {
         "no-cache"
     })
+}
+
+fn format_etag(sha256: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(34);
+    out.push('"');
+    for &byte in &sha256[..16] {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out.push('"');
+    out
+}
+
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|candidate| {
+            candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
+        })
+}
+
+fn cow_to_bytes(data: Cow<'static, [u8]>) -> Bytes {
+    match data {
+        Cow::Borrowed(bytes) => Bytes::from_static(bytes),
+        Cow::Owned(bytes) => Bytes::from(bytes),
+    }
 }
 
 /// The logo as SVG, for pages that have to do without any other request.
@@ -76,15 +111,34 @@ impl GuestPage {
     fn file(path: &str) -> Option<(String, Bytes)> {
         let file = WebAssets::get(&format!("{}/{path}", Self::FOLDER))?;
         let content_type = mime_guess::from_path(path).first_or_octet_stream();
-        let bytes = match file.data {
-            Cow::Borrowed(bytes) => Bytes::from_static(bytes),
-            Cow::Owned(bytes) => Bytes::from(bytes),
-        };
-        Some((content_type.to_string(), bytes))
+        Some((content_type.to_string(), cow_to_bytes(file.data)))
     }
 }
 
-fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
+fn embedded_asset_response(path: &str, asset: EmbeddedFile, headers: &HeaderMap) -> Response {
+    let etag = (!is_immutable_asset(path)).then(|| format_etag(&asset.metadata.sha256_hash()));
+    asset_response(path, cow_to_bytes(asset.data), etag.as_deref(), headers)
+}
+
+fn asset_response(
+    path: &str,
+    bytes: Bytes,
+    etag: Option<&str>,
+    request_headers: &HeaderMap,
+) -> Response {
+    if let Some(etag) = etag
+        && if_none_match_matches(request_headers, etag)
+    {
+        let mut response = StatusCode::NOT_MODIFIED.into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, cache_control(path));
+        if let Ok(value) = HeaderValue::from_str(etag) {
+            response.headers_mut().insert(header::ETAG, value);
+        }
+        return response;
+    }
+
     let mime = mime_guess::from_path(path).first_or_octet_stream();
     let mut response = (StatusCode::OK, bytes).into_response();
     if let Ok(value) = HeaderValue::from_str(mime.as_ref()) {
@@ -93,6 +147,11 @@ fn asset_response(path: &str, bytes: Vec<u8>) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, cache_control(path));
+    if let Some(etag) = etag
+        && let Ok(value) = HeaderValue::from_str(etag)
+    {
+        response.headers_mut().insert(header::ETAG, value);
+    }
     response
 }
 
@@ -102,12 +161,69 @@ mod tests {
 
     #[test]
     fn only_files_with_a_hash_in_their_name_are_kept_for_good() {
-        let kept = asset_response("assets/index-BaNSE4I_.js", Vec::new());
+        let empty = HeaderMap::new();
+        let kept = asset_response("assets/index-BaNSE4I_.js", Bytes::new(), None, &empty);
         assert_eq!(
             kept.headers()[header::CACHE_CONTROL],
             "max-age=31536000, immutable"
         );
-        let page = asset_response("index.html", Vec::new());
+        assert!(!kept.headers().contains_key(header::ETAG));
+        let page = asset_response("index.html", Bytes::new(), Some("\"abc123\""), &empty);
         assert_eq!(page.headers()[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(page.headers()[header::ETAG], "\"abc123\"");
+    }
+
+    #[test]
+    fn etag_returns_304_not_modified_for_matching_if_none_match() {
+        let hash = [0xab; 32];
+        let etag = format_etag(&hash);
+        assert_eq!(etag, "\"abababababababababababababababab\"");
+
+        // Exact match -> 304
+        let mut req = HeaderMap::new();
+        req.insert(header::IF_NONE_MATCH, etag.parse().unwrap());
+        let resp = asset_response(
+            "index.html",
+            Bytes::from_static(b"<html></html>"),
+            Some(&etag),
+            &req,
+        );
+        assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(resp.headers()[header::ETAG], etag.as_str());
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-cache");
+
+        // Weak ETag and multi-ETag header -> 304
+        let mut weak_req = HeaderMap::new();
+        weak_req.insert(
+            header::IF_NONE_MATCH,
+            format!("\"other\", W/{etag}").parse().unwrap(),
+        );
+        let weak_resp = asset_response(
+            "favicon.svg",
+            Bytes::from_static(b"<svg/>"),
+            Some(&etag),
+            &weak_req,
+        );
+        assert_eq!(weak_resp.status(), StatusCode::NOT_MODIFIED);
+
+        // Non-matching ETag -> 200 with ETag
+        let mut miss_req = HeaderMap::new();
+        miss_req.insert(header::IF_NONE_MATCH, "\"different\"".parse().unwrap());
+        let miss_resp = asset_response(
+            "manifest.webmanifest",
+            Bytes::from_static(b"{}"),
+            Some(&etag),
+            &miss_req,
+        );
+        assert_eq!(miss_resp.status(), StatusCode::OK);
+        assert_eq!(miss_resp.headers()[header::ETAG], etag.as_str());
+    }
+
+    #[test]
+    fn cow_borrowed_stays_zero_copy_static_bytes() {
+        static DATA: &[u8] = b"hello world";
+        let bytes = cow_to_bytes(Cow::Borrowed(DATA));
+        assert_eq!(bytes.as_ptr(), DATA.as_ptr());
+        assert_eq!(&bytes[..], DATA);
     }
 }

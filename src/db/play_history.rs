@@ -74,105 +74,108 @@ impl Database {
         // A play ahead of the clock would make the logger take what comes next for old news.
         let now_ms = Utc::now().timestamp_millis();
         // Taken before the first read, so a play cannot be recorded in between.
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let mut added = 0;
-        let mut next = later;
-        for play in plays {
-            // Skip invalid/future timestamps BEFORE updating `next` so a future entry never
-            // pollutes `after` or bypasses the settle window for the preceding play.
-            if play.started_at_ms <= 0 || play.started_at_ms > now_ms {
-                continue;
-            }
-            let raw_after = next.replace(play);
-            let Some(track) = tracks.get(&play.uri) else {
-                continue;
-            };
-            // Only treat `after` as chronologically following `play` when ordered properly.
-            let after = raw_after.filter(|a| a.started_at_ms >= play.started_at_ms);
-            if after.is_some_and(|after| after.started_at_ms - play.started_at_ms < SHORTEST_PLAY_MS)
-            {
-                continue;
-            }
-            // Defer brand-new unsettled newest revision so a quick skip or live PlayTracker
-            // observation resolves first.
-            if after.is_none() && now_ms.saturating_sub(play.started_at_ms) < SETTLE_WINDOW_MS {
-                continue;
-            }
-
-            // 1. Same track near this start time (respecting intervening plays of other songs).
-            let window_ms = track_dedupe_window_ms(track.duration_ms);
-            if self.has_same_track_duplicate_near(
-                &user.uri,
-                &play.uri,
-                play.started_at_ms,
-                window_ms,
-                after,
-            )? {
-                continue;
-            }
-
-            // 2. Falls strictly inside an already-recorded live play's [played_at_ms, ended_at_ms)
-            //    span (e.g. a live play that was paused and resumed, or is still actively playing).
-            if self.has_live_play_spanning(&user.uri, &play.uri, play.started_at_ms, now_ms)? {
-                continue;
-            }
-
-            // 3. Paused before bside started/resumed watching: if the very next recorded play is
-            //    a live listen of this exact song within PAUSE_RESUME_MAX_MS and nothing in the
-            //    history separates or already accounts for it, treat them as one listen.
-            let next_db = self.next_listen_after(&user.uri, play.started_at_ms)?;
-            if let Some(ref next_listen) = next_db
-                && !next_listen.imported
-                && next_listen.track_uri == play.uri
-                && next_listen.played_at_ms - play.started_at_ms <= PAUSE_RESUME_MAX_MS
-            {
-                let after_separates_or_accounts = after.is_some_and(|after| {
-                    after.started_at_ms < next_listen.played_at_ms
-                        || (after.uri == next_listen.track_uri
-                            && (after.started_at_ms - next_listen.played_at_ms).abs() <= window_ms)
-                });
-                if !after_separates_or_accounts {
+        self.with_data_write_tx(|db| {
+            let mut added = 0;
+            let mut next = later;
+            for play in plays {
+                // Skip invalid/future timestamps BEFORE updating `next` so a future entry never
+                // pollutes `after` or bypasses the settle window for the preceding play.
+                if play.started_at_ms <= 0 || play.started_at_ms > now_ms {
                     continue;
                 }
-            }
+                let raw_after = next.replace(play);
+                let Some(track) = tracks.get(&play.uri) else {
+                    continue;
+                };
+                // Only treat `after` as chronologically following `play` when ordered properly.
+                let after = raw_after.filter(|a| a.started_at_ms >= play.started_at_ms);
+                if after
+                    .is_some_and(|after| after.started_at_ms - play.started_at_ms < SHORTEST_PLAY_MS)
+                {
+                    continue;
+                }
+                // Defer brand-new unsettled newest revision so a quick skip or live PlayTracker
+                // observation resolves first.
+                if after.is_none() && now_ms.saturating_sub(play.started_at_ms) < SETTLE_WINDOW_MS
+                {
+                    continue;
+                }
 
-            let inserted = self.insert_listen(&FriendActivity {
-                timestamp: play.started_at_ms,
-                playing: false,
-                user: user.clone(),
-                track: track.clone(),
-            })?;
-            if !inserted {
-                continue;
-            }
+                // 1. Same track near this start time (respecting intervening plays of other songs).
+                let window_ms = track_dedupe_window_ms(track.duration_ms);
+                if db.has_same_track_duplicate_near(
+                    &user.uri,
+                    &play.uri,
+                    play.started_at_ms,
+                    window_ms,
+                    after,
+                )? {
+                    continue;
+                }
 
-            // Nobody hears more of a song than the time until the next one.
-            let next_start_ms = match (
-                after.map(|a| a.started_at_ms),
-                next_db.as_ref().map(|n| n.played_at_ms),
-            ) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
-            let at_most_ms = next_start_ms
-                .map(|next_ms| next_ms - play.started_at_ms)
-                .filter(|&gap_ms| {
-                    gap_ms > 0 && track.duration_ms.is_some_and(|duration| gap_ms < duration)
-                });
-            tx.execute(
-                "
-                UPDATE listen_events
-                SET imported = 1, listened_ms = ?1
-                WHERE user_id = (SELECT id FROM users WHERE user_uri = ?2)
-                  AND track_id = (SELECT id FROM tracks WHERE track_uri = ?3)
-                  AND played_at_ms = ?4
-                ",
-                params![at_most_ms, user.uri, play.uri, play.started_at_ms],
-            )?;
-            added += 1;
-        }
-        tx.commit()?;
-        Ok(added)
+                // 2. Falls strictly inside an already-recorded live play's [played_at_ms, ended_at_ms)
+                //    span (e.g. a live play that was paused and resumed, or is still actively playing).
+                if db.has_live_play_spanning(&user.uri, &play.uri, play.started_at_ms, now_ms)? {
+                    continue;
+                }
+
+                // 3. Paused before bside started/resumed watching: if the very next recorded play is
+                //    a live listen of this exact song within PAUSE_RESUME_MAX_MS and nothing in the
+                //    history separates or already accounts for it, treat them as one listen.
+                let next_db = db.next_listen_after(&user.uri, play.started_at_ms)?;
+                if let Some(ref next_listen) = next_db
+                    && !next_listen.imported
+                    && next_listen.track_uri == play.uri
+                    && next_listen.played_at_ms - play.started_at_ms <= PAUSE_RESUME_MAX_MS
+                {
+                    let after_separates_or_accounts = after.is_some_and(|after| {
+                        after.started_at_ms < next_listen.played_at_ms
+                            || (after.uri == next_listen.track_uri
+                                && (after.started_at_ms - next_listen.played_at_ms).abs()
+                                    <= window_ms)
+                    });
+                    if !after_separates_or_accounts {
+                        continue;
+                    }
+                }
+
+                let inserted = db.insert_listen(&FriendActivity {
+                    timestamp: play.started_at_ms,
+                    playing: false,
+                    user: user.clone(),
+                    track: track.clone(),
+                })?;
+                if !inserted {
+                    continue;
+                }
+
+                // Nobody hears more of a song than the time until the next one.
+                let next_start_ms = match (
+                    after.map(|a| a.started_at_ms),
+                    next_db.as_ref().map(|n| n.played_at_ms),
+                ) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                let at_most_ms = next_start_ms
+                    .map(|next_ms| next_ms - play.started_at_ms)
+                    .filter(|&gap_ms| {
+                        gap_ms > 0 && track.duration_ms.is_some_and(|duration| gap_ms < duration)
+                    });
+                db.conn.execute(
+                    "
+                    UPDATE listen_events
+                    SET imported = 1, listened_ms = ?1
+                    WHERE user_id = (SELECT id FROM users WHERE user_uri = ?2)
+                      AND track_id = (SELECT id FROM tracks WHERE track_uri = ?3)
+                      AND played_at_ms = ?4
+                    ",
+                    params![at_most_ms, user.uri, play.uri, play.started_at_ms],
+                )?;
+                added += 1;
+            }
+            Ok(added)
+        })
     }
 
     /// Checks whether an existing listen of `(user_uri, track_uri)` within `window_ms` represents
@@ -270,71 +273,62 @@ impl Database {
             return self.insert_listen(activity);
         }
 
-        let started_tx = self.conn.is_autocommit();
-        let tx = if started_tx {
-            Some(Transaction::new_unchecked(
-                &self.conn,
-                TransactionBehavior::Immediate,
-            )?)
-        } else {
-            None
-        };
-        let window_ms = track_dedupe_window_ms(activity.duration_ms()).min(SAME_START_MS);
-        let lo = activity.timestamp.saturating_sub(window_ms);
-        let hi = activity.timestamp.saturating_add(window_ms);
+        self.with_data_write_tx(|db| {
+            let window_ms = track_dedupe_window_ms(activity.duration_ms()).min(SAME_START_MS);
+            let lo = activity.timestamp.saturating_sub(window_ms);
+            let hi = activity.timestamp.saturating_add(window_ms);
 
-        let candidates: Vec<(i64, i64)> = {
-            let mut stmt = self.conn.prepare_cached(
-                "
-                SELECT e.id, e.played_at_ms
-                FROM listen_events e
-                WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
-                  AND e.track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
-                  AND e.imported = 1
-                  AND e.played_at_ms BETWEEN ?3 AND ?4
-                ",
-            )?;
-            stmt.query_map(
-                params![&activity.user.uri, &activity.track.uri, lo, hi],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-        };
-
-        let mut ids_to_delete = Vec::new();
-        for (id, existing_ms) in candidates {
-            let diff = (existing_ms - activity.timestamp).abs();
-            if diff <= JITTER_DEDUPE_MS {
-                ids_to_delete.push(id);
-                continue;
-            }
-            let (earlier, later) = if existing_ms < activity.timestamp {
-                (existing_ms, activity.timestamp)
-            } else {
-                (activity.timestamp, existing_ms)
+            let candidates: Vec<(i64, i64)> = {
+                let mut stmt = db.conn.prepare_cached(
+                    "
+                    SELECT e.id, e.played_at_ms
+                    FROM listen_events e
+                    WHERE e.user_id = (SELECT id FROM users WHERE user_uri = ?1)
+                      AND e.track_id = (SELECT id FROM tracks WHERE track_uri = ?2)
+                      AND e.imported = 1
+                      AND e.played_at_ms BETWEEN ?3 AND ?4
+                    ",
+                )?;
+                stmt.query_map(
+                    params![&activity.user.uri, &activity.track.uri, lo, hi],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?
             };
-            if !self.has_other_track_between(
-                &activity.user.uri,
-                &activity.track.uri,
-                earlier,
-                later,
-            )? {
-                ids_to_delete.push(id);
-            }
-        }
 
-        if !ids_to_delete.is_empty() {
-            let mut del = self.conn.prepare_cached("DELETE FROM listen_events WHERE id = ?1")?;
-            for id in ids_to_delete {
-                del.execute(params![id])?;
+            let mut ids_to_delete = Vec::new();
+            for (id, existing_ms) in candidates {
+                let diff = (existing_ms - activity.timestamp).abs();
+                if diff <= JITTER_DEDUPE_MS {
+                    ids_to_delete.push(id);
+                    continue;
+                }
+                let (earlier, later) = if existing_ms < activity.timestamp {
+                    (existing_ms, activity.timestamp)
+                } else {
+                    (activity.timestamp, existing_ms)
+                };
+                if !db.has_other_track_between(
+                    &activity.user.uri,
+                    &activity.track.uri,
+                    earlier,
+                    later,
+                )? {
+                    ids_to_delete.push(id);
+                }
             }
-        }
 
-        let inserted = self.insert_listen(activity)?;
-        if let Some(tx) = tx {
-            tx.commit()?;
-        }
-        Ok(inserted)
+            if !ids_to_delete.is_empty() {
+                let mut del = db
+                    .conn
+                    .prepare_cached("DELETE FROM listen_events WHERE id = ?1")?;
+                for id in ids_to_delete {
+                    del.execute(params![id])?;
+                }
+            }
+
+            db.insert_listen(activity)
+        })
     }
 
     /// True if a live-recorded listen (`imported = 0`) of this track covers `started_at_ms`
@@ -431,14 +425,44 @@ impl Database {
         now_ms: i64,
         newest_play_ms: i64,
     ) -> Result<()> {
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let done = done_key(user_uri);
+        let synced = synced_ms_key(user_uri);
         let safe_newest = newest_play_ms.min(now_ms);
-        let prev_synced = self.history_synced_ms(user_uri)?;
-        let next_synced = prev_synced.map_or(safe_newest, |prev| prev.max(safe_newest));
-        self.set_setting_json(&done_key(user_uri), &now_ms)?;
-        self.set_setting_json(&synced_ms_key(user_uri), &next_synced)?;
-        tx.commit()?;
-        Ok(())
+        let wall_now_ms = Utc::now().timestamp_millis();
+        self.with_disjoint_write(super::cache_sync::DisjointTable::Auxiliary, |conn| {
+            let run = |c: &rusqlite::Connection| -> Result<()> {
+                let raw_prev: Option<String> = c
+                    .query_row(
+                        "SELECT value FROM app_settings WHERE key = ?1",
+                        params![&synced],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let prev_synced = raw_prev
+                    .and_then(|s| serde_json::from_str::<i64>(&s).ok())
+                    .filter(|&ms| ms > 0 && ms <= wall_now_ms.saturating_add(SETTLE_WINDOW_MS));
+                let next_synced = prev_synced.map_or(safe_newest, |prev| prev.max(safe_newest));
+                let done_json = serde_json::to_string(&now_ms)?;
+                let synced_json = serde_json::to_string(&next_synced)?;
+                for (key, json) in [(&done, done_json), (&synced, synced_json)] {
+                    c.execute(
+                        "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+                         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                         WHERE value <> excluded.value",
+                        params![key, json],
+                    )?;
+                }
+                Ok(())
+            };
+            if conn.is_autocommit() {
+                let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+                run(&tx)?;
+                tx.commit()?;
+            } else {
+                run(conn)?;
+            }
+            Ok(())
+        })
     }
 
     /// Imports plays parsed from a local Spotify Extended Streaming History export in chunked
@@ -681,111 +705,113 @@ impl Database {
         let mut last_checked_id = snapshot_max_id;
 
         for chunk in accepted.chunks(CHUNK_SIZE) {
-            let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-            let user_id = upsert_user_conn(&tx, &user.uri, &user.name)?;
+            self.with_data_write_tx(|db| {
+                let tx = &db.conn;
+                let user_id = upsert_user_conn(tx, &user.uri, &user.name)?;
 
-            // Revalidate inside the write transaction against any concurrent live plays or
-            // background syncs that committed after the initial snapshot.
-            {
-                let mut stmt = tx.prepare_cached(
-                    "
-                    SELECT e.id, t.track_uri, e.played_at_ms, e.ended_at_ms, t.duration_ms, e.imported
-                    FROM listen_events e
-                    JOIN tracks t ON t.id = e.track_id
-                    WHERE e.user_id = ?1 AND e.id > ?2
-                    ORDER BY e.id ASC
-                    ",
-                )?;
-                let mut rows = stmt.query(params![user_id, last_checked_id])?;
-                while let Some(row) = rows.next()? {
-                    let id: i64 = row.get(0)?;
-                    if id > last_checked_id {
-                        last_checked_id = id;
-                    }
-                    let track_uri: String = row.get(1)?;
-                    let played_at_ms: i64 = row.get(2)?;
-                    let ended_at_ms: Option<i64> = row.get(3)?;
-                    let duration_ms: Option<i64> = row.get(4)?;
-                    let imported: i64 = row.get(5)?;
-                    concurrent_by_track
-                        .entry(track_uri)
-                        .or_default()
-                        .push(ExistingPlay {
-                            played_at_ms,
-                            ended_at_ms,
-                            duration_ms,
-                            imported: imported != 0,
-                        });
-                }
-            }
-
-            let mut track_ids: HashMap<&str, i64> = HashMap::with_capacity(chunk.len());
-
-            for play in chunk {
-                if let Some(fresh) = concurrent_by_track.get(&play.track_uri)
-                    && fresh
-                        .iter()
-                        .any(|e| is_duplicate_of(play, e, &timeline_all))
+                // Revalidate inside the write transaction against any concurrent live plays or
+                // background syncs that committed after the initial snapshot.
                 {
-                    report.skipped_duplicates += 1;
-                    continue;
-                }
-
-                let track_id = if let Some(&id) = track_ids.get(play.track_uri.as_str()) {
-                    id
-                } else {
-                    let id = upsert_extended_track_conn(
-                        &tx,
-                        &play.track_uri,
-                        &play.track_name,
-                        &play.artist_name,
-                        play.album_name.as_deref(),
-                    )?;
-                    track_ids.insert(play.track_uri.as_str(), id);
-                    id
-                };
-
-                let was_skipped_val = play.was_skipped.map(|b| if b { 1i64 } else { 0i64 });
-                let rows = tx
-                    .prepare_cached(
+                    let mut stmt = tx.prepare_cached(
                         "
-                        INSERT OR IGNORE INTO listen_events (
-                            played_at_ms, logged_at_ms,
-                            user_id, track_id, context_id,
-                            popularity, is_playing_seen,
-                            ended_at_ms, listened_ms, was_skipped,
-                            inferred_repeat, imported
-                        ) VALUES (?1, ?2, ?3, ?4, NULL, NULL, 0, ?5, ?6, ?7, 0, 1)
+                        SELECT e.id, t.track_uri, e.played_at_ms, e.ended_at_ms, t.duration_ms, e.imported
+                        FROM listen_events e
+                        JOIN tracks t ON t.id = e.track_id
+                        WHERE e.user_id = ?1 AND e.id > ?2
+                        ORDER BY e.id ASC
                         ",
-                    )?
-                    .execute(params![
-                        play.played_at_ms,
-                        now_ms,
-                        user_id,
-                        track_id,
-                        play.ended_at_ms,
-                        play.listened_ms,
-                        was_skipped_val,
-                    ])?;
-                if rows > 0 {
-                    report.imported += 1;
-                } else {
-                    report.skipped_duplicates += 1;
+                    )?;
+                    let mut rows = stmt.query(params![user_id, last_checked_id])?;
+                    while let Some(row) = rows.next()? {
+                        let id: i64 = row.get(0)?;
+                        if id > last_checked_id {
+                            last_checked_id = id;
+                        }
+                        let track_uri: String = row.get(1)?;
+                        let played_at_ms: i64 = row.get(2)?;
+                        let ended_at_ms: Option<i64> = row.get(3)?;
+                        let duration_ms: Option<i64> = row.get(4)?;
+                        let imported: i64 = row.get(5)?;
+                        concurrent_by_track
+                            .entry(track_uri)
+                            .or_default()
+                            .push(ExistingPlay {
+                                played_at_ms,
+                                ended_at_ms,
+                                duration_ms,
+                                imported: imported != 0,
+                            });
+                    }
                 }
-            }
 
-            // Advance last_checked_id past rows we just inserted so the next chunk only sees
-            // external concurrent writers.
-            let max_id_now: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(id), 0) FROM listen_events WHERE user_id = ?1",
-                params![user_id],
-                |row| row.get(0),
-            )?;
-            if max_id_now > last_checked_id {
-                last_checked_id = max_id_now;
-            }
+                let mut track_ids: HashMap<&str, i64> = HashMap::with_capacity(chunk.len());
 
-            tx.commit()?;
+                for play in chunk {
+                    if let Some(fresh) = concurrent_by_track.get(&play.track_uri)
+                        && fresh
+                            .iter()
+                            .any(|e| is_duplicate_of(play, e, &timeline_all))
+                    {
+                        report.skipped_duplicates += 1;
+                        continue;
+                    }
+
+                    let track_id = if let Some(&id) = track_ids.get(play.track_uri.as_str()) {
+                        id
+                    } else {
+                        let id = upsert_extended_track_conn(
+                            tx,
+                            &play.track_uri,
+                            &play.track_name,
+                            &play.artist_name,
+                            play.album_name.as_deref(),
+                        )?;
+                        track_ids.insert(play.track_uri.as_str(), id);
+                        id
+                    };
+
+                    let was_skipped_val = play.was_skipped.map(|b| if b { 1i64 } else { 0i64 });
+                    let rows = tx
+                        .prepare_cached(
+                            "
+                            INSERT OR IGNORE INTO listen_events (
+                                played_at_ms, logged_at_ms,
+                                user_id, track_id, context_id,
+                                popularity, is_playing_seen,
+                                ended_at_ms, listened_ms, was_skipped,
+                                inferred_repeat, imported
+                            ) VALUES (?1, ?2, ?3, ?4, NULL, NULL, 0, ?5, ?6, ?7, 0, 1)
+                            ",
+                        )?
+                        .execute(params![
+                            play.played_at_ms,
+                            now_ms,
+                            user_id,
+                            track_id,
+                            play.ended_at_ms,
+                            play.listened_ms,
+                            was_skipped_val,
+                        ])?;
+                    if rows > 0 {
+                        report.imported += 1;
+                    } else {
+                        report.skipped_duplicates += 1;
+                    }
+                }
+
+                // Advance last_checked_id past rows we just inserted so the next chunk only sees
+                // external concurrent writers.
+                let max_id_now: i64 = tx.query_row(
+                    "SELECT COALESCE(MAX(id), 0) FROM listen_events WHERE user_id = ?1",
+                    params![user_id],
+                    |row| row.get(0),
+                )?;
+                if max_id_now > last_checked_id {
+                    last_checked_id = max_id_now;
+                }
+
+                Ok(())
+            })?;
         }
 
         // Reset metadata enrichment cursor so the background worker picks up newly imported tracks.
@@ -851,120 +877,121 @@ impl Database {
         if tracks.is_empty() {
             return Ok(0);
         }
-        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
-        let mut updated = 0usize;
-        for track in tracks.values() {
-            let clean_name = {
-                let n = track.name.trim();
-                (!n.is_empty() && n != track.uri).then_some(n)
-            };
-            let all_artists = if !track.artists.is_empty() {
-                track
-                    .artists
-                    .iter()
-                    .map(|a| a.name.trim())
-                    .filter(|s| !s.is_empty() && *s != "Unknown Artist")
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            } else {
-                track
+        self.with_data_write_tx(|db| {
+            let tx = &db.conn;
+            let mut updated = 0usize;
+            for track in tracks.values() {
+                let clean_name = {
+                    let n = track.name.trim();
+                    (!n.is_empty() && n != track.uri).then_some(n)
+                };
+                let all_artists = if !track.artists.is_empty() {
+                    track
+                        .artists
+                        .iter()
+                        .map(|a| a.name.trim())
+                        .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                } else {
+                    track
+                        .artist
+                        .as_ref()
+                        .map(|a| a.name.trim())
+                        .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let artist_name = track
                     .artist
                     .as_ref()
                     .map(|a| a.name.trim())
                     .filter(|s| !s.is_empty() && *s != "Unknown Artist")
-                    .unwrap_or("")
-                    .to_string()
-            };
-            let artist_name = track
-                .artist
-                .as_ref()
-                .map(|a| a.name.trim())
-                .filter(|s| !s.is_empty() && *s != "Unknown Artist")
-                .or_else(|| {
-                    track
-                        .artists
-                        .first()
-                        .map(|a| a.name.trim())
-                        .filter(|s| !s.is_empty() && *s != "Unknown Artist")
-                });
-            let artist_uri = track
-                .artist
-                .as_ref()
-                .map(|a| a.uri.trim())
-                .filter(|s| s.starts_with("spotify:artist:"))
-                .or_else(|| {
-                    track
-                        .artists
-                        .first()
-                        .map(|a| a.uri.trim())
-                        .filter(|s| s.starts_with("spotify:artist:"))
-                });
-            let album_name = track
-                .album
-                .as_ref()
-                .map(|a| a.name.trim())
-                .filter(|s| !s.is_empty());
-            let album_uri = track
-                .album
-                .as_ref()
-                .map(|a| a.uri.trim())
-                .filter(|s| s.starts_with("spotify:album:"));
-            let duration_ms = track.duration_ms.filter(|&d| d > 0);
-            let explicit_val = track.explicit.map(|b| if b { 1i64 } else { 0i64 });
-            let cover_url = track
-                .cover_url
-                .as_deref()
-                .or(track.image_url.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let all_artists_opt = (!all_artists.is_empty()).then_some(all_artists.as_str());
+                    .or_else(|| {
+                        track
+                            .artists
+                            .first()
+                            .map(|a| a.name.trim())
+                            .filter(|s| !s.is_empty() && *s != "Unknown Artist")
+                    });
+                let artist_uri = track
+                    .artist
+                    .as_ref()
+                    .map(|a| a.uri.trim())
+                    .filter(|s| s.starts_with("spotify:artist:"))
+                    .or_else(|| {
+                        track
+                            .artists
+                            .first()
+                            .map(|a| a.uri.trim())
+                            .filter(|s| s.starts_with("spotify:artist:"))
+                    });
+                let album_name = track
+                    .album
+                    .as_ref()
+                    .map(|a| a.name.trim())
+                    .filter(|s| !s.is_empty());
+                let album_uri = track
+                    .album
+                    .as_ref()
+                    .map(|a| a.uri.trim())
+                    .filter(|s| s.starts_with("spotify:album:"));
+                let duration_ms = track.duration_ms.filter(|&d| d > 0);
+                let explicit_val = track.explicit.map(|b| if b { 1i64 } else { 0i64 });
+                let cover_url = track
+                    .cover_url
+                    .as_deref()
+                    .or(track.image_url.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let all_artists_opt = (!all_artists.is_empty()).then_some(all_artists.as_str());
 
-            let changed = tx
-                .prepare_cached(
-                    "
-                    UPDATE tracks SET
-                        track_name = COALESCE(?2, track_name),
-                        artist_name = COALESCE(?3, artist_name),
-                        artist_uri = COALESCE(?4, artist_uri),
-                        album_name = COALESCE(?5, album_name),
-                        album_uri = COALESCE(?6, album_uri),
-                        all_artists = COALESCE(?7, all_artists),
-                        duration_ms = COALESCE(?8, duration_ms),
-                        explicit = COALESCE(?9, explicit),
-                        track_number = COALESCE(?10, track_number),
-                        disc_number = COALESCE(?11, disc_number),
-                        isrc = COALESCE(NULLIF(?12, ''), isrc),
-                        album_type = COALESCE(NULLIF(?13, ''), album_type),
-                        release_date = COALESCE(NULLIF(?14, ''), release_date),
-                        album_label = COALESCE(NULLIF(?15, ''), album_label),
-                        cover_url = COALESCE(?16, cover_url)
-                    WHERE track_uri = ?1
-                    ",
-                )?
-                .execute(params![
-                    track.uri,
-                    clean_name,
-                    artist_name,
-                    artist_uri,
-                    album_name,
-                    album_uri,
-                    all_artists_opt,
-                    duration_ms,
-                    explicit_val,
-                    track.track_number,
-                    track.disc_number,
-                    track.isrc.as_deref(),
-                    track.album_type.as_deref(),
-                    track.release_date.as_deref(),
-                    track.album_label.as_deref(),
-                    cover_url,
-                ])?;
-            if changed > 0 {
-                updated += 1;
+                let changed = tx
+                    .prepare_cached(
+                        "
+                        UPDATE tracks SET
+                            track_name = COALESCE(?2, track_name),
+                            artist_name = COALESCE(?3, artist_name),
+                            artist_uri = COALESCE(?4, artist_uri),
+                            album_name = COALESCE(?5, album_name),
+                            album_uri = COALESCE(?6, album_uri),
+                            all_artists = COALESCE(?7, all_artists),
+                            duration_ms = COALESCE(?8, duration_ms),
+                            explicit = COALESCE(?9, explicit),
+                            track_number = COALESCE(?10, track_number),
+                            disc_number = COALESCE(?11, disc_number),
+                            isrc = COALESCE(NULLIF(?12, ''), isrc),
+                            album_type = COALESCE(NULLIF(?13, ''), album_type),
+                            release_date = COALESCE(NULLIF(?14, ''), release_date),
+                            album_label = COALESCE(NULLIF(?15, ''), album_label),
+                            cover_url = COALESCE(?16, cover_url)
+                        WHERE track_uri = ?1
+                        ",
+                    )?
+                    .execute(params![
+                        track.uri,
+                        clean_name,
+                        artist_name,
+                        artist_uri,
+                        album_name,
+                        album_uri,
+                        all_artists_opt,
+                        duration_ms,
+                        explicit_val,
+                        track.track_number,
+                        track.disc_number,
+                        track.isrc.as_deref(),
+                        track.album_type.as_deref(),
+                        track.release_date.as_deref(),
+                        track.album_label.as_deref(),
+                        cover_url,
+                    ])?;
+                if changed > 0 {
+                    updated += 1;
+                }
             }
-        }
-        tx.commit()?;
-        Ok(updated)
+            Ok(updated)
+        })
     }
 }
 

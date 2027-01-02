@@ -325,25 +325,37 @@ impl UpdateHub {
     /// Remembers its settings and the last result in the database, because the desktop app can get
     /// a new port, and with it an empty browser storage, on any start.
     pub fn load(db_path: PathBuf, distribution: Distribution, check_locked: bool) -> Self {
-        let (mut stored, notes_cache) = Database::open(&db_path)
-            .map(|db| {
-                let stored = db
-                    .get_setting_json::<Stored>(SETTINGS_KEY)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-                let notes = db
-                    .get_setting_json::<NotesCache>(NOTES_CACHE_KEY)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-                (stored, notes)
-            })
+        match Database::open(&db_path) {
+            Ok(db) => Self::load_from_db(&db, db_path, distribution, check_locked),
+            Err(_) => Self::with_cache(
+                Some(db_path),
+                distribution,
+                check_locked,
+                Stored::default(),
+                NotesCache::default(),
+            ),
+        }
+    }
+
+    pub fn load_from_db(
+        db: &Database,
+        db_path: PathBuf,
+        distribution: Distribution,
+        check_locked: bool,
+    ) -> Self {
+        let mut stored = db
+            .get_setting_json::<Stored>(SETTINGS_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let notes_cache = db
+            .get_setting_json::<NotesCache>(NOTES_CACHE_KEY)
+            .ok()
+            .flatten()
             .unwrap_or_default();
 
         if !check_locked
             && reconcile_startup(&mut stored, Version::current(), Utc::now().timestamp_millis())
-            && let Ok(db) = Database::open(&db_path)
         {
             let _ = db.set_setting_json(SETTINGS_KEY, &stored);
         }

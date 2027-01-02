@@ -1637,3 +1637,102 @@ async fn podcast_search_is_cached_and_reuses_all_search_results() {
         .expect("refetched after keep");
     assert_eq!(setup.source.podcasts_asked.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn shelf_is_cached_in_memory_and_updated_on_mutations() {
+    let setup = Setup::new("shelf-cache");
+    setup.source.fill(&[("one", "a"), ("two", "b")]);
+    let hub = setup.hub();
+
+    // First call populates both library cache and in-memory shelf cache.
+    let initial = hub.library().await.expect("initial library");
+    assert_eq!(initial.library.entries.len(), 2);
+    assert!(initial.pins.is_empty());
+
+    // Mutate shelf through LibraryHub -> updates DB and in-memory shelf cache.
+    let (folder, arranged) = hub.create_folder("Focus", None).await.expect("folder");
+    assert!(matches!(
+        &arranged.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Focus"
+    ));
+
+    // Overwrite shelf row directly in SQLite behind the hub's back to prove subsequent
+    // library() calls hit the in-memory shelf cache without re-opening SQLite.
+    let db = Database::open(&setup.dir.join("test.db")).expect("open db");
+    db.set_setting_json("library_shelf:sam", &serde_json::json!({}))
+        .expect("overwrite db shelf");
+
+    let cached_view = hub.library().await.expect("cached library");
+    assert!(matches!(
+        &cached_view.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Focus"
+    ));
+
+    // Rename folder through LibraryHub -> still sees cached shelf, writes through to DB.
+    let renamed = hub.rename_folder(&folder, "Deep Work").await.expect("rename");
+    assert!(matches!(
+        &renamed.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Deep Work"
+    ));
+
+    // A fresh hub (simulating restart) reads the updated shelf from DB.
+    let restarted = setup.hub().library().await.expect("restarted library");
+    assert!(matches!(
+        &restarted.library.entries[0],
+        LibraryEntry::Folder { name, .. } if name == "Deep Work"
+    ));
+
+    // forget_account clears the in-memory shelf cache so a direct DB change is picked up next time.
+    hub.forget_account().await;
+    db.set_setting_json("library_shelf:sam", &serde_json::json!({}))
+        .expect("clear db shelf");
+    let after_forget = hub.library().await.expect("after forget");
+    assert_eq!(after_forget.library.entries.len(), 2);
+    assert!(
+        after_forget
+            .library
+            .entries
+            .iter()
+            .all(|e| matches!(e, LibraryEntry::Playlist(_)))
+    );
+}
+
+#[tokio::test]
+async fn stale_shelf_load_cannot_overwrite_mutation_or_forget() {
+    let setup = Setup::new("shelf-stale-race");
+    setup.source.fill(&[("one", "a"), ("two", "b")]);
+    let hub = setup.hub();
+
+    // Simulate a cache-miss shelf() load that sampled gen0 before a concurrent create_folder().
+    let gen0 = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect_err("shelf cache starts empty");
+    let _ = hub.create_folder("Focus", None).await.expect("folder");
+    let mutated = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect("mutated shelf should be cached");
+    assert_ne!(mutated, Shelf::default());
+
+    // Stale load finishes after mutation -> must NOT overwrite the cached "Focus" shelf.
+    let returned = hub.cache_loaded_shelf("sam", gen0, Shelf::default());
+    assert_eq!(
+        returned, mutated,
+        "stale load must return the newer cached shelf instead of stale data"
+    );
+    let cached = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect("mutated shelf remains cached");
+    assert_eq!(cached, mutated);
+
+    // Simulate a cache-miss load that sampled gen1 right before forget_account().
+    hub.forget_account().await;
+    let gen1 = hub
+        .shelf_cache_lookup_or_gen("sam")
+        .expect_err("cache cleared by forget_account");
+    hub.forget_account().await;
+    let _ = hub.cache_loaded_shelf("sam", gen1, cached);
+    assert!(
+        hub.shelf_cache_lookup_or_gen("sam").is_err(),
+        "stale load must not repopulate cache after forget_account"
+    );
+}

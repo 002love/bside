@@ -91,20 +91,51 @@ export function useLiveFeed({
 
   useEffect(() => {
     let active = true;
+    let fallbackActive = false;
 
-    const clearFallback = () => {
+    const stopFallbackTimer = () => {
       if (fallbackTimerRef.current != null) {
         window.clearInterval(fallbackTimerRef.current);
         fallbackTimerRef.current = null;
       }
     };
 
-    const startFallback = () => {
-      if (!active || fallbackTimerRef.current != null) return;
+    const startFallbackTimer = () => {
+      if (!active || !fallbackActive || fallbackTimerRef.current != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fallbackTimerRef.current = window.setInterval(() => {
-        if (active) void fetchSnapshot();
+        if (!active) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stopFallbackTimer();
+          return;
+        }
+        void fetchSnapshot();
       }, FALLBACK_POLL_MS);
     };
+
+    const clearFallback = () => {
+      fallbackActive = false;
+      stopFallbackTimer();
+    };
+
+    const startFallback = () => {
+      fallbackActive = true;
+      startFallbackTimer();
+    };
+
+    const handleVisibility = () => {
+      if (!active) return;
+      if (document.visibilityState === 'hidden') {
+        stopFallbackTimer();
+      } else if (fallbackActive) {
+        void fetchSnapshot();
+        startFallbackTimer();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
 
     // Initial hydration
     const first = takeFirstLive();
@@ -146,6 +177,9 @@ export function useLiveFeed({
     return () => {
       active = false;
       clearFallback();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
       stopListening();
     };
   }, [commitSnapshot, fetchSnapshot]);

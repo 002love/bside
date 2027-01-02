@@ -18,7 +18,7 @@ pub struct BuddyListResponse {
     pub friends: Vec<FriendActivity>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct FriendActivity {
     pub timestamp: i64,
     #[serde(default)]
@@ -27,7 +27,7 @@ pub struct FriendActivity {
     pub track: FriendTrack,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct FriendUser {
     pub uri: String,
     #[serde(default)]
@@ -36,7 +36,7 @@ pub struct FriendUser {
     pub image_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct FriendTrack {
     pub uri: String,
     #[serde(default)]
@@ -112,7 +112,7 @@ pub struct NamedUri {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TrackContext {
     #[serde(default)]
     pub uri: String,

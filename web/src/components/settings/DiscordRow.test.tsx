@@ -246,3 +246,75 @@ it('renders the Discord preview without a status dot and refreshes immediately a
     vi.useRealTimers();
   }
 });
+
+it('does not spawn duplicate Discord preview polling chains on rapid hidden -> visible while in flight', async () => {
+  vi.useFakeTimers();
+  let previewCalls = 0;
+  const pending: Array<() => void> = [];
+  const current = { ...defaults, enabled: true };
+  const previewPayload = {
+    details: 'First song',
+    state: 'Artist A',
+    assets: { large_image: player.track.cover_url },
+    timestamps: { start: 100, end: 280 },
+  };
+  const request = vi.fn(async (url: string) => {
+    if (url === '/api/embeds/settings') return Response.json(embedResponse);
+    if (url === '/api/discord/settings') return Response.json(current);
+    if (url === '/api/discord/preview') {
+      previewCalls += 1;
+      if (previewCalls >= 2 && previewCalls <= 3) {
+        await new Promise<void>((resolve) => pending.push(resolve));
+      }
+      return Response.json(previewPayload);
+    }
+    return Response.json({});
+  });
+  vi.stubGlobal('fetch', request);
+
+  const container = document.createElement('div');
+  root = createRoot(container);
+  const vis = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    await act(async () => root.render(<EmbedSettings profile={null} onOpenLinks={vi.fn()} />));
+    const discordTab = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+    ).find((b) => b.textContent?.trim() === 'Discord')!;
+    await act(async () => discordTab.click());
+    expect(previewCalls).toBe(1);
+
+    // Advance 4s so poll #2 is in flight.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(previewCalls).toBe(2);
+    expect(pending).toHaveLength(1);
+
+    // Rapid hidden -> visible while poll #2 is in flight triggers poll #3.
+    vis.mockReturnValue('hidden');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    vis.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(previewCalls).toBe(3);
+    expect(pending).toHaveLength(2);
+
+    // Resolve both in-flight polls while visible.
+    await act(async () => {
+      pending.shift()?.();
+      pending.shift()?.();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+
+    // Over the next 12s (3 intervals at 4s), exactly 3 polls should fire — not 6.
+    const before = previewCalls;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_050);
+    });
+    expect(previewCalls - before).toBe(3);
+  } finally {
+    vis.mockRestore();
+    vi.useRealTimers();
+  }
+});

@@ -84,6 +84,14 @@ impl Database {
         if !snapshot.list_present {
             return Ok(SocialDiff::default());
         }
+        self.with_data_write_tx(|db| db.upsert_social_relations_inner(owner_name, snapshot))
+    }
+
+    fn upsert_social_relations_inner(
+        &self,
+        owner_name: &str,
+        snapshot: &SocialRelationSnapshot,
+    ) -> Result<SocialDiff> {
 
         let now_ms = Utc::now().timestamp_millis();
         let display_owner_name = if owner_name.trim().is_empty() {

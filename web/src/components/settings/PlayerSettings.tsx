@@ -41,7 +41,13 @@ const SHOW_UP_TO_DATE_MS = 6_000;
 
 export function PlayerSettings() {
   const soloist = useSoloist();
-  const { status, devices } = soloist;
+  const { status, devices, loadDevices } = soloist;
+  const devicesAvailable = Boolean(status?.available && status?.supported);
+
+  useEffect(() => {
+    if (!devicesAvailable) return;
+    void loadDevices?.();
+  }, [devicesAvailable, loadDevices]);
 
   if (!status || !status.available) {
     return (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listenToServer } from '@/lib/appStream';
+import { INIT_REST_WATCHDOG_MS, isStreamConnecting, listenToServer } from '@/lib/appStream';
 import {
   addSong,
   clearQueue,
@@ -99,8 +99,18 @@ export function useJam(): UseJamResult {
     let isDone = false;
     let looks = 0;
     let latestLook = 0;
+    let hasInitial = false;
+    let fallbackActive = false;
+    let initWatchdog: number | undefined;
+    let timer: number | undefined;
+
+    const clearInitWatchdog = () => {
+      window.clearTimeout(initWatchdog);
+      initWatchdog = undefined;
+    };
+
     const look = async () => {
-      if (document.hidden) return;
+      if (document.hidden || document.visibilityState === 'hidden') return;
       const thisLook = ++looks;
       const streamedBefore = streamedRef.current;
       const askedBefore = askedRef.current;
@@ -109,33 +119,84 @@ export function useJam(): UseJamResult {
       // On a slow connection an earlier answer can arrive after a later one.
       if (isDone || !next || !isJamState(next) || !isNews || thisLook < latestLook) return;
       latestLook = thisLook;
+      hasInitial = true;
+      clearInitWatchdog();
       commitState(next);
     };
-    let timer: number | undefined;
-    const stopLooking = () => {
+
+    const stopTimer = () => {
       window.clearInterval(timer);
       timer = undefined;
     };
-    const handleVisibility = () => void look();
+
+    const startTimer = () => {
+      if (isDone || !fallbackActive || timer !== undefined) return;
+      if (document.hidden || document.visibilityState === 'hidden') return;
+      timer = window.setInterval(() => {
+        if (document.hidden || document.visibilityState === 'hidden') {
+          stopTimer();
+          return;
+        }
+        void look();
+      }, POLL_MS);
+    };
+
+    const stopLooking = () => {
+      fallbackActive = false;
+      stopTimer();
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        stopTimer();
+      } else {
+        void look();
+        if (fallbackActive) startTimer();
+      }
+    };
     document.addEventListener('visibilitychange', handleVisibility);
 
-    void look();
     const stopListening = listenToServer({
       on: {
         jam: (data) => {
-          const next: unknown = JSON.parse(data);
-          if (!isJamState(next)) return;
-          streamedRef.current += 1;
-          commitState(next);
+          if (isDone || !data) return;
+          try {
+            const next: unknown = JSON.parse(data);
+            if (!isJamState(next)) return;
+            hasInitial = true;
+            clearInitWatchdog();
+            streamedRef.current += 1;
+            commitState(next);
+          } catch {
+            // Ignore malformed SSE keepalives/frames.
+          }
         },
       },
       onOpen: stopLooking,
       onLost: () => {
-        timer ??= window.setInterval(() => void look(), POLL_MS);
+        fallbackActive = true;
+        if (!hasInitial) {
+          clearInitWatchdog();
+          void look();
+        }
+        startTimer();
       },
     });
+
+    if (!hasInitial) {
+      if (isStreamConnecting()) {
+        initWatchdog = window.setTimeout(() => {
+          initWatchdog = undefined;
+          if (!isDone && !hasInitial) void look();
+        }, INIT_REST_WATCHDOG_MS);
+      } else if (!fallbackActive) {
+        void look();
+      }
+    }
+
     return () => {
       isDone = true;
+      clearInitWatchdog();
       stopLooking();
       document.removeEventListener('visibilitychange', handleVisibility);
       stopListening();

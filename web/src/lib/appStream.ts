@@ -37,11 +37,37 @@ export interface StreamListener {
 
 /** The browser tries again when a connection breaks, but not when the server says no. */
 const RETRY_MS = 10_000;
+/** How long hooks wait for the initial `/api/stream` event burst before falling back to REST. */
+export const INIT_REST_WATCHDOG_MS = 400;
 
 const listeners = new Set<StreamListener>();
+let listenerSnapshot: StreamListener[] | null = null;
 let source: EventSource | null = null;
 let isOpen = false;
 let retry: number | undefined;
+
+function currentListeners(): readonly StreamListener[] {
+  return (listenerSnapshot ??= Array.from(listeners));
+}
+
+function notifyEach(call: (listener: StreamListener) => void) {
+  for (const listener of currentListeners()) {
+    if (!listeners.has(listener)) continue;
+    try {
+      call(listener);
+    } catch {
+      // Isolate throwing subscribers so remaining listeners still receive events.
+    }
+  }
+}
+
+/**
+ * Whether `/api/stream` is currently establishing its initial connection (`EventSource.CONNECTING`),
+ * meaning the server is about to push the initial state burst for all channels.
+ */
+export function isStreamConnecting(): boolean {
+  return source !== null && !isOpen && source.readyState === 0;
+}
 
 function open() {
   window.clearTimeout(retry);
@@ -50,7 +76,7 @@ function open() {
   source = next;
   next.onopen = () => {
     isOpen = true;
-    for (const listener of [...listeners]) listener.onOpen?.();
+    notifyEach((listener) => listener.onOpen?.());
   };
   next.onerror = () => {
     isOpen = false;
@@ -59,12 +85,12 @@ function open() {
       close();
       retry = window.setTimeout(open, RETRY_MS);
     }
-    for (const listener of [...listeners]) listener.onLost?.(isRefused);
+    notifyEach((listener) => listener.onLost?.(isRefused));
   };
   for (const name of EVENTS) {
     next.addEventListener(name, (event) => {
       const { data } = event as MessageEvent<string>;
-      for (const listener of [...listeners]) listener.on[name]?.(data);
+      notifyEach((listener) => listener.on[name]?.(data));
     });
   }
 }
@@ -97,7 +123,11 @@ const handleVisibility = () => {
 /** Listens until the returned function is called. */
 export function listenToServer(listener: StreamListener): () => void {
   if (typeof EventSource === 'undefined') {
-    listener.onLost?.(false);
+    try {
+      listener.onLost?.(false);
+    } catch {
+      // Isolate throwing subscriber.
+    }
     return () => undefined;
   }
   if (listeners.size === 0) {
@@ -106,12 +136,20 @@ export function listenToServer(listener: StreamListener): () => void {
     document.addEventListener('visibilitychange', handleVisibility);
   }
   listeners.add(listener);
-  if (isOpen) listener.onOpen?.();
+  listenerSnapshot = null;
+  if (isOpen) {
+    try {
+      listener.onOpen?.();
+    } catch {
+      // Isolate throwing subscriber.
+    }
+  }
   open();
   // Opened behind the others.
   if (document.visibilityState === 'hidden') handleVisibility();
   return () => {
     listeners.delete(listener);
+    listenerSnapshot = null;
     if (listeners.size > 0) return;
     close();
     window.removeEventListener('pagehide', handleHide);

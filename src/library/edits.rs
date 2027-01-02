@@ -716,13 +716,17 @@ impl LibraryHub {
         }
         let db_path = self.db_path.clone();
         let key = format!("{SHELF_KEY}{account}");
+        let persisted = shelf.clone();
         tokio::task::spawn_blocking(move || {
-            Database::open(&db_path)?.set_setting_json(&key, &shelf)
+            Database::open(&db_path)?.set_setting_json(&key, &persisted)
         })
         .await
         .map_err(anyhow::Error::from)
         .flatten()
         .map_err(not_kept)?;
+        let mut shelves = self.shelves.write().expect("library shelves");
+        shelves.0 = shelves.0.wrapping_add(1);
+        shelves.1.insert(account.to_string(), shelf);
         Ok(answer)
     }
 
