@@ -32,6 +32,7 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
   const [typed, setTyped] = useState('');
   const [sublist, setSublist] = useState<PaletteSublist>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [hurried, setHurried] = useState<string | null>(null);
   const change = useCallback((value: string) => {
     setTyped(value);
     setSelected(null);
@@ -41,6 +42,8 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
     (next: PaletteSublist) => {
       setSublist(next);
       change('');
+      // The old letters would be looked for in the new list otherwise, for one picture.
+      setHurried('');
       input.current?.focus();
     },
     [change],
@@ -49,7 +52,6 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
   // The letters come first and the results right after them. A key that acts on the results does not
   // wait for that: it asks for the ones of its query.
   const laterQuery = useDeferredValue(query);
-  const [hurried, setHurried] = useState<string | null>(null);
   const shownQuery = hurried === query ? query : laterQuery;
   const { groups, status } = usePaletteCommands(actions, shownQuery, sublist, switchList);
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);

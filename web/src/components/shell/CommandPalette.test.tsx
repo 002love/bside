@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LibraryProvider } from '@/components/library/LibraryNav';
@@ -341,6 +341,42 @@ describe('Command palette', () => {
       );
     });
     expect(actions.onNavigate.mock.calls).toEqual([['podcasts']]);
+  });
+});
+
+describe('a list in the palette', () => {
+  it('is never there with what was typed for the one before it', async () => {
+    // What is on the page each time React has changed it. Any of these can be a picture.
+    const pictures: string[] = [];
+    await act(async () =>
+      root.render(
+        <LibraryProvider nav={nav} people={{ friends: [], liveFriends: [], avatarMap: {} }}>
+          <Profiler
+            id="palette"
+            onRender={() => pictures.push(document.querySelector('[role="listbox"]')?.textContent ?? '')}
+          >
+            <CommandPalette {...actions} />
+          </Profiler>
+        </LibraryProvider>,
+      ),
+    );
+
+    await type('sleep');
+    expect(selected()?.textContent).toContain('Sleep timer');
+    pictures.length = 0;
+    await press('Enter');
+    expect(pictures.length).toBeGreaterThan(0);
+    expect(pictures.at(-1)).toContain('15 minutes');
+    for (const picture of pictures) expect(picture).toContain('15 minutes');
+
+    await type('20');
+    expect(selected()?.textContent).toContain('20 minutes');
+    pictures.length = 0;
+    await act(async () =>
+      document.querySelector<HTMLElement>('[aria-label="Back to commands"]')!.click(),
+    );
+    expect(pictures.length).toBeGreaterThan(0);
+    for (const picture of pictures) expect(picture).toMatch(/^Go toHome/);
   });
 });
 
