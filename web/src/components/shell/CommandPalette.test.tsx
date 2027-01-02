@@ -31,6 +31,24 @@ vi.mock('@/headless', () => ({
   useListenAlongState: () => ({ toggle }),
 }));
 
+const spelled = vi.hoisted(() => ({ texts: [] as string[] }));
+vi.mock('@/lib/plainText', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/plainText')>();
+  return {
+    plainText: (text: string) => {
+      spelled.texts.push(text);
+      return actual.plainText(text);
+    },
+  };
+});
+const pictures = vi.hoisted(() => ({ made: 0 }));
+vi.mock('@/components/library/ThingArt', () => ({
+  ThingArt: () => {
+    pictures.made += 1;
+    return <span />;
+  },
+}));
+
 const nav = { selfUri: 'spotify:user:me', refreshTick: 0, open: vi.fn(), showRebuilt: vi.fn() };
 const live = {
   user_uri: 'spotify:user:zoe',
@@ -287,5 +305,73 @@ describe('Command palette', () => {
     await press('Enter');
     expect(player.transferDevice).toHaveBeenCalledWith('b', true);
     expect(searches).toEqual([]);
+  });
+
+  it('goes through the rows without building or matching the commands again', async () => {
+    const rows = [...document.querySelectorAll('[role="option"]')];
+    spelled.texts.length = 0;
+    pictures.made = 0;
+    await press('ArrowDown');
+    await press('ArrowDown');
+    await act(async () => {
+      for (const row of rows) {
+        row.dispatchEvent(
+          new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', movementY: 1 }),
+        );
+      }
+    });
+    expect(selected()).toBe(rows.at(-1));
+    expect([...document.querySelectorAll('[role="option"]')]).toEqual(rows);
+    // Only what was typed is looked at, and no name.
+    expect(spelled.texts.filter((text) => text !== '')).toEqual([]);
+    expect(pictures.made).toBeLessThanOrEqual(3);
+  });
+
+  it('acts on what is typed even before the results for it are drawn', async () => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), 'podcasts');
+      input().dispatchEvent(new Event('input', { bubbles: true }));
+      input().dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(actions.onNavigate.mock.calls).toEqual([['podcasts']]);
+  });
+});
+
+describe('a large library', () => {
+  it('spells its names out once and makes a picture for the few that are shown', async () => {
+    await act(async () => root.unmount());
+    clearResourceCache();
+    const pins = Array.from({ length: 500 }, (_, index) => ({
+      uri: `spotify:playlist:${index}`,
+      name: `Mix ${index}`,
+      image_url: null,
+    }));
+    vi.stubGlobal('fetch', async (path: string) =>
+      path === '/api/library' ? Response.json({ entries: [], pins }) : new Promise(() => {}),
+    );
+    root = createRoot(document.createElement('div'));
+    spelled.texts.length = 0;
+    await act(async () =>
+      root.render(
+        <LibraryProvider nav={nav} people={{ friends: [], liveFriends: [], avatarMap: {} }}>
+          <CommandPalette {...actions} />
+        </LibraryProvider>,
+      ),
+    );
+    const rows = () =>
+      [...document.querySelectorAll('[aria-label="Your library"] [role="option"]')].map(
+        (row) => row.textContent,
+      );
+    expect(rows()).toHaveLength(8);
+    const named = () => spelled.texts.filter((text) => text.startsWith('Mix ')).length;
+    const once = named();
+
+    pictures.made = 0;
+    await type('mix 49');
+    expect(rows()).toEqual(['Mix 49', ...Array.from({ length: 7 }, (_, index) => `Mix 49${index}`)]);
+    expect(named()).toBe(once);
+    expect(pictures.made).toBeLessThanOrEqual(8);
   });
 });

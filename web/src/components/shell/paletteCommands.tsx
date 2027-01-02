@@ -68,7 +68,7 @@ export interface PaletteActions {
   look: AppLook | null;
 }
 
-interface Command {
+export interface Command {
   id: string;
   name: string;
   icon: ReactNode;
@@ -80,15 +80,47 @@ interface Command {
   keepOpen?: boolean;
 }
 
+interface Findable {
+  /** Where typed words are looked for. */
+  find: string;
+  /** What starts with them comes first. */
+  start: string;
+}
+
+export interface CommandGroup {
+  name: string;
+  rows: readonly Command[];
+}
+
+const NO_GROUPS: readonly CommandGroup[] = [];
+
+/** Spelled out once for each set of commands, and not again for every letter typed. */
+const findable = <T extends { name: string; keywords?: string }>(row: T): T & Findable => ({
+  ...row,
+  find: plainText(row.name + ' ' + (row.keywords ?? '')),
+  start: plainText(row.name),
+});
+
 const art = (kind: SearchHit['type'] | 'folder' | 'dj' | 'liked', imageUrl?: string | null) => (
   <ThingArt kind={kind === 'song' ? 'album' : kind} imageUrl={imageUrl} isStill isSmall className="size-7" />
 );
 
-function libraryCommands(library: Library, open: (uri: string) => void, folder: PaletteActions['onFolder']) {
-  const commands = new Map<string, Command>();
+/** Something of the library. Its picture is made when it is shown: there can be thousands. */
+type Kept = Omit<Command, 'icon'> &
+  Findable & { kind: 'playlist' | 'folder'; imageUrl?: string | null };
+
+function libraryCommands(
+  library: Library,
+  open: (uri: string) => void,
+  folder: PaletteActions['onFolder'],
+): Kept[] {
+  const commands = new Map<string, Kept>();
   const addPlaylist = ({ uri, name, image_url }: Library['pins'][number]) => {
     if (uri === DJ_URI || commands.has(uri)) return;
-    commands.set(uri, { id: uri, name, icon: art('playlist', image_url), run: () => open(uri) });
+    commands.set(
+      uri,
+      findable({ id: uri, name, kind: 'playlist' as const, imageUrl: image_url, run: () => open(uri) }),
+    );
   };
   const walk = (entries: LibraryEntry[], parent: string[]) => {
     for (const entry of entries) {
@@ -97,13 +129,16 @@ function libraryCommands(library: Library, open: (uri: string) => void, folder: 
       } else {
         const path = [...parent, entry.id];
         const id = 'folder:' + entry.id;
-        commands.set(id, {
+        commands.set(
           id,
-          name: entry.name,
-          icon: art('folder'),
-          detail: 'Folder',
-          run: () => folder(path),
-        });
+          findable({
+            id,
+            name: entry.name,
+            kind: 'folder' as const,
+            detail: 'Folder',
+            run: () => folder(path),
+          }),
+        );
         walk(entry.entries, path);
       }
     }
@@ -113,15 +148,12 @@ function libraryCommands(library: Library, open: (uri: string) => void, folder: 
   return [...commands.values()];
 }
 
-function matches(rows: Command[], text: string) {
+function matches<T extends Findable>(rows: readonly T[], text: string) {
   if (!text) return rows;
   const words = text.split(' ');
   return rows
-    .filter(({ name, keywords }) => {
-      const label = plainText(name + ' ' + (keywords ?? ''));
-      return words.every((word) => label.includes(word));
-    })
-    .sort((a, b) => Number(plainText(b.name).startsWith(text)) - Number(plainText(a.name).startsWith(text)));
+    .filter(({ find }) => words.every((word) => find.includes(word)))
+    .sort((a, b) => Number(b.start.startsWith(text)) - Number(a.start.startsWith(text)));
 }
 
 export function usePaletteCommands(
@@ -133,18 +165,50 @@ export function usePaletteCommands(
   const { open } = useLibraryNav();
   const { friends, liveFriends, avatarMap } = useLibraryPeople();
   const library = useLibrary();
-  const { onFolder, onNavigate, onJam, onParty, look } = actions;
+  const {
+    onNavigate,
+    onFolder,
+    onSearch,
+    onSettings,
+    onJam,
+    onParty,
+    onLyrics,
+    onFullscreen,
+    inJam,
+    inParty,
+    canMove,
+    look,
+  } = actions;
+  const {
+    devices,
+    activeDevice,
+    track,
+    togglePlay,
+    next,
+    previous,
+    refresh,
+    transferDevice,
+  } = usePlayerState();
+  const { active: isAlong, target, toggle } = useListenAlongState();
+  const alongWith = isAlong ? target?.user_uri : null;
+  const sleepTimer = useSleepTimer(true, { fetchOnMount: sublist === 'sleep' });
+  const play = usePlay();
+  const { isPlaying } = play;
+  const search = useSearch(sublist ? '' : query, 'all');
+  const text = plainText(query);
+  const hasMini = canOpenMini();
+
   const kept = useMemo(
     () => (library.data ? libraryCommands(library.data, open, onFolder) : []),
     [library.data, open, onFolder],
   );
-  const player = usePlayerState();
-  const along = useListenAlongState();
-  const sleepTimer = useSleepTimer(true, { fetchOnMount: sublist === 'sleep' });
-  const play = usePlay();
-  const search = useSearch(sublist ? '' : query, 'all');
-  const text = plainText(query);
-  const libraryRows = useMemo(() => matches(kept, text).slice(0, 8), [kept, text]);
+  const libraryRows = useMemo<Command[]>(
+    () =>
+      matches(kept, text)
+        .slice(0, 8)
+        .map(({ kind, imageUrl, ...row }) => ({ ...row, icon: art(kind, imageUrl) })),
+    [kept, text],
+  );
 
   const people = useMemo(
     () =>
@@ -159,7 +223,8 @@ export function usePaletteCommands(
     [text, friends, avatarMap, liveFriends],
   );
 
-  if (sublist === 'sleep') {
+  const sleepRows = useMemo(() => {
+    if (sublist !== 'sleep') return null;
     const activeMinutes =
       sleepTimer.active && sleepTimer.mode === 'duration' && sleepTimer.state?.duration_ms != null
         ? Math.round(sleepTimer.state.duration_ms / 60_000)
@@ -176,17 +241,21 @@ export function usePaletteCommands(
       });
     }
     const parsedMinutes = /^\d+$/.test(text) ? Number.parseInt(text, 10) : null;
-    if (parsedMinutes != null && parsedMinutes >= 1 && parsedMinutes <= SLEEP_TIMER_MAX_MINUTES) {
+    const customMinutes =
+      parsedMinutes != null && parsedMinutes >= 1 && parsedMinutes <= SLEEP_TIMER_MAX_MINUTES
+        ? parsedMinutes
+        : null;
+    if (customMinutes != null) {
       presetRows.push({
-        id: `sleep:custom:${parsedMinutes}`,
-        name: parsedMinutes === 1 ? '1 minute' : `${parsedMinutes} minutes`,
+        id: `sleep:custom:${customMinutes}`,
+        name: customMinutes === 1 ? '1 minute' : `${customMinutes} minutes`,
         icon: <Moon />,
         detail: 'Custom',
-        run: () => void sleepTimer.setDuration(parsedMinutes),
+        run: () => void sleepTimer.setDuration(customMinutes),
       });
+      return presetRows.map(findable);
     }
     for (const minutes of [15, 30, 45, 60] as const) {
-      if (parsedMinutes === minutes) continue;
       const selected = activeMinutes === minutes;
       presetRows.push({
         id: `sleep:${minutes}`,
@@ -197,241 +266,321 @@ export function usePaletteCommands(
         run: () => void sleepTimer.setDuration(minutes),
       });
     }
-    if (player.track) {
+    if (track) {
       const selected = sleepTimer.active && sleepTimer.mode === 'end_of_track';
       presetRows.push({
         id: 'sleep:end_of_track',
         name: 'End of track',
         keywords: 'song finish pause',
         icon: selected ? <Check /> : <Moon />,
-        detail: selected ? 'Active' : player.track.name,
+        detail: selected ? 'Active' : track.name,
         run: () => void sleepTimer.setEndOfTrack(),
       });
     }
-    const rows =
-      parsedMinutes != null && parsedMinutes >= 1 && parsedMinutes <= SLEEP_TIMER_MAX_MINUTES
-        ? presetRows.filter((row) => row.id === `sleep:custom:${parsedMinutes}` || row.id === 'sleep:cancel')
-        : matches(presetRows, text);
-    return {
-      groups: [{ name: 'Sleep timer', rows }],
-      status: rows.length ? '' : `Enter a number between 1 and ${SLEEP_TIMER_MAX_MINUTES}.`,
-    };
-  }
+    return matches(presetRows.map(findable), text);
+  }, [sublist, sleepTimer, text, track]);
 
-  if (sublist === 'devices') {
-    const available = player.devices.filter((device) => !device.is_offline && !device.is_restricted);
-    const rows = matches(
-      available.map(({ id, name, is_active }) => {
-        const current = is_active || player.activeDevice?.id === id;
-        return {
-          id,
-          name,
-          icon: current ? <Check /> : <MonitorSpeaker />,
-          detail: current ? 'Current device' : undefined,
-          run: () => {
-            if (!current) void player.transferDevice(id, play.isPlaying);
-          },
-        };
-      }),
-      text,
-    );
-    return {
-      groups: [{ name: 'Spotify Connect', rows }],
-      status: rows.length
-        ? ''
-        : available.length
-          ? 'No matching devices'
-          : 'Open Spotify on a device to see it here.',
-    };
-  }
-
-  const pages: Command[] = [
-    { id: 'home', name: 'Home', icon: <House />, run: () => onNavigate('home') },
-    { id: 'friends', name: 'Friends', icon: <Users />, run: () => onNavigate('profiles') },
-    { id: 'podcasts', name: 'Podcasts', icon: <Mic2 />, run: () => onNavigate('podcasts') },
-    { id: 'library', name: 'Library', icon: <ListMusic />, run: () => onNavigate('library') },
-    { id: 'liked', name: 'Liked Songs', icon: art('liked'), run: () => open(LIKED_SONGS_URI) },
-    { id: 'dj', name: 'DJ', icon: art('dj'), run: () => open(DJ_URI) },
-    {
-      id: 'profile',
-      name: 'Your profile',
-      keywords: 'you overview',
-      icon: <UserRound />,
-      run: () => onNavigate('overview'),
-    },
-    {
-      id: 'stats',
-      name: 'Listening',
-      detail: 'Your profile',
-      keywords: 'you stats statistics heatmap',
-      icon: <ChartNoAxesColumn />,
-      run: () => onNavigate('listening'),
-    },
-    {
-      id: 'friend-stats',
-      name: 'Friends’ stats',
-      keywords: 'everyone statistics',
-      icon: <ChartNoAxesColumn />,
-      run: () => onNavigate('friend-stats'),
-    },
-    {
-      id: 'genres',
-      name: 'Taste',
-      detail: 'Your profile',
-      keywords: 'you genres',
-      icon: <Blend />,
-      run: () => onNavigate('taste'),
-    },
-    {
-      id: 'taste',
-      name: 'Taste match',
-      detail: 'Friends',
-      keywords: 'you compare genres',
-      icon: <Blend />,
-      run: () => onNavigate('overlap'),
-    },
-    {
-      id: 'settings',
-      name: 'Settings',
-      icon: <Settings />,
-      hint: currentSettingsShortcutLabel(),
-      run: actions.onSettings,
-    },
-  ];
-  const controls: Command[] = [
-    {
-      id: 'play',
-      name: play.isPlaying ? 'Pause' : 'Play',
-      keywords: 'toggle play pause',
-      icon: play.isPlaying ? <Pause /> : <Play />,
-      hint: 'Space',
-      run: player.togglePlay,
-    },
-  ];
-  if (canOpenMini()) {
-    controls.push({ id: 'mini', name: 'Open mini player', icon: <MiniIcon />, hint: 'Shift M', run: openMini });
-  }
-  if (actions.canMove)
-    controls.push(
-      { id: 'next', name: 'Next track', icon: <SkipForward />, run: player.next },
-      { id: 'previous', name: 'Previous track', icon: <SkipBack />, run: player.previous },
-    );
-  controls.push(
-    { id: 'lyrics', name: 'Toggle lyrics', icon: <Mic2 />, hint: 'L', run: actions.onLyrics },
-    {
-      id: 'fullscreen',
-      name: 'Toggle fullscreen',
-      icon: <Maximize />,
-      hint: 'Shift F',
-      run: actions.onFullscreen,
-    },
-    {
-      id: 'devices',
-      name: 'Switch Spotify Connect device',
-      icon: <MonitorSpeaker />,
-      keepOpen: true,
-      run: () => {
-        void player.refresh();
-        showSublist('devices');
-      },
-    },
-    {
-      id: 'sleep-timer',
-      name: 'Sleep timer',
-      keywords: 'stop pause timer moon bed',
-      icon: <Moon />,
-      detail: sleepTimer.active ? <SleepTimerRemaining sleepTimer={sleepTimer} /> : undefined,
-      keepOpen: true,
-      run: () => showSublist('sleep'),
-    },
+  const available = useMemo(
+    () =>
+      devices
+        .filter((device) => !device.is_offline && !device.is_restricted)
+        .map(({ id, name, is_active }) => {
+          const current = is_active || activeDevice?.id === id;
+          return findable({
+            id,
+            name,
+            icon: current ? <Check /> : <MonitorSpeaker />,
+            detail: current ? 'Current device' : undefined,
+            run: () => {
+              if (!current) void transferDevice(id, isPlaying);
+            },
+          });
+        }),
+    [devices, activeDevice?.id, transferDevice, isPlaying],
   );
-  if (look)
-    controls.push({
-      id: 'look',
-      name: look === 'panels' ? 'Switch to Big record' : 'Switch to Panels',
-      keywords: 'switch look',
-      icon: look === 'panels' ? <Disc3 /> : <PanelsTopLeft />,
-      run: () => setAppLook(look === 'panels' ? 'record' : 'panels'),
-    });
-  if (!actions.inParty)
-    controls.push({
-      id: 'jam',
-      name: actions.inJam ? 'Open Jam' : 'Start a Jam',
-      icon: <AudioLines />,
-      run: onJam,
-    });
-  if (!actions.inJam)
-    controls.push({
-      id: 'party',
-      name: actions.inParty ? 'Open party' : 'Start a party',
-      icon: <QrCode />,
-      run: onParty,
-    });
 
-  const profiles: Command[] = people.slice(0, 6).map(({ uri, name, imageUrl, live }) => ({
-    id: uri,
-    name,
-    detail: live?.playing ? live.track_name : undefined,
-    icon: <Face name={name} imageUrl={imageUrl} live={live?.playing ? live : null} className="size-6" />,
-    run: () => open(uri),
-  }));
-  const listen = liveFriends
-    .filter((friend) => !along.active || friend.user_uri !== along.target?.user_uri)
-    .map((friend) => ({
-      id: 'listen:' + friend.user_uri,
-      name: 'Listen along with ' + friend.user_name,
-      icon: <Headphones />,
-      detail: friend.track_name,
-      run: () => along.toggle(friend.user_uri),
-    }));
-  const groups = [
-    { name: 'Go to', rows: matches(pages, text) },
-    { name: 'Actions', rows: matches(controls, text) },
-    { name: 'Friends', rows: profiles },
-    { name: 'Listen along', rows: matches(listen, text).slice(0, 6) },
-    { name: 'Your library', rows: libraryRows },
-  ];
+  const pages = useMemo(() => {
+    const rows: Command[] = [
+      { id: 'home', name: 'Home', icon: <House />, run: () => onNavigate('home') },
+      { id: 'friends', name: 'Friends', icon: <Users />, run: () => onNavigate('profiles') },
+      { id: 'podcasts', name: 'Podcasts', icon: <Mic2 />, run: () => onNavigate('podcasts') },
+      { id: 'library', name: 'Library', icon: <ListMusic />, run: () => onNavigate('library') },
+      { id: 'liked', name: 'Liked Songs', icon: art('liked'), run: () => open(LIKED_SONGS_URI) },
+      { id: 'dj', name: 'DJ', icon: art('dj'), run: () => open(DJ_URI) },
+      {
+        id: 'profile',
+        name: 'Your profile',
+        keywords: 'you overview',
+        icon: <UserRound />,
+        run: () => onNavigate('overview'),
+      },
+      {
+        id: 'stats',
+        name: 'Listening',
+        detail: 'Your profile',
+        keywords: 'you stats statistics heatmap',
+        icon: <ChartNoAxesColumn />,
+        run: () => onNavigate('listening'),
+      },
+      {
+        id: 'friend-stats',
+        name: 'Friends’ stats',
+        keywords: 'everyone statistics',
+        icon: <ChartNoAxesColumn />,
+        run: () => onNavigate('friend-stats'),
+      },
+      {
+        id: 'genres',
+        name: 'Taste',
+        detail: 'Your profile',
+        keywords: 'you genres',
+        icon: <Blend />,
+        run: () => onNavigate('taste'),
+      },
+      {
+        id: 'taste',
+        name: 'Taste match',
+        detail: 'Friends',
+        keywords: 'you compare genres',
+        icon: <Blend />,
+        run: () => onNavigate('overlap'),
+      },
+      {
+        id: 'settings',
+        name: 'Settings',
+        icon: <Settings />,
+        hint: currentSettingsShortcutLabel(),
+        run: onSettings,
+      },
+    ];
+    return rows.map(findable);
+  }, [onNavigate, open, onSettings]);
+  const controls = useMemo(() => {
+    const rows: Command[] = [
+      {
+        id: 'play',
+        name: isPlaying ? 'Pause' : 'Play',
+        keywords: 'toggle play pause',
+        icon: isPlaying ? <Pause /> : <Play />,
+        hint: 'Space',
+        run: togglePlay,
+      },
+    ];
+    if (hasMini) {
+      rows.push({ id: 'mini', name: 'Open mini player', icon: <MiniIcon />, hint: 'Shift M', run: openMini });
+    }
+    if (canMove)
+      rows.push(
+        { id: 'next', name: 'Next track', icon: <SkipForward />, run: next },
+        { id: 'previous', name: 'Previous track', icon: <SkipBack />, run: previous },
+      );
+    rows.push(
+      { id: 'lyrics', name: 'Toggle lyrics', icon: <Mic2 />, hint: 'L', run: onLyrics },
+      {
+        id: 'fullscreen',
+        name: 'Toggle fullscreen',
+        icon: <Maximize />,
+        hint: 'Shift F',
+        run: onFullscreen,
+      },
+      {
+        id: 'devices',
+        name: 'Switch Spotify Connect device',
+        icon: <MonitorSpeaker />,
+        keepOpen: true,
+        run: () => {
+          void refresh();
+          showSublist('devices');
+        },
+      },
+      {
+        id: 'sleep-timer',
+        name: 'Sleep timer',
+        keywords: 'stop pause timer moon bed',
+        icon: <Moon />,
+        detail: sleepTimer.active ? <SleepTimerRemaining sleepTimer={sleepTimer} /> : undefined,
+        keepOpen: true,
+        run: () => showSublist('sleep'),
+      },
+    );
+    if (look)
+      rows.push({
+        id: 'look',
+        name: look === 'panels' ? 'Switch to Big record' : 'Switch to Panels',
+        keywords: 'switch look',
+        icon: look === 'panels' ? <Disc3 /> : <PanelsTopLeft />,
+        run: () => setAppLook(look === 'panels' ? 'record' : 'panels'),
+      });
+    if (!inParty)
+      rows.push({
+        id: 'jam',
+        name: inJam ? 'Open Jam' : 'Start a Jam',
+        icon: <AudioLines />,
+        run: onJam,
+      });
+    if (!inJam)
+      rows.push({
+        id: 'party',
+        name: inParty ? 'Open party' : 'Start a party',
+        icon: <QrCode />,
+        run: onParty,
+      });
+    return rows.map(findable);
+  }, [
+    isPlaying,
+    togglePlay,
+    next,
+    previous,
+    refresh,
+    canMove,
+    hasMini,
+    onLyrics,
+    onFullscreen,
+    showSublist,
+    sleepTimer,
+    look,
+    inParty,
+    inJam,
+    onJam,
+    onParty,
+  ]);
+
+  const profiles = useMemo<Command[]>(
+    () =>
+      people.slice(0, 6).map(({ uri, name, imageUrl, live }) => ({
+        id: uri,
+        name,
+        detail: live?.playing ? live.track_name : undefined,
+        icon: (
+          <Face
+            name={name}
+            imageUrl={imageUrl}
+            live={live?.playing ? live : null}
+            className="size-6"
+          />
+        ),
+        run: () => open(uri),
+      })),
+    [people, open],
+  );
+  const listen = useMemo(
+    () =>
+      liveFriends
+        .filter((friend) => friend.user_uri !== alongWith)
+        .map((friend) =>
+          findable({
+            id: 'listen:' + friend.user_uri,
+            name: 'Listen along with ' + friend.user_name,
+            icon: <Headphones />,
+            detail: friend.track_name,
+            run: () => toggle(friend.user_uri),
+          }),
+        ),
+    [liveFriends, alongWith, toggle],
+  );
+  const ownGroups = useMemo<readonly CommandGroup[]>(
+    () =>
+      sublist
+        ? NO_GROUPS
+        : [
+            { name: 'Go to', rows: matches(pages, text) },
+            { name: 'Actions', rows: matches(controls, text) },
+            { name: 'Friends', rows: profiles },
+            { name: 'Listen along', rows: matches(listen, text).slice(0, 6) },
+            { name: 'Your library', rows: libraryRows },
+          ],
+    [sublist, pages, controls, profiles, listen, libraryRows, text],
+  );
 
   // The search page keeps old answers while typing. Enter must only act on the current query.
-  const current = search.text === query;
-  const results = current && search.isCurrent ? search.results : null;
-  let status = '';
-  if (results) {
-    const seen = new Set(groups.flatMap(({ rows }) => rows.map(({ id }) => id)));
-    for (const [name, rows] of musicCommands(results, seen, play, open)) groups.push({ name, rows });
-  } else if (query) {
-    status = current && search.error ? problemText(search.error, 'music') : 'Searching Spotify…';
-  }
-  if (results?.podcasts) {
-    groups.push({
-      name: 'Podcasts',
-      rows: results.podcasts.shows.slice(0, 4).map((show) => ({
-        id: show.uri, name: show.name, icon: art('album', show.image_url),
-        detail: show.publisher, run: () => open(show.uri),
-      })),
-    }, {
-      name: 'Episodes',
-      rows: results.podcasts.episodes.filter((ep) => ep.playable && (play.canControl || play.isSong(ep.uri))).slice(0, 4).map((ep) => ({
-        id: ep.uri, name: ep.name, icon: art('album', ep.image_url),
-        detail: ep.show?.name, run: () => play.playSong(ep.uri, ep.show?.uri ?? null, ep.resume_ms),
-      })),
-    });
-  }
-  if (query) {
-    groups.push({
-      name: 'Search',
-      rows: [
+  const isCurrent = search.text === query;
+  const results = isCurrent && search.isCurrent ? search.results : null;
+  const searchError = isCurrent ? search.error : null;
+
+  return useMemo<{ groups: readonly CommandGroup[]; status: string }>(() => {
+    if (sleepRows) {
+      return {
+        groups: [{ name: 'Sleep timer', rows: sleepRows }],
+        status: sleepRows.length ? '' : `Enter a number between 1 and ${SLEEP_TIMER_MAX_MINUTES}.`,
+      };
+    }
+    if (sublist === 'devices') {
+      const rows = matches(available, text);
+      return {
+        groups: [{ name: 'Spotify Connect', rows }],
+        status: rows.length
+          ? ''
+          : available.length
+            ? 'No matching devices'
+            : 'Open Spotify on a device to see it here.',
+      };
+    }
+
+    const groups = [...ownGroups];
+    let status = '';
+    if (results) {
+      const seen = new Set(groups.flatMap(({ rows }) => rows.map(({ id }) => id)));
+      for (const [name, rows] of musicCommands(results, seen, play, open)) {
+        groups.push({ name, rows });
+      }
+    } else if (query) {
+      status = searchError ? problemText(searchError, 'music') : 'Searching Spotify…';
+    }
+    if (results?.podcasts) {
+      groups.push(
         {
-          id: 'search:all',
-          name: `Search for "${query}"`,
-          detail: 'All results',
-          icon: <Search />,
-          run: () => actions.onSearch(query),
+          name: 'Podcasts',
+          rows: results.podcasts.shows.slice(0, 4).map((show) => ({
+            id: show.uri,
+            name: show.name,
+            icon: art('album', show.image_url),
+            detail: show.publisher,
+            run: () => open(show.uri),
+          })),
         },
-      ],
-    });
-  }
-  return { groups, status };
+        {
+          name: 'Episodes',
+          rows: results.podcasts.episodes
+            .filter((ep) => ep.playable && (play.canControl || play.isSong(ep.uri)))
+            .slice(0, 4)
+            .map((ep) => ({
+              id: ep.uri,
+              name: ep.name,
+              icon: art('album', ep.image_url),
+              detail: ep.show?.name,
+              run: () => play.playSong(ep.uri, ep.show?.uri ?? null, ep.resume_ms),
+            })),
+        },
+      );
+    }
+    if (query) {
+      groups.push({
+        name: 'Search',
+        rows: [
+          {
+            id: 'search:all',
+            name: `Search for "${query}"`,
+            detail: 'All results',
+            icon: <Search />,
+            run: () => onSearch(query),
+          },
+        ],
+      });
+    }
+    return { groups, status };
+  }, [
+    sublist,
+    sleepRows,
+    available,
+    text,
+    ownGroups,
+    results,
+    searchError,
+    query,
+    play,
+    open,
+    onSearch,
+  ]);
 }
 
 /** Start with Spotify's best match, then show a few more of each kind, once per URI. */

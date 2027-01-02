@@ -1,7 +1,23 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
+import { flushSync } from 'react-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ListPlus, Search, X } from 'lucide-react';
-import { usePaletteCommands, type PaletteActions, type PaletteSublist } from './paletteCommands';
+import {
+  usePaletteCommands,
+  type Command,
+  type PaletteActions,
+  type PaletteSublist,
+} from './paletteCommands';
 import { cn } from '@/lib/utils';
 
 const BUTTON =
@@ -16,48 +32,66 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
   const [typed, setTyped] = useState('');
   const [sublist, setSublist] = useState<PaletteSublist>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const change = (value: string) => {
+  const change = useCallback((value: string) => {
     setTyped(value);
     setSelected(null);
     if (list.current) list.current.scrollTop = 0;
-  };
-  const switchList = (next: PaletteSublist) => {
-    setSublist(next);
-    change('');
-    input.current?.focus();
-  };
+  }, []);
+  const switchList = useCallback(
+    (next: PaletteSublist) => {
+      setSublist(next);
+      change('');
+      input.current?.focus();
+    },
+    [change],
+  );
   const query = typed.trim().replace(/\s+/g, ' ');
-  const { groups, status } = usePaletteCommands(actions, query, sublist, switchList);
-  const rows = groups.flatMap((group) => group.rows);
+  // The letters come first and the results right after them. A key that acts on the results does not
+  // wait for that: it asks for the ones of its query.
+  const laterQuery = useDeferredValue(query);
+  const [hurried, setHurried] = useState<string | null>(null);
+  const shownQuery = hurried === query ? query : laterQuery;
+  const { groups, status } = usePaletteCommands(actions, shownQuery, sublist, switchList);
+  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const index = Math.max(
     0,
     rows.findIndex((row) => row.id === selected),
   );
-  const active = rows[index];
+  const active: Command | undefined = rows[index];
+  const shown = useRef({ rows, index });
+  useLayoutEffect(() => {
+    shown.current = { rows, index };
+  }, [rows, index]);
 
   useLayoutEffect(() => {
     if (selected)
       list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [selected, index]);
 
-  const choose = (row: typeof active, queue = false) => {
-    if (!row || (queue && !row.queue)) return;
-    if (!row.keepOpen) {
-      restore.current = null;
-      onClose();
-    }
-    if (queue) row.queue?.();
-    else row.run();
-  };
+  const choose = useCallback(
+    (row: Command | undefined, queue = false) => {
+      if (!row || (queue && !row.queue)) return;
+      if (!row.keepOpen) {
+        restore.current = null;
+        onClose();
+      }
+      if (queue) row.queue?.();
+      else row.run();
+    },
+    [onClose],
+  );
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
-      if (!event.repeat) choose(active, event.shiftKey);
-    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      event.preventDefault();
-      const step = event.key === 'ArrowUp' ? -1 : 1;
-      if (rows.length) setSelected(rows[(index + step + rows.length) % rows.length].id);
+      if (shownQuery !== query) flushSync(() => setHurried(query));
+      const { rows, index } = shown.current;
+      if (event.key === 'Enter') {
+        if (!event.repeat) choose(rows[index], event.shiftKey);
+      } else if (rows.length) {
+        const step = event.key === 'ArrowUp' ? -1 : 1;
+        setSelected(rows[(index + step + rows.length) % rows.length].id);
+      }
     } else if (sublist && !typed && event.key === 'Backspace') {
       event.preventDefault();
       switchList(null);
@@ -153,60 +187,14 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
                       {name}
                     </div>
                     {rows.map((row) => (
-                      <div
+                      <PaletteRow
                         key={row.id}
                         id={listId + row.id}
-                        role="option"
-                        aria-selected={row === active}
-                        onPointerMove={(event) => {
-                          // Scrolling a row under a stationary mouse can also fire pointermove.
-                          if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) {
-                            setSelected(row.id);
-                          }
-                        }}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => choose(row)}
-                        className={cn(
-                          'tactile-press flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 text-[14px]',
-                          row === active && 'bg-[var(--surface-raised)]',
-                        )}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            'grid size-7 shrink-0 place-items-center [&>svg]:size-[18px]',
-                            row === active ? 'text-[var(--accent-ember)]' : 'text-[var(--ink-secondary)]',
-                          )}
-                        >
-                          {row.icon}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate font-medium">{row.name}</span>
-                        {row.detail && (
-                          <span className="max-w-[40%] truncate text-xs text-[var(--ink-secondary)]">
-                            {row.detail}
-                          </span>
-                        )}
-                        {row.hint && (
-                          <kbd className="mr-2 font-body text-[12px] text-[var(--ink-secondary)]">
-                            {row.hint}
-                          </kbd>
-                        )}
-                        {row.queue && (
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            aria-label={`Add ${row.name} to queue`}
-                            title="Add to queue (Shift+Enter)"
-                            className={BUTTON}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              choose(row, true);
-                            }}
-                          >
-                            <ListPlus size={18} />
-                          </button>
-                        )}
-                      </div>
+                        row={row}
+                        isActive={row === active}
+                        onPoint={setSelected}
+                        onChoose={choose}
+                      />
                     ))}
                   </div>
                 ),
@@ -228,3 +216,72 @@ export function CommandPalette({ onClose, ...actions }: PaletteActions & { onClo
     </Dialog.Root>
   );
 }
+
+/** Pointing at a row or going on with the arrows draws two of them anew: the old one and the new. */
+const PaletteRow = memo(function PaletteRow({
+  id,
+  row,
+  isActive,
+  onPoint,
+  onChoose,
+}: {
+  id: string;
+  row: Command;
+  isActive: boolean;
+  onPoint: (id: string) => void;
+  onChoose: (row: Command, queue?: boolean) => void;
+}) {
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={isActive}
+      onPointerMove={(event) => {
+        // Scrolling a row under a stationary mouse can also fire pointermove.
+        if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) {
+          onPoint(row.id);
+        }
+      }}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => onChoose(row)}
+      className={cn(
+        'tactile-press flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-2 text-[14px]',
+        isActive && 'bg-[var(--surface-raised)]',
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'grid size-7 shrink-0 place-items-center [&>svg]:size-[18px]',
+          isActive ? 'text-[var(--accent-ember)]' : 'text-[var(--ink-secondary)]',
+        )}
+      >
+        {row.icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-medium">{row.name}</span>
+      {row.detail && (
+        <span className="max-w-[40%] truncate text-xs text-[var(--ink-secondary)]">
+          {row.detail}
+        </span>
+      )}
+      {row.hint && (
+        <kbd className="mr-2 font-body text-[12px] text-[var(--ink-secondary)]">{row.hint}</kbd>
+      )}
+      {row.queue && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`Add ${row.name} to queue`}
+          title="Add to queue (Shift+Enter)"
+          className={BUTTON}
+          onClick={(event) => {
+            event.stopPropagation();
+            onChoose(row, true);
+          }}
+        >
+          <ListPlus size={18} />
+        </button>
+      )}
+    </div>
+  );
+});
