@@ -32,12 +32,15 @@ function Grid<T>({ items, getKey, renderTile, lead, rows: most }: LibraryGridPro
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const measure = () => {
-      const next = gridSize(node.clientWidth || window.innerWidth);
+    const measure = (allowFallback: boolean) => {
+      const width = node.clientWidth || (allowFallback ? window.innerWidth : 0);
+      if (width === 0) return;
+      const next = gridSize(width);
       setSize((prev) => (prev?.columns === next.columns && prev.tile === next.tile ? prev : next));
     };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    measure(true);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure(false));
     observer?.observe(node);
     return () => observer?.disconnect();
   }, []);

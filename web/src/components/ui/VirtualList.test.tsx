@@ -120,14 +120,16 @@ describe('VirtualList', () => {
     expect(list.style.getPropertyValue('overflow-anchor')).toBe('none');
     const firstRow = list.firstElementChild as HTMLElement;
     expect(firstRow.style.position).toBe('absolute');
-    expect(firstRow.style.transform).toBe('translateY(200px)');
+    expect(firstRow.style.top).toBe('200px');
+    expect(firstRow.style.transform).toBe('');
     expect(firstRow.style.height).toBe('100px');
     expect(firstRow.style.contain).toBe('layout style');
     await show([50, 200, 100, 200, 200, 300]);
     await act(async () => { await new Promise((resolve) => window.requestAnimationFrame(resolve)); });
     expect(rows()).toEqual(['1', '2', '3', '4']);
     expect(list.style.height).toBe('1050px');
-    expect((list.firstElementChild as HTMLElement).style.transform).toBe('translateY(50px)');
+    expect((list.firstElementChild as HTMLElement).style.top).toBe('50px');
+    expect((list.firstElementChild as HTMLElement).style.transform).toBe('');
     expect((list.firstElementChild as HTMLElement).style.height).toBe('200px');
   });
 

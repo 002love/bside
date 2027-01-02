@@ -20,6 +20,7 @@ import { useTrackContextMenu } from '@/components/ui/ContextMenu';
 import { EASE_SMOOTH_OUT, MOTION_DURATION } from '@/components/ui/motion';
 import { UserAvatar } from '@/components/UserAvatar';
 import { useListenAlongState } from '@/headless';
+import { useIsBehindFullscreen } from '@/hooks/behindFullscreen';
 import { useLiveClock } from '@/hooks/useLiveFeed';
 import { usePlayerCommands, useTrackPlaybackStatus } from '@/hooks/usePlayerSelector';
 import type { AccentPalette } from '@/lib/extractColor';
@@ -407,7 +408,8 @@ function PlayedFrom({
 
 /** These two tick once a second on their own, so the rest of the page doesn't re-render with them. */
 function PlayedTime({ track }: { track: HeroTrack }) {
-  const progress = trackProgress(track.startedMs, track.durationMs, useLiveClock(true));
+  const isBehindFullscreen = useIsBehindFullscreen();
+  const progress = trackProgress(track.startedMs, track.durationMs, useLiveClock(!isBehindFullscreen));
   if (!progress) return null;
   return (
     <>
@@ -423,7 +425,8 @@ function PlayedTime({ track }: { track: HeroTrack }) {
 const RIM = 'M50 .75a49.25 49.25 0 0 1 0 98.5';
 
 function RimProgress({ track, color }: { track: HeroTrack; color: string }) {
-  const progress = trackProgress(track.startedMs, track.durationMs, useLiveClock(true));
+  const isBehindFullscreen = useIsBehindFullscreen();
+  const progress = trackProgress(track.startedMs, track.durationMs, useLiveClock(!isBehindFullscreen));
   if (!progress) return null;
   return (
     <svg viewBox="0 0 100 100" fill="none" strokeWidth="1.5" aria-hidden="true">

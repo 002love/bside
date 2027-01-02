@@ -9,7 +9,7 @@ export function MoodRings() {
   return (
     <div ref={ref} className="absolute top-1/2 left-1/2">
       {Array.from({ length: RING_COUNT }, (_, index) => (
-        <div key={index} className="mood-ring" style={{ visibility: 'hidden' }} />
+        <div key={index} className="mood-ring" />
       ))}
     </div>
   );

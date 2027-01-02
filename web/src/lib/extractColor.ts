@@ -11,7 +11,7 @@ import {
   type OklabPixels,
   type Rgb,
 } from '@/lib/coverColors';
-import { isSpotifyCorsImage, spotifyCoverUrl } from '@/lib/coverUrl';
+import { isSpotifyCorsImage, spotifyCoverUrl, type CoverUrlVariant } from '@/lib/coverUrl';
 import { imageStatus, loadCorsImage, loadImage } from '@/lib/imageCache';
 import { isDjVoiceClip } from '@/lib/utils';
 
@@ -514,16 +514,22 @@ export function extractPalette(url: string): Promise<AccentPalette | null> {
   return promise;
 }
 
+interface PreloadItem {
+  key: string;
+  rawUrl: string;
+  displayUrl: string;
+}
+
 const PRELOAD_CONCURRENCY = 2;
-const preloadQueue: string[] = [];
+const preloadQueue: PreloadItem[] = [];
 const preloadQueued = new Set<string>();
 const preloadDemand = new Map<string, number>();
 let preloadActive = 0;
 let preloadScheduled = false;
 
-function needsPreload(url: string): boolean {
-  const needsPalette = !paletteCache.has(url) && !inflight.has(url);
-  const needsDisplayImage = imageStatus(url) === undefined;
+function needsPreload(rawUrl: string, displayUrl: string): boolean {
+  const needsPalette = !paletteCache.has(rawUrl) && !inflight.has(rawUrl);
+  const needsDisplayImage = imageStatus(displayUrl) === undefined;
   return needsPalette || needsDisplayImage;
 }
 
@@ -534,13 +540,13 @@ function schedulePreloadPump(): void {
     preloadScheduled = false;
     while (preloadActive < PRELOAD_CONCURRENCY && preloadQueue.length > 0) {
       const next = preloadQueue.shift()!;
-      preloadQueued.delete(next);
+      preloadQueued.delete(next.key);
       const tasks: Promise<unknown>[] = [];
-      if (!paletteCache.has(next) && !inflight.has(next)) {
-        tasks.push(extractPalette(next));
+      if (!paletteCache.has(next.rawUrl) && !inflight.has(next.rawUrl)) {
+        tasks.push(extractPalette(next.rawUrl));
       }
-      if (imageStatus(next) === undefined) {
-        tasks.push(loadImage(next).catch(() => undefined));
+      if (imageStatus(next.displayUrl) === undefined) {
+        tasks.push(loadImage(next.displayUrl).catch(() => undefined));
       }
       if (tasks.length === 0) continue;
       preloadActive += 1;
@@ -562,27 +568,33 @@ function schedulePreloadPump(): void {
  * low concurrency during idle time. Returns a cleanup function that cancels any still-queued
  * entries no longer requested by another caller.
  */
-export function preloadCovers(urls: Iterable<string | null | undefined>): () => void {
+export function preloadCovers(
+  urls: Iterable<string | null | undefined>,
+  variant: CoverUrlVariant = 'full',
+): () => void {
   const claimed: string[] = [];
-  for (const url of new Set(urls)) {
-    if (!url || !needsPreload(url)) continue;
-    claimed.push(url);
-    preloadDemand.set(url, (preloadDemand.get(url) ?? 0) + 1);
-    if (!preloadQueued.has(url)) {
-      preloadQueued.add(url);
-      preloadQueue.push(url);
+  for (const rawUrl of new Set(urls)) {
+    if (!rawUrl) continue;
+    const displayUrl = spotifyCoverUrl(rawUrl, variant);
+    if (!needsPreload(rawUrl, displayUrl)) continue;
+    const key = `${rawUrl}\0${displayUrl}`;
+    claimed.push(key);
+    preloadDemand.set(key, (preloadDemand.get(key) ?? 0) + 1);
+    if (!preloadQueued.has(key)) {
+      preloadQueued.add(key);
+      preloadQueue.push({ key, rawUrl, displayUrl });
     }
   }
   schedulePreloadPump();
   return () => {
-    for (const url of claimed) {
-      const remaining = (preloadDemand.get(url) ?? 0) - 1;
+    for (const key of claimed) {
+      const remaining = (preloadDemand.get(key) ?? 0) - 1;
       if (remaining > 0) {
-        preloadDemand.set(url, remaining);
+        preloadDemand.set(key, remaining);
       } else {
-        preloadDemand.delete(url);
-        if (preloadQueued.delete(url)) {
-          const idx = preloadQueue.indexOf(url);
+        preloadDemand.delete(key);
+        if (preloadQueued.delete(key)) {
+          const idx = preloadQueue.findIndex((item) => item.key === key);
           if (idx !== -1) preloadQueue.splice(idx, 1);
         }
       }
@@ -734,6 +746,12 @@ function loadGlow(url: string, isBright: boolean): Promise<string | null> {
       .then((blurred) => blurred && encodeGlowPixels(renderGlowFromBlur(blurred, isBright)))
       .catch(() => null)
       .then((result) => {
+        if (glowCache.get(key) !== own) {
+          if (result?.startsWith('blob:') && typeof URL !== 'undefined') {
+            URL.revokeObjectURL(result);
+          }
+          return null;
+        }
         if (result === undefined) forget(glowCache, key, own);
         else glowResolved.set(key, result);
         notifyKey(glowListeners, key);
@@ -797,6 +815,7 @@ function loadLamps(url: string): Promise<readonly string[] | null> {
       )
       .catch(() => null)
       .then((result) => {
+        if (lampCache.get(url) !== own) return null;
         if (result === undefined) forget(lampCache, url, own);
         else lampResolved.set(url, result);
         notifyKey(lampListeners, url);

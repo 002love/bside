@@ -154,7 +154,7 @@ describe('MoodStage', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(700);
     const lit = () =>
       [...document.querySelectorAll<HTMLElement>('.mood-lamp')].flatMap((lamp, index) =>
-        lamp.style.visibility === 'visible' ? [index] : [],
+        Number(lamp.style.opacity || 0) > 0 ? [index] : [],
       );
     const page = () => (
       <MoodStage>
@@ -329,13 +329,17 @@ describe('MoodStage', () => {
 
   it('performs zero per-frame layout reads and caches animations during rAF', async () => {
     getTrackMood.mockResolvedValue({ ...moodOf(player.track.uri), notes: [[1_600, 0, 100]] });
-    const getAnimationsSpy = vi.fn(() => [
-      {
-        playbackRate: 1,
-        playState: 'running',
-        updatePlaybackRate: vi.fn(),
-      } as unknown as Animation,
-    ]);
+    const playStateSpy = vi.fn(() => 'running');
+    const mockAnim = {
+      playbackRate: 1,
+      updatePlaybackRate: vi.fn(),
+      addEventListener: vi.fn(),
+    } as unknown as Animation;
+    Object.defineProperty(mockAnim, 'playState', {
+      configurable: true,
+      get: playStateSpy,
+    });
+    const getAnimationsSpy = vi.fn(() => [mockAnim]);
     function StageWithRingsAndDrift() {
       const driftRef = useMoodPart('drift');
       const coverRef = useMoodPart('cover');
@@ -400,31 +404,39 @@ describe('MoodStage', () => {
       offsetHeightSpy.mockClear();
       getAnimationsSpy.mockClear();
 
-      // Run 15 frames across the drop (1_500 ms) — zero synchronous layout reads or getAnimations calls.
+      // Run 15 frames across the drop (1_500 ms) — zero synchronous layout reads, getAnimations, or playState polls.
       draw(750);
       expect(rectSpy).not.toHaveBeenCalled();
       expect(offsetWidthSpy).not.toHaveBeenCalled();
       expect(offsetHeightSpy).not.toHaveBeenCalled();
       expect(getAnimationsSpy).not.toHaveBeenCalled();
+      expect(playStateSpy).not.toHaveBeenCalled();
 
       // The light of a note is behind the cover (100 + 300 / 2 = 250), a little above its middle for C.
       const note = document.querySelectorAll<HTMLElement>('.mood-lamp')[7];
-      expect(note.style.visibility).toBe('visible');
+      expect(Number(note.style.opacity)).toBeGreaterThan(0);
+      expect(note.style.visibility).toBe('');
+      expect(note.style.willChange).toBe('');
       expect(note.style.transform).toContain('translate3d(250px, 242px, 0');
 
-      // Active ring becomes visible and scales against RING_BASE_PX (256); unused rings stay hidden.
+      // Active ring fades in via opacity and scales against RING_BASE_PX (256); unused rings stay at opacity 0 without toggling visibility/willChange.
       const rings = [...document.querySelectorAll<HTMLElement>('.mood-ring')];
       expect(rings).toHaveLength(5);
-      expect(rings[0].style.visibility).toBe('visible');
-      expect(rings[0].style.willChange).toBe('transform, opacity');
+      expect(Number(rings[0].style.opacity)).toBeGreaterThan(0);
+      expect(rings[0].style.visibility).toBe('');
+      expect(rings[0].style.willChange).toBe('');
       expect(rings[0].style.transform).toContain('translate(-50%, -50%) scale(');
-      expect(rings[4].style.visibility).toBe('hidden');
+      expect(rings[4].style.opacity).toBe('0');
+      expect(rings[4].style.visibility).toBe('');
+      expect(rings[4].style.willChange).toBe('');
+      expect(rings[4].style.transform).toBe('translate(-50%, -50%) scale(0)');
 
-      // Continuing well past the old 1.5s MEASURE_MS interval performs ZERO periodic layout reads.
+      // Continuing well past the old 1.5s MEASURE_MS interval performs ZERO periodic layout reads or playState polls.
       draw(3_000);
       expect(rectSpy).not.toHaveBeenCalled();
       expect(offsetWidthSpy).not.toHaveBeenCalled();
       expect(offsetHeightSpy).not.toHaveBeenCalled();
+      expect(playStateSpy).not.toHaveBeenCalled();
     } finally {
       if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
@@ -506,7 +518,7 @@ describe('MoodStage', () => {
       expect(containers).toHaveLength(2);
       for (const lampBox of containers) {
         const noteLamp = lampBox.querySelectorAll<HTMLElement>('.mood-lamp')[7];
-        expect(noteLamp.style.visibility).toBe('visible');
+        expect(Number(noteLamp.style.opacity)).toBeGreaterThan(0);
         expect(noteLamp.style.transform).toContain('translate3d(470px, 242px, 0');
       }
     } finally {
@@ -613,5 +625,229 @@ describe('MoodStage', () => {
       if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
     }
+  });
+
+  it('respects SPEED_STEP deadband without polling playState, resets to 1 on pause, and invalidates on cancel', async () => {
+    const cancelListeners: (() => void)[] = [];
+    const updatePlaybackRate = vi.fn();
+    const playStateSpy = vi.fn(() => 'running');
+    const makeAnim = () => {
+      const anim = {
+        playbackRate: 1,
+        updatePlaybackRate,
+        addEventListener: vi.fn((type: string, cb: () => void) => {
+          if (type === 'cancel') cancelListeners.push(cb);
+        }),
+      } as unknown as Animation;
+      Object.defineProperty(anim, 'playState', { configurable: true, get: playStateSpy });
+      return anim;
+    };
+    const getAnimations = vi.fn(() => [makeAnim()]);
+
+    function DriftStage() {
+      return <div ref={useMoodPart('drift')} data-drift />;
+    }
+
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () =>
+      root!.render(
+        <MoodStage>
+          <DriftStage />
+        </MoodStage>,
+      ),
+    );
+    const driftEl = document.querySelector<HTMLElement>('[data-drift]')!;
+    driftEl.getAnimations = getAnimations;
+
+    // Cross the drop (energy rises 20 -> 100): getAnimations runs once, playState never runs,
+    // and every consecutive non-1 updatePlaybackRate call respects the 0.12 SPEED_STEP deadband.
+    draw(1_000);
+    expect(getAnimations).toHaveBeenCalledTimes(1);
+    expect(playStateSpy).not.toHaveBeenCalled();
+    const rates = updatePlaybackRate.mock.calls.map(([rate]) => rate as number);
+    expect(rates.length).toBeGreaterThan(0);
+    for (let i = 1; i < rates.length; i++) {
+      if (rates[i] !== 1) expect(Math.abs(rates[i] - rates[i - 1])).toBeGreaterThanOrEqual(0.12);
+    }
+    expect(rates.at(-1)).not.toBe(1);
+
+    // Once the drop finishes decaying (steady energy at 100), zero WAAPI calls occur across steady frames.
+    draw(10_000);
+    const callsBeforeSteady = updatePlaybackRate.mock.calls.length;
+    draw(1_000);
+    expect(updatePlaybackRate.mock.calls.length).toBe(callsBeforeSteady);
+    expect(getAnimations).toHaveBeenCalledTimes(1);
+
+    // Pausing fades hold to 0 and cleanly returns playbackRate to 1.
+    player.isPaused = true;
+    await act(async () =>
+      root!.render(
+        <MoodStage>
+          <DriftStage />
+        </MoodStage>,
+      ),
+    );
+    draw(700);
+    expect(updatePlaybackRate.mock.calls.at(-1)![0]).toBe(1);
+
+    // Cancelling the animation invalidates the cache so resume re-fetches once.
+    player.isPaused = false;
+    await act(async () =>
+      root!.render(
+        <MoodStage>
+          <DriftStage />
+        </MoodStage>,
+      ),
+    );
+    for (const cb of cancelListeners) cb();
+    draw(100);
+    expect(getAnimations).toHaveBeenCalledTimes(2);
+    expect(playStateSpy).not.toHaveBeenCalled();
+  });
+
+  it('caches empty getAnimations() results without 60Hz thrashing and refreshes on animationstart', async () => {
+    const empty = vi.fn(() => [] as Animation[]);
+    function DriftStage() {
+      return <div ref={useMoodPart('drift')} data-drift />;
+    }
+
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () =>
+      root!.render(
+        <MoodStage>
+          <DriftStage />
+        </MoodStage>,
+      ),
+    );
+    const driftEl = document.querySelector<HTMLElement>('[data-drift]')!;
+    driftEl.getAnimations = empty;
+
+    // 20 frames with no animations (e.g. data-software-renderer="1" animation: none):
+    // el.getAnimations() is called only ONCE, never polled every frame.
+    draw(1_000);
+    expect(empty).toHaveBeenCalledTimes(1);
+
+    // When a CSS animation later starts, animationstart invalidates the cached empty list.
+    const updatePlaybackRate = vi.fn();
+    empty.mockReturnValue([
+      {
+        playbackRate: 1,
+        updatePlaybackRate,
+        addEventListener: vi.fn(),
+      } as unknown as Animation,
+    ]);
+    driftEl.dispatchEvent(new Event('animationstart'));
+    draw(50);
+    expect(empty).toHaveBeenCalledTimes(2);
+    draw(200);
+    expect(empty).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips redundant style.transform and style.opacity writes across steady rAF frames', async () => {
+    getTrackMood.mockResolvedValue({
+      ...moodOf(player.track.uri),
+      drops: [],
+      energy: [50, 50, 50],
+    });
+    function SteadyStage() {
+      const coverRef = useMoodPart('cover');
+      const discRef = useMoodPart('disc');
+      const flareRef = useMoodPart('flare');
+      const shadeRef = useMoodPart('shade');
+      return (
+        <div>
+          <div ref={coverRef} data-cover />
+          <div ref={discRef} data-disc />
+          <div ref={flareRef} data-flare />
+          <div ref={shadeRef} data-shade />
+        </div>
+      );
+    }
+
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () =>
+      root!.render(
+        <MoodStage>
+          <SteadyStage />
+        </MoodStage>,
+      ),
+    );
+
+    // Let fade-in finish (hold reaches 1).
+    draw(600);
+
+    const coverEl = document.querySelector<HTMLElement>('[data-cover]')!;
+    const flareEl = document.querySelector<HTMLElement>('[data-flare]')!;
+    let transformWrites = 0;
+    let opacityWrites = 0;
+    const origTransform = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'transform');
+    const origOpacity = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'opacity');
+    Object.defineProperty(coverEl.style, 'transform', {
+      configurable: true,
+      get: () => origTransform?.get?.call(coverEl.style) ?? '',
+      set: (v: string) => {
+        transformWrites += 1;
+        origTransform?.set?.call(coverEl.style, v);
+      },
+    });
+    Object.defineProperty(flareEl.style, 'opacity', {
+      configurable: true,
+      get: () => origOpacity?.get?.call(flareEl.style) ?? '',
+      set: (v: string) => {
+        opacityWrites += 1;
+        origOpacity?.set?.call(flareEl.style, v);
+      },
+    });
+
+    // Steady-state frames produce identical strings -> zero redundant DOM style writes.
+    draw(500);
+    expect(transformWrites).toBe(0);
+    expect(opacityWrites).toBe(0);
+  });
+
+  it('ignores bubbling child animationstart events and deduplicates cancel/finish listeners on persistent animations', async () => {
+    const addEventListener = vi.fn();
+    const persistentAnim = {
+      playbackRate: 1,
+      updatePlaybackRate: vi.fn(),
+      addEventListener,
+    } as unknown as Animation;
+    const getAnimations = vi.fn(() => [persistentAnim]);
+
+    function NestedDriftStage() {
+      return (
+        <div ref={useMoodPart('drift')} data-drift>
+          <img data-cover-child alt="" />
+        </div>
+      );
+    }
+
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () =>
+      root!.render(
+        <MoodStage>
+          <NestedDriftStage />
+        </MoodStage>,
+      ),
+    );
+    const driftEl = document.querySelector<HTMLElement>('[data-drift]')!;
+    const childEl = document.querySelector<HTMLElement>('[data-cover-child]')!;
+    driftEl.getAnimations = getAnimations;
+
+    draw(1_000);
+    expect(getAnimations).toHaveBeenCalledTimes(1);
+    expect(addEventListener).toHaveBeenCalledTimes(2); // cancel + finish once
+
+    // Bubbling animationstart from a child (e.g. CrossfadeImage .animate-cover-in) must NOT invalidate cache.
+    childEl.dispatchEvent(new Event('animationstart', { bubbles: true }));
+    draw(100);
+    expect(getAnimations).toHaveBeenCalledTimes(1);
+
+    // Direct animationstart on driftEl itself invalidates the cache, re-fetches, and does NOT duplicate listeners
+    // on the same persistent Animation instance.
+    driftEl.dispatchEvent(new Event('animationstart', { bubbles: true }));
+    draw(100);
+    expect(getAnimations).toHaveBeenCalledTimes(2);
+    expect(addEventListener).toHaveBeenCalledTimes(2);
   });
 });

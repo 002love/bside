@@ -120,6 +120,22 @@ export function useVirtualWindow(
     let cachedOffsetTop = 0;
     let cachedViewportHeight = viewportHeight();
     let metricsDirty = true;
+    let hadListWidth = listEl.clientWidth > 0;
+    let hadScrollerWidth = (scroller?.clientWidth ?? 0) > 0;
+    let hadScrollerHeight = (scroller?.clientHeight ?? 0) > 0;
+
+    // Ignore measurements while an ancestor hides layout (e.g. `content-visibility: hidden`),
+    // so scrolled lists keep their cached metrics and range until revealed again.
+    const isCollapsed = () => {
+      if (listEl.clientWidth > 0) hadListWidth = true;
+      if (scroller) {
+        if (scroller.clientWidth > 0) hadScrollerWidth = true;
+        if (scroller.clientHeight > 0) hadScrollerHeight = true;
+        if (hadScrollerWidth && scroller.clientWidth === 0) return true;
+        if (hadScrollerHeight && scroller.clientHeight === 0) return true;
+      }
+      return hadListWidth && listEl.clientWidth === 0;
+    };
 
     const refreshMetrics = () => {
       metricsDirty = false;
@@ -136,6 +152,7 @@ export function useVirtualWindow(
     };
 
     const showRange = (isEnough: (range: VirtualWindow, next: VirtualWindow) => boolean) => {
+      if (isCollapsed()) return;
       if (metricsDirty) refreshMetrics();
       const { layout, overscanPx, resetKey } = latest.current;
       const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
@@ -158,7 +175,7 @@ export function useVirtualWindow(
 
     const invalidateMetrics = () => {
       metricsDirty = true;
-      scheduleMeasure();
+      if (!isCollapsed()) scheduleMeasure();
     };
 
     /** Adds what is missing on the page before the next picture. Rows too many have time. */
@@ -178,7 +195,13 @@ export function useVirtualWindow(
     scrollTarget.addEventListener('scroll', scheduleMeasure, { passive: true });
     window.addEventListener('resize', invalidateMetrics, { passive: true });
     const observer = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(invalidateMetrics)
+      ? new ResizeObserver((entries) => {
+          if (entries?.length && entries.every((entry) => entry.contentRect?.width === 0)) {
+            return;
+          }
+          if (isCollapsed()) return;
+          invalidateMetrics();
+        })
       : null;
     if (observer) {
       if (scroller) {

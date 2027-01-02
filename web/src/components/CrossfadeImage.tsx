@@ -258,16 +258,17 @@ function AnimatedCrossfadeImage({
   }
 
   const front = frontLayer(state);
+  const frontId = front?.id;
+  const frontFade = front?.fade ?? false;
   const bottomId = state.layers[0]?.id;
 
-  // Drop the old layers once the front one has faded in. `animationend` normally
-  // does this; the timer covers boxes that don't animate (e.g. inside `display: none`).
+  // Drop old layers and clear `.animate-cover-in` once the front layer has faded in.
+  // `animationend` normally does this; the timer covers boxes that don't animate (e.g. inside `display: none`).
   useEffect(() => {
-    if (!front || front.id === bottomId) return;
-    const id = front.id;
-    const timer = window.setTimeout(() => setState((s) => settle(s, id)), FADE_MS + 120);
+    if (frontId === undefined || (frontId === bottomId && !frontFade)) return;
+    const timer = window.setTimeout(() => setState((s) => settle(s, frontId)), FADE_MS + 120);
     return () => window.clearTimeout(timer);
-  }, [front, bottomId]);
+  }, [frontId, frontFade, bottomId]);
 
   if (state.layers.length === 0) {
     return (
@@ -321,8 +322,8 @@ function AnimatedCrossfadeImage({
             alt={isFront ? alt : ''}
             aria-hidden={isFront ? undefined : true}
             // One that was ready before it was shown is there with the page, not a few frames later.
-            loading={layer.fade ? 'lazy' : 'eager'}
-            decoding={layer.fade ? 'async' : 'sync'}
+            loading={layer.eager ? 'eager' : 'lazy'}
+            decoding={layer.eager ? 'sync' : 'async'}
             draggable={false}
             onLoad={layer.ready ? undefined : handleLoad(layer.id, layer.src)}
             onError={() => {

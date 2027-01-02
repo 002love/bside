@@ -62,6 +62,8 @@ describe('loadImage', () => {
     requestsFor('/a.jpg')[0].load();
     const img = await first;
     expect(img).toBe(requestsFor('/a.jpg')[0]);
+    expect(img.onload).toBeNull();
+    expect(img.onerror).toBeNull();
 
     // Still a single request once it has loaded.
     expect(await loadImage('/a.jpg')).toBe(img);
@@ -79,13 +81,40 @@ describe('loadImage', () => {
 
   it('rejects on error and remembers the failure instead of re-requesting', async () => {
     const promise = loadImage('/broken.jpg');
-    requestsFor('/broken.jpg')[0].fail();
+    const img = requestsFor('/broken.jpg')[0];
+    img.fail();
     await expect(promise).rejects.toThrow('/broken.jpg');
+    expect(img.onload).toBeNull();
+    expect(img.onerror).toBeNull();
     expect(imageStatus('/broken.jpg')).toBe('error');
     expect(isImageReady('/broken.jpg')).toBe(false);
 
     await expect(loadImage('/broken.jpg')).rejects.toThrow();
     expect(requestsFor('/broken.jpg')).toHaveLength(1);
+  });
+});
+
+describe('loadCorsImage', () => {
+  it('deduplicates in-flight requests and releases the entry immediately after load', async () => {
+    const first = loadCorsImage('/cors.jpg');
+    const second = loadCorsImage('/cors.jpg');
+    expect(second).toBe(first);
+    expect(requestsFor('/cors.jpg')).toHaveLength(1);
+    const img = requestsFor('/cors.jpg')[0];
+    expect(img.crossOrigin).toBe('anonymous');
+
+    img.load();
+    expect(await first).toBe(img);
+    expect(await second).toBe(img);
+    expect(img.onload).toBeNull();
+    expect(img.onerror).toBeNull();
+
+    // Once loaded, the CORS image is no longer pinned: a later caller makes a fresh request.
+    const next = loadCorsImage('/cors.jpg');
+    expect(next).not.toBe(first);
+    expect(requestsFor('/cors.jpg')).toHaveLength(2);
+    requestsFor('/cors.jpg')[1].load();
+    await expect(next).resolves.toBe(requestsFor('/cors.jpg')[1]);
   });
 });
 
@@ -168,6 +197,17 @@ describe('markImageReady', () => {
     markImageReady('/a.jpg', shown('/a.jpg'));
     expect(isImageReady('/a.jpg')).toBe(true);
   });
+
+  it('ignores blob: and data: URLs so ephemeral images are never pinned in the cache', () => {
+    markImageReady('blob:http://localhost/glow-1', shown('blob:http://localhost/glow-1'));
+    markImageReady('data:image/png;base64,AAAA', shown('data:image/png;base64,AAAA'));
+    markImageReady('/proxied', shown('blob:http://localhost/glow-2'));
+    expect(isImageReady('blob:http://localhost/glow-1')).toBe(false);
+    expect(isImageReady('data:image/png;base64,AAAA')).toBe(false);
+    expect(isImageReady('/proxied')).toBe(false);
+    expect(imageCacheSize()).toBe(0);
+    expect(FakeImage.requests).toHaveLength(0);
+  });
 });
 
 describe('preloadImages', () => {
@@ -181,6 +221,10 @@ describe('preloadImages', () => {
 });
 
 describe('cache bound', () => {
+  it('caps the decoded image cache at 32 entries', () => {
+    expect(IMAGE_CACHE_LIMIT).toBe(32);
+  });
+
   it(`keeps at most ${IMAGE_CACHE_LIMIT} entries, evicting the least recently used`, () => {
     for (let i = 0; i < IMAGE_CACHE_LIMIT; i += 1) void loadImage(`/img-${i}.jpg`);
     expect(imageCacheSize()).toBe(IMAGE_CACHE_LIMIT);

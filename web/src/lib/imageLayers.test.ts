@@ -20,6 +20,34 @@ describe('image layers', () => {
     expect(state.target).toBe('/a.jpg');
   });
 
+  it('clears fade when settling layer 0 or a stacked layer while keeping eager stable', () => {
+    // First layer not yet ready on mount: eager is false, fade starts true and clears on settle.
+    let state = initLayers('/a.jpg', false);
+    expect(state.layers[0]).toMatchObject({ id: 0, ready: false, fade: true, eager: false });
+    expect(settle(state, 0)).toBe(state); // cannot settle while unready
+
+    state = markReady(state, 0);
+    const settledFirst = settle(state, 0);
+    expect(settledFirst.layers).toEqual([
+      { id: 0, src: '/a.jpg', ready: true, fade: false, eager: false },
+    ]);
+    // Settling again is a no-op returning the same state reference.
+    expect(settle(settledFirst, 0)).toBe(settledFirst);
+
+    // Stacked crossfade layer drops the old bottom layer and clears fade without flipping eager.
+    let stacked = showSource(settledFirst, '/b.jpg', false);
+    stacked = markReady(stacked, stacked.layers[1].id);
+    const settledTop = settle(stacked, stacked.layers[1].id);
+    expect(settledTop.layers).toEqual([
+      { id: 1, src: '/b.jpg', ready: true, fade: false, eager: false },
+    ]);
+
+    // Preloaded first layer starts eager and already settled.
+    const preloaded = initLayers('/ready.jpg', true);
+    expect(preloaded.layers[0]).toMatchObject({ ready: true, fade: false, eager: true });
+    expect(settle(preloaded, 0)).toBe(preloaded);
+  });
+
   it('never leaves the box empty once something was shown (random operation sequences)', () => {
     let seed = 7;
     const rand = (n: number) => {

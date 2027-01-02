@@ -3,19 +3,22 @@
  * what it had right away and refreshes it in place instead of starting from an empty screen.
  */
 
+import { textHash } from '@/lib/textFingerprint';
+
 export type Validator<T> = (value: unknown) => value is T;
 
 /**
  * Every page with its default filters, plus the people, artists, albums and playlists of a long
  * evening. A playlist takes two, and most take less than 60 KB.
  */
-export const RESOURCE_CACHE_LIMIT = 200;
+export const RESOURCE_CACHE_LIMIT = 120;
 
 /**
- * Characters of all answers that are kept as text besides the data. The text tells that a refresh
- * brought nothing new, and goes to the disk as it is. This is a third more than the disk takes.
+ * Characters of recent answers kept as raw text besides parsed data until flushed to disk.
+ * Unchanged refreshes use content fingerprints (`rawLength` + `rawHash`) even after raw text
+ * is dropped, so this buffer only needs to cover recent active responses.
  */
-export const RESOURCE_TEXT_LIMIT = 8_000_000;
+export const RESOURCE_TEXT_LIMIT = 1_500_000;
 
 /** Default freshness window for warm tab switches before revalidating in the background. */
 export const DEFAULT_STALE_TIME_MS = 20_000;
@@ -81,6 +84,8 @@ interface CacheEntry {
   id: number;
   data: unknown;
   rawText?: string;
+  rawLength?: number;
+  rawHash?: string;
   storedAt: number;
   seq: number;
 }
@@ -137,12 +142,21 @@ function trimTexts(): void {
   }
 }
 
-function store(url: string, data: unknown, seq: number, rawText?: string): void {
+function store(
+  url: string,
+  data: unknown,
+  seq: number,
+  rawText?: string,
+  rawLength?: number,
+  rawHash?: string,
+): void {
   const existing = cache.get(url);
   if (existing && existing.seq > seq) return;
   const id = existing && Object.is(existing.data, data) ? existing.id : (nextAnswerId += 1);
+  const length = rawLength ?? rawText?.length;
+  const hash = rawHash ?? (rawText !== undefined ? textHash(rawText) : undefined);
   cache.delete(url);
-  cache.set(url, { id, data, rawText, storedAt: Date.now(), seq });
+  cache.set(url, { id, data, rawText, rawLength: length, rawHash: hash, storedAt: Date.now(), seq });
   if (cache.size > RESOURCE_CACHE_LIMIT) {
     cache.delete(cache.keys().next().value as string);
   }
@@ -204,11 +218,18 @@ export function touchedTimes(url: string): number {
 
 function read(entry: CacheEntry): unknown {
   if (entry.data === UNREAD) {
+    const raw = entry.rawText;
+    if (raw !== undefined) {
+      entry.rawLength ??= raw.length;
+      entry.rawHash ??= textHash(raw);
+    }
     try {
-      entry.data = JSON.parse(entry.rawText ?? 'null');
+      entry.data = JSON.parse(raw ?? 'null');
     } catch {
       entry.data = null;
     }
+    // Restored entries are already persisted on disk; drop rawText once parsed into memory.
+    entry.rawText = undefined;
   }
   return entry.data;
 }
@@ -235,7 +256,14 @@ export function restoreAnswers(kept: readonly KeptAnswer[]): Map<string, number>
   cache.clear();
   for (const { url, text } of missing.slice(-room)) {
     const id = (nextAnswerId += 1);
-    cache.set(url, { id, data: UNREAD, rawText: text, storedAt: 0, seq: 0 });
+    cache.set(url, {
+      id,
+      data: UNREAD,
+      rawText: text,
+      rawLength: text.length,
+      storedAt: 0,
+      seq: 0,
+    });
     restoredIds.set(url, id);
   }
   for (const [url, entry] of known) cache.set(url, entry);
@@ -301,22 +329,34 @@ async function fetchForCache<T>(
   isValid: Validator<T>,
   signal: AbortSignal,
   startedIn: number,
-): Promise<{ data: T; rawText?: string }> {
+): Promise<{ data: T; rawText?: string; rawLength?: number; rawHash?: string }> {
   const res = await fetch(url, { signal });
   if (!res.ok) throw await refusal(res);
 
   if (typeof res.text === 'function') {
     const rawText = await res.text();
+    const rawLength = rawText.length;
+    let rawHash: string | undefined;
     if (startedIn === generation) {
       const existing = cache.get(url);
-      if (existing !== undefined && existing.rawText === rawText) {
-        const data = read(existing);
-        if (isValid(data)) return { data, rawText };
+      if (existing !== undefined && existing.rawLength === rawLength) {
+        rawHash = textHash(rawText);
+        const existingHash =
+          existing.rawHash ??
+          (existing.rawText !== undefined
+            ? (existing.rawHash = textHash(existing.rawText))
+            : undefined);
+        if (existingHash !== undefined && existingHash === rawHash) {
+          const data = read(existing);
+          if (isValid(data)) {
+            return { data, rawText: existing.rawText, rawLength, rawHash };
+          }
+        }
       }
     }
     const data: unknown = JSON.parse(rawText);
     if (!isValid(data)) throw new Error('Unexpected response');
-    return { data, rawText };
+    return { data, rawText, rawLength, rawHash: rawHash ?? textHash(rawText) };
   }
 
   const data: unknown = await res.json();
@@ -345,14 +385,14 @@ function startOrJoinRequest<T>(url: string, isValid: Validator<T>): InflightEntr
   };
 
   entry.promise = fetchForCache(url, isValid, controller.signal, startedIn)
-    .then(({ data, rawText }) => {
+    .then(({ data, rawText, rawLength, rawHash }) => {
       if (
         startedIn === generation &&
         inflight.get(url) === entry &&
         !controller.signal.aborted &&
         !held.has(url)
       ) {
-        store(url, data, seq, rawText);
+        store(url, data, seq, rawText, rawLength, rawHash);
       }
       return data;
     })

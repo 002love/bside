@@ -1,6 +1,7 @@
 import { memo, useMemo } from 'react';
 import NumberFlow, { NumberFlowGroup, type Format } from '@number-flow/react';
 import { useReducedMotion } from 'motion/react';
+import { useIsBehindFullscreen } from '@/hooks/behindFullscreen';
 import { cn } from '@/lib/utils';
 
 export interface RollingNumberProps {
@@ -100,7 +101,8 @@ export const RollingNumber = memo(function RollingNumber({
   format,
 }: RollingNumberProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const animated = !prefersReducedMotion;
+  const isBehindFullscreen = useIsBehindFullscreen();
+  const animated = !prefersReducedMotion && !isBehindFullscreen;
   const isPlainNumber = typeof value === 'number' && !format;
   const text = isPlainNumber
     ? ''
