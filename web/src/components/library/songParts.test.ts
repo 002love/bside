@@ -57,6 +57,22 @@ describe('findSongs', () => {
     expect(found("don't")).toEqual(['3']);
     expect(found('nothing')).toEqual([]);
   });
+
+  it('reads the names of a song once, no matter how often and in which order it is looked for', () => {
+    const song = testSong('1');
+    const read = vi.fn(() => 'Midnight City');
+    Object.defineProperty(song, 'name', { get: read });
+    expect(findSongs([song], 'm')).toEqual([song]);
+    expect(findSongs([testSong('2'), song], 'mi')).toEqual([song]);
+    expect(findSongs([song], 'x')).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('knows a song by its new name when it comes again with another one', () => {
+    const song = testSong('1', { name: 'Before' });
+    expect(findSongs([song], 'before')).toHaveLength(1);
+    expect(findSongs([{ ...song, name: 'After' }], 'before')).toHaveLength(0);
+  });
 });
 
 describe('parts of a list', () => {

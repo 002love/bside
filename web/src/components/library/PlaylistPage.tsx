@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { BlendLine } from '@/components/library/blend/BlendLine';
 import { BlendRim } from '@/components/library/blend/BlendRim';
 import { BlendTaste } from '@/components/library/blend/BlendTaste';
@@ -116,7 +116,9 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   const list = useSongs(uri);
   const [order, setOrder] = useState<SongOrder>('own');
   const [typed, setTyped] = useState('');
-  const isFinding = typed.trim() !== '';
+  // Typing comes first. The songs, and everything said about them, follow when there is time.
+  const wanted = useDeferredValue(typed);
+  const isFinding = wanted.trim() !== '';
   const effectiveOrder: SongOrder =
     !isMixed && (order === 'tempo' || order === 'key') ? 'own' : order;
   if (effectiveOrder !== order) setOrder(effectiveOrder);
@@ -147,8 +149,8 @@ function Playlist({ playlist, isGlimpse }: { playlist: PlaylistDetails; isGlimps
   );
   // What is there already shows at once, the rest as it comes.
   const songs = useMemo(
-    () => (ordered && isFinding ? findSongs(ordered, typed) : ordered),
-    [ordered, isFinding, typed],
+    () => (ordered && isFinding ? findSongs(ordered, wanted) : ordered),
+    [ordered, isFinding, wanted],
   );
   const hasTuning = useMemo(
     () => isMixed && (list.songs?.some((song) => song?.bpm || song?.key) ?? false),
