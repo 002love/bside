@@ -34,6 +34,7 @@ export function MenuSheet({
   subject,
   title = subject?.name ?? 'Menu',
   onClose,
+  onExitComplete,
 }: {
   open: boolean;
   items: readonly ContextMenuEntry[];
@@ -41,11 +42,13 @@ export function MenuSheet({
   /** For screen readers, where there is no subject. */
   title?: string;
   onClose: () => void;
+  onExitComplete?: () => void;
 }) {
   return (
     <Sheet
       open={open}
       onClose={onClose}
+      onExitComplete={onExitComplete}
       title={title}
       header={subject && <SheetHeader {...subject} />}
     >

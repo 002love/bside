@@ -241,8 +241,31 @@ function PeriodChange({
 }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(id);
+    let id: number | undefined;
+    const stop = () => {
+      if (id !== undefined) {
+        window.clearInterval(id);
+        id = undefined;
+      }
+    };
+    const start = () => {
+      if (id !== undefined || document.visibilityState === 'hidden') return;
+      id = window.setInterval(() => setNow(Date.now()), 60_000);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
   const change = playsChange(stats, doubled, days, now);
   if (change == null) return null;
@@ -369,6 +392,7 @@ function MostPlayed({ track }: { track: TopTrackStat }) {
         trackName={track.track_name}
         accentColor={palette.accent}
         size="xl"
+        disableCrossfade
         className="size-[clamp(84px,14cqw,152px)] shrink-0 shadow-xl"
       />
       <div className="min-w-0">

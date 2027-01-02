@@ -211,6 +211,7 @@ export function ThingContextMenu({
   x: number;
   y: number;
   onClose: () => void;
+  onExitComplete?: () => void;
   takesFocus?: boolean;
 }) {
   const items = useThingEntries(thing);
