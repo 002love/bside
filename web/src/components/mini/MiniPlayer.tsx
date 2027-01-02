@@ -10,7 +10,8 @@ import { Minus, PanelsTopLeft, Pin, Plus } from 'lucide-react';
 import { ChangeNotice } from '@/components/library/edit/ChangeNotice';
 import { question } from '@/components/library/edit/dialogs';
 import { tellTrouble } from '@/components/library/edit/notice';
-import { useOpenedPicker } from '@/components/library/edit/picker';
+import { PendingEdit } from '@/components/library/edit/PendingEdit';
+import { closePicker, useOpenedPicker } from '@/components/library/edit/picker';
 import { SaveButton } from '@/components/library/edit/SaveButton';
 import { LibraryProvider, type LibraryNav, type LibraryPeople } from '@/components/library/LibraryNav';
 import {
@@ -109,7 +110,8 @@ export default function MiniPlayer() {
   const [options, setOptions] = useState(false);
   const picker = useOpenedPicker();
   const dialog = question.use();
-  const MiniDialogs = dialogs.use(!!picker || !!dialog);
+  const cancel = (picker && closePicker) ?? (dialog && question.close);
+  const MiniDialogs = dialogs.use(!!cancel);
   useEffect(() => whenIdle(dialogs.preload), []);
   const { preset, pinned, scale, width, height, sizes } = useWindowLayout(
     options,
@@ -424,7 +426,7 @@ export default function MiniPlayer() {
         )}
       </main>
       <LibraryProvider nav={NAV} people={PEOPLE}>
-        {MiniDialogs && createElement(MiniDialogs)}
+        {MiniDialogs ? createElement(MiniDialogs) : cancel && <PendingEdit onCancel={cancel} />}
         <ChangeNotice />
       </LibraryProvider>
     </>

@@ -2,8 +2,11 @@
 import { act, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askNewPlaylist, question } from '@/components/library/edit/dialogs';
+import { closePicker, openPicker } from '@/components/library/edit/picker';
 import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
 import { chooseMini, presetKeys, presets } from '@/lib/miniPlayer';
+import { whatIsOnTop } from '@/lib/onTop';
 import { clearSavedSongs } from '@/lib/savedSongs';
 import type { PlayerSnapshot } from '@/types/player';
 import MiniPlayer from './MiniPlayer';
@@ -72,6 +75,14 @@ vi.mock('@/headless', async (importOriginal) => {
 vi.mock('@/hooks/useLyrics', () => ({
   useLyrics: () => ({ lyrics: mocks.lyrics, loading: false, error: null, retry: () => {} }),
 }));
+let arrive: () => void;
+const file = new Promise<void>((resolve) => {
+  arrive = resolve;
+});
+vi.mock('./MiniDialogs', async (importOriginal) => {
+  await file;
+  return importOriginal();
+});
 vi.mock('@/components/library/edit/ChangeNotice', () => ({
   ChangeNotice: function ChangeNotice() {
     mocks.navs.add(useLibraryNav());
@@ -139,6 +150,8 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  closePicker();
+  question.close();
   container.remove();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -146,6 +159,29 @@ afterEach(() => {
 });
 
 describe('MiniPlayer', () => {
+  it('lets Escape cancel the picker and playlist dialog before their file arrives', async () => {
+    render();
+    const anchor = container.querySelector<HTMLButtonElement>('[aria-label="Player options"]')!;
+    anchor.focus();
+    for (const open of [
+      () => openPicker({ songUri: TRACK.uri, songName: TRACK.name, anchor }),
+      () => askNewPlaylist(),
+    ]) {
+      await act(async () => open());
+      expect(whatIsOnTop()?.getAttribute('aria-busy')).toBe('true');
+      await act(async () => {
+        anchor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(whatIsOnTop()).toBeNull();
+    }
+    await act(async () => {
+      arrive();
+      await import('./MiniDialogs');
+    });
+    expect(whatIsOnTop()).toBeNull();
+    expect(document.activeElement).toBe(anchor);
+  });
+
   for (const preset of presetKeys) {
     it(`moves only the seek bar every second as ${presets[preset].name}`, () => {
       chooseMini({ preset });
