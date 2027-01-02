@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Face, FaceStack } from '@/components/library/Faces';
-import { useLibraryNav, useLibraryPeople } from '@/components/library/LibraryNav';
+import { useAvatarMap, useLibraryNav } from '@/components/library/LibraryNav';
 import { songFans, type Fan } from '@/components/library/peopleNow';
 import { Section, TextButton } from '@/components/library/Section';
 import { useLiveColor } from '@/components/library/useLiveColor';
@@ -8,8 +8,13 @@ import { knowSongs, playCount } from '@/components/library/words';
 import { cn } from '@/lib/utils';
 import type { Song } from '@/types/library';
 
-
-function FanRow({ fan, onOpen }: { fan: Fan; onOpen: (uri: string) => void }) {
+const FanRow = memo(function FanRow({
+  fan,
+  onOpen,
+}: {
+  fan: Fan;
+  onOpen: (uri: string) => void;
+}) {
   const color = useLiveColor(fan.live);
   const song = fan.topSong ? `Mostly ${fan.topSong.name}` : fan.live?.track_name;
   return (
@@ -41,10 +46,10 @@ function FanRow({ fan, onOpen }: { fan: Fan; onOpen: (uri: string) => void }) {
       </button>
     </li>
   );
-}
+});
 
 /** Friends who listen to an artist or an album, and what they play most of it. */
-export function FansSection({
+export const FansSection = memo(function FansSection({
   fans,
   few = 5,
   isWide = false,
@@ -84,11 +89,15 @@ export function FansSection({
       </ul>
     </Section>
   );
-}
+});
 
 /** For a playlist nobody plays as a whole: friends who play some of its songs, in one line. */
-export function SongFansLine({ songs }: { songs: readonly (Song | null)[] }) {
-  const { avatarMap } = useLibraryPeople();
+export const SongFansLine = memo(function SongFansLine({
+  songs,
+}: {
+  songs: readonly (Song | null)[];
+}) {
+  const avatarMap = useAvatarMap();
   const fans = useMemo(() => songFans(songs, avatarMap), [songs, avatarMap]);
   if (fans.length === 0) return null;
   return (
@@ -97,4 +106,4 @@ export function SongFansLine({ songs }: { songs: readonly (Song | null)[] }) {
       <span className="min-w-0 truncate">{knowSongs(fans.map((fan) => fan.name))}</span>
     </div>
   );
-}
+});

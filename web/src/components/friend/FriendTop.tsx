@@ -128,8 +128,6 @@ export function FriendTop({
               }
               label={<CoverLabel imageUrl={track.coverUrl} />}
               isTurning={track.playing}
-              fans={[]}
-              onOpenFan={onOpenFriend}
               rim={track.playing && <RimProgress track={track} color={palette.accent} />}
             />
           </div>

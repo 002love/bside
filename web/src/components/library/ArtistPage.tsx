@@ -1,14 +1,12 @@
 import { useMemo, useState } from 'react';
 import { ReleaseRow } from '@/components/library/AlbumRow';
 import { CoverLabel } from '@/components/library/CoverLabel';
-import { FansSection } from '@/components/library/FansSection';
 import { glimpseArtist, isInSaved } from '@/components/library/glimpse';
-import { useLibraryPeople } from '@/components/library/LibraryNav';
-import { fansOf } from '@/components/library/peopleNow';
 import { Problem, Section, TextButton } from '@/components/library/Section';
 import { SongList } from '@/components/library/SongList';
 import { useStage } from '@/components/library/stage';
 import { ThingArt } from '@/components/library/ThingArt';
+import { PlayingNowLine, RimFans, ThingFans } from '@/components/library/ThingFans';
 import {
   EmptyArt,
   RowsSkeleton,
@@ -16,14 +14,21 @@ import {
   ThingTop,
   ThingTopSkeleton,
 } from '@/components/library/ThingTop';
-import { Tile, TileGrid } from '@/components/library/Tile';
+import { LibraryGrid } from '@/components/library/LibraryGrid';
+import { Tile } from '@/components/library/Tile';
 import { useAnswer } from '@/components/library/useAnswer';
-import { monthlyListeners, playCount, playingNow } from '@/components/library/words';
+import type { Audience } from '@/components/library/useFans';
+import { monthlyListeners, playCount } from '@/components/library/words';
 import { artistUrl, isArtistDetails } from '@/lib/libraryApi';
-import type { ArtistDetails } from '@/types/library';
+import type { ArtistCard, ArtistDetails } from '@/types/library';
 
 const FEW_SONGS = 5;
 const MORE_SONGS = 10;
+
+const uriOf = (artist: ArtistCard) => artist.uri;
+const renderArtist = ({ uri, name, image_url: imageUrl }: ArtistCard) => (
+  <Tile uri={uri} kind="artist" name={name} imageUrl={imageUrl} />
+);
 
 /** The page of an artist. Scrolls inside the frame it is put into. */
 export function ArtistPage({ uri }: { uri: string }) {
@@ -45,13 +50,12 @@ export function ArtistPage({ uri }: { uri: string }) {
 
 /** `isGlimpse`: only what the link here said is known so far. */
 function Artist({ artist, isGlimpse }: { artist: ArtistDetails; isGlimpse: boolean }) {
-  const { liveFriends } = useLibraryPeople();
   const isStage = useStage();
   const [hasAllSongs, setHasAllSongs] = useState(false);
   const { uri, name, people } = artist;
-  const fans = useMemo(
-    () => fansOf({ kind: 'artist', uri, name }, people.friends, liveFriends),
-    [uri, name, people, liveFriends],
+  const audience = useMemo<Audience>(
+    () => ({ thing: { kind: 'artist', uri, name }, listeners: people.friends }),
+    [uri, name, people],
   );
   // On the label is what they are known for.
   const labelUrl = artist.popular[0]?.cover_url ?? artist.albums.items[0]?.cover_url ?? null;
@@ -70,17 +74,6 @@ function Artist({ artist, isGlimpse }: { artist: ArtistDetails; isGlimpse: boole
       {hasAllSongs ? 'Show less' : 'Show more'}
     </TextButton>
   );
-
-  const line = [
-    artist.monthly_listeners !== null &&
-      artist.monthly_listeners > 0 &&
-      `${monthlyListeners(artist.monthly_listeners)}.`,
-    playingNow(
-      fans.filter((fan) => fan.live).map((fan) => fan.name),
-      'artist',
-    ),
-    people.own && `You have ${playCount(people.own.plays)}.`,
-  ];
 
   return (
     <ThingPage>
@@ -104,10 +97,21 @@ function Artist({ artist, isGlimpse }: { artist: ArtistDetails; isGlimpse: boole
         }
         // The photo would only be there until the cover of a song comes.
         label={isGlimpse ? null : <CoverLabel imageUrl={labelUrl ?? artist.image_url} />}
-        fans={fans}
-        line={line.filter(Boolean).join(' ')}
+        faces={<RimFans audience={audience} />}
+        line={
+          <PlayingNowLine
+            audience={audience}
+            before={[
+              artist.monthly_listeners !== null &&
+                artist.monthly_listeners > 0 &&
+                `${monthlyListeners(artist.monthly_listeners)}.`,
+            ]}
+            after={[people.own && `You have ${playCount(people.own.plays)}.`]}
+          />
+        }
         end={isStage && moreSongs}
-        people={!isStage && fans.length > 0 && <FansSection fans={fans} />}
+        audience={audience}
+        people={!isStage && <ThingFans audience={audience} />}
         className="mt-9"
       >
         {isStage ? (
@@ -126,7 +130,7 @@ function Artist({ artist, isGlimpse }: { artist: ArtistDetails; isGlimpse: boole
         )}
       </ThingTop>
       <ReleaseRow title="Albums" artist={artist} group="albums" first={artist.albums} />
-      {isStage && fans.length > 0 && <FansSection fans={fans} few={6} isWide className="mt-9" />}
+      {isStage && <ThingFans audience={audience} few={6} isWide className="mt-9" />}
       <ReleaseRow title="Singles and EPs" artist={artist} group="singles" first={artist.singles} />
       <ReleaseRow
         title="Compilations"
@@ -136,17 +140,7 @@ function Artist({ artist, isGlimpse }: { artist: ArtistDetails; isGlimpse: boole
       />
       {artist.related.length > 0 && (
         <Section title="Similar artists" className="mt-9">
-          <TileGrid rows={1}>
-            {artist.related.map((other) => (
-              <Tile
-                key={other.uri}
-                uri={other.uri}
-                kind="artist"
-                name={other.name}
-                imageUrl={other.image_url}
-              />
-            ))}
-          </TileGrid>
+          <LibraryGrid items={artist.related} getKey={uriOf} renderTile={renderArtist} rows={1} />
         </Section>
       )}
     </ThingPage>

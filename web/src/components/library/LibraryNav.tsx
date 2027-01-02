@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, use, useContext, useMemo, type ReactNode } from 'react';
 import { canonicalLiveContextUri } from '@/lib/pageRequests';
 import type { AvatarMap, LiveFriendItem } from '@/types/api';
 
@@ -39,9 +39,12 @@ export interface LibraryPeople {
   liveByAlbumName?: ReadonlyMap<string, readonly LiveFriendItem[]>;
 }
 
+/** With everybody indexed, as the provider hands it out. */
+type IndexedPeople = Required<LibraryPeople>;
+
 const NavContext = createContext<LibraryNav | null>(null);
 const RefreshTickContext = createContext<number | null>(null);
-const PeopleContext = createContext<LibraryPeople | null>(null);
+const PeopleContext = createContext<IndexedPeople | null>(null);
 const AvatarMapContext = createContext<AvatarMap | null>(null);
 
 export function LibraryProvider({
@@ -60,8 +63,10 @@ export function LibraryProvider({
   const effectiveRefreshTick = refreshTick ?? nav.refreshTick ?? 0;
   const effectiveAvatarMap = avatarMap ?? people.avatarMap;
 
-  const indexedPeople = useMemo<LibraryPeople>(() => {
-    if (people.liveByContext && people.liveByTrack && people.liveByAlbumName) return people;
+  const indexedPeople = useMemo<IndexedPeople>(() => {
+    if (people.liveByContext && people.liveByTrack && people.liveByAlbumName) {
+      return people as IndexedPeople;
+    }
     const liveByContext = new Map<string, LiveFriendItem[]>();
     const liveByTrack = new Map<string, LiveFriendItem[]>();
     const liveByAlbumName = new Map<string, LiveFriendItem[]>();
@@ -140,7 +145,15 @@ export function useAvatarMap(): AvatarMap {
   return map;
 }
 
-export function useLibraryPeople(): LibraryPeople {
+const NOBODY: readonly LiveFriendItem[] = [];
+
+/** Who plays right now, for a page that has to know it only in rare cases. Otherwise nobody. */
+export function useLiveFriendsIf(isAsked: boolean): readonly LiveFriendItem[] {
+  // Not asked, it is not drawn again with every song somebody starts.
+  return isAsked ? (use(PeopleContext)?.liveFriends ?? NOBODY) : NOBODY;
+}
+
+export function useLibraryPeople(): IndexedPeople {
   const people = useContext(PeopleContext);
   if (!people) throw new Error('useLibraryPeople needs a LibraryProvider');
   return people;

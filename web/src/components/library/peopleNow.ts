@@ -41,6 +41,27 @@ export function playsFrom(friend: LiveFriendItem, thing: Playable): boolean {
   }
 }
 
+/** Friends who play right now, as `LibraryProvider` has them by what they play. */
+export interface LiveIndex {
+  liveFriends: readonly LiveFriendItem[];
+  liveByContext: ReadonlyMap<string, readonly LiveFriendItem[]>;
+  /** By the name in lower case. */
+  liveByAlbumName: ReadonlyMap<string, readonly LiveFriendItem[]>;
+}
+
+/** The first friend who plays the album, without going through all of them for every cover. */
+export function whoPlaysAlbum(
+  album: { uri: string; name: string; artists: readonly NamedUri[] },
+  { liveFriends, liveByContext, liveByAlbumName }: LiveIndex,
+): LiveFriendItem | undefined {
+  const thing: Playable = { ...album, kind: 'album' };
+  const isHere = (friend: LiveFriendItem) => playsFrom(friend, thing);
+  const from = liveByContext.get(album.uri)?.find(isHere);
+  const byName = liveByAlbumName.get(album.name.toLowerCase())?.find(isHere);
+  if (!from || !byName || from === byName) return from ?? byName;
+  return liveFriends.indexOf(from) < liveFriends.indexOf(byName) ? from : byName;
+}
+
 /** Friends who listen to it: whoever plays it right now first, then the ones who play it most. */
 export function fansOf(
   thing: Playable,

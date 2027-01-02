@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import { folderDetail, playlistCount } from '@/components/library/LibraryItems';
@@ -6,7 +6,7 @@ import type { ListRow } from '@/components/library/LibraryListRows';
 import { LiveFaces, PinSign } from '@/components/library/LibraryTileParts';
 import { setFolderOpen } from '@/components/library/openFolders';
 import { ThingArt, type ThingArtKind } from '@/components/library/ThingArt';
-import { usePlay } from '@/components/library/usePlay';
+import { useIsAnyOn, useIsDjSpeaking, useThingStatus } from '@/components/library/usePlay';
 import { PixelEq } from '@/components/PixelEq';
 import { VirtualList } from '@/components/ui/VirtualList';
 import { useLongPress } from '@/hooks/useLongPress';
@@ -78,51 +78,45 @@ export function LibraryList({
   onMenu: (row: ListRow, place: { x: number; y: number }) => void;
 }) {
   const { open } = useLibraryNav();
-  const { isFrom, isPlaying, isDjSpeaking } = usePlay();
   return (
     <VirtualList
       items={rows}
       rowHeight={ROW_HEIGHT}
       getKey={keyOf}
-      renderRow={(row) => {
-        const { item } = row;
-        const isSource =
-          item.type === 'folder'
-            ? !row.isOpen && allPlaylists(item.folder.entries).some(({ uri }) => isFrom(uri))
-            : isFrom(rowWords(row, null).uri!);
-        return (
-          <Row
-            row={row}
-            likedTotal={likedTotal}
-            isOn={isSource && isPlaying}
-            isSpeaking={item.type === 'dj' && isDjSpeaking}
-            onOpen={open}
-            onMenu={onMenu}
-          />
-        );
-      }}
+      renderRow={(row) => (
+        <Row row={row} likedTotal={likedTotal} onOpen={open} onMenu={onMenu} />
+      )}
     />
   );
 }
 
+const NO_URIS: readonly string[] = [];
+
+/** Asks on its own whether music comes from it, so that a new song draws only the rows it concerns. */
 const Row = memo(function Row({
   row,
   likedTotal,
-  isOn,
-  isSpeaking,
   onOpen,
   onMenu,
 }: {
   row: ListRow;
   likedTotal: number | null;
-  /** Music comes from it right now. */
-  isOn: boolean;
-  isSpeaking: boolean;
   onOpen: (uri: string) => void;
   onMenu: (row: ListRow, place: { x: number; y: number }) => void;
 }) {
   const { item } = row;
   const { kind, name, detail, imageUrl, uri } = rowWords(row, likedTotal);
+  // An open folder leaves it to its rows to say so.
+  const inFolder = useMemo(
+    () =>
+      item.type === 'folder' && !row.isOpen
+        ? allPlaylists(item.folder.entries).map((playlist) => playlist.uri)
+        : NO_URIS,
+    [item, row.isOpen],
+  );
+  const isFolderOn = useIsAnyOn(inFolder);
+  const isOn = useThingStatus(uri) === 'playing' || isFolderOn;
+  const isSpeaking = useIsDjSpeaking(item.type === 'dj');
   const isBlend = item.type === 'thing' && item.card?.is_blend;
   const longPress = useLongPress((place) => onMenu(row, place));
   const Chevron = row.isOpen ? ChevronDown : ChevronRight;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState, type MouseEvent } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { AvatarPicture } from '@/components/UserAvatar';
 import { InfoTooltip } from '@/components/InfoTooltip';
@@ -6,12 +6,13 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { TrackLink } from '@/components/library/MusicLinks';
 import { PageLink } from '@/components/library/PageLink';
 import { RowSaveButton } from '@/components/library/edit/SaveButton';
-import { usePlay } from '@/components/library/usePlay';
+import { usePlayActions, useSongStatus } from '@/components/library/usePlay';
 import { StageRecord } from '@/components/settings/StageRecord';
-import { useTrackContextMenu } from '@/components/ui/ContextMenu';
+import { useTrackContextMenu, type TrackContextMenuTarget } from '@/components/ui/ContextMenu';
 import { useCoverAccent } from '@/lib/extractColor';
 import { cn, spotifyUriToUrl } from '@/lib/utils';
 import type {
+  BridgeTrackRecommendation,
   FriendPairOverlap,
   PairGenreShare,
   TasteBridge,
@@ -246,15 +247,19 @@ function ShareBar({
 }
 
 function Recommendations({ source, bridge }: { source: string; bridge?: TasteBridge | null }) {
-  const play = usePlay();
   const { openTrackMenu, contextMenu } = useTrackContextMenu();
   const tracks = bridge?.shared_artist_tracks ?? [];
-  const discoveries = (bridge?.core_artists ?? []).map((artist) => ({
-    track_name: artist.sample_track_name,
-    track_uri: artist.sample_track_uri,
-    artist_name: artist.artist_name,
-    target_plays: artist.sample_track_plays,
-  }));
+  const artists = bridge?.core_artists;
+  const discoveries = useMemo(
+    () =>
+      (artists ?? []).map((artist) => ({
+        track_name: artist.sample_track_name,
+        track_uri: artist.sample_track_uri,
+        artist_name: artist.artist_name,
+        target_plays: artist.sample_track_plays,
+      })),
+    [artists],
+  );
   if (!tracks.length && !discoveries.length)
     return <EmptyNote>No new picks from {source} in this period.</EmptyNote>;
   return (
@@ -267,48 +272,9 @@ function Recommendations({ source, bridge }: { source: string; bridge?: TasteBri
           songs.length > 0 && (
             <div key={title}>
               <h3 className="mb-1 text-[13px] text-[var(--ink-secondary)]">{title}</h3>
-              {songs.map((song) => {
-                const { track_name: name, track_uri: uri, artist_name: artistNames } = song;
-                const playing = play.isPlaying && play.isSong(uri);
-                const Icon = playing ? Pause : Play;
-                return (
-                  <div
-                    key={uri}
-                    className={LIST_ROW_CLASS}
-                    onContextMenu={(event) =>
-                      openTrackMenu(event, {
-                        trackUri: uri,
-                        trackName: name,
-                        artistNames,
-                        spotifyUrl: spotifyUriToUrl(uri),
-                      })
-                    }
-                  >
-                    <button
-                      type="button"
-                      disabled={!play.canControl}
-                      onClick={() => play.playSong(uri, null)}
-                      aria-label={`${playing ? 'Pause' : 'Play'} ${name}`}
-                      className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full bg-white/[0.07] text-white hover:bg-white/15 disabled:opacity-40"
-                    >
-                      <Icon className="size-4" fill="currentColor" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <TrackLink
-                        track={song}
-                        className="block max-w-full truncate text-sm font-medium text-white hover:underline"
-                      />
-                      <p className="truncate text-[13px] text-[var(--ink-secondary)]">
-                        {artistNames}
-                      </p>
-                    </div>
-                    <span className="hidden text-[13px] text-[var(--ink-secondary)] tabular-nums @min-[420px]/match:inline">
-                      {song.target_plays} {song.target_plays === 1 ? 'play' : 'plays'}
-                    </span>
-                    <RowSaveButton song={{ uri, name, artistNames }} />
-                  </div>
-                );
-              })}
+              {songs.map((song) => (
+                <PickRow key={song.track_uri} song={song} onMenu={openTrackMenu} />
+              ))}
             </div>
           ),
       )}
@@ -316,3 +282,51 @@ function Recommendations({ source, bridge }: { source: string; bridge?: TasteBri
     </div>
   );
 }
+
+/** A song to try. Asks on its own whether it plays, so that the rest of the page is left alone. */
+const PickRow = memo(function PickRow({
+  song,
+  onMenu,
+}: {
+  song: Pick<BridgeTrackRecommendation, 'track_name' | 'track_uri' | 'artist_name' | 'target_plays'>;
+  onMenu: (event: MouseEvent, target: TrackContextMenuTarget) => void;
+}) {
+  const { track_name: name, track_uri: uri, artist_name: artistNames } = song;
+  const { canControl, playSong } = usePlayActions();
+  const playing = useSongStatus(uri) === 'playing';
+  const Icon = playing ? Pause : Play;
+  return (
+    <div
+      className={LIST_ROW_CLASS}
+      onContextMenu={(event) =>
+        onMenu(event, {
+          trackUri: uri,
+          trackName: name,
+          artistNames,
+          spotifyUrl: spotifyUriToUrl(uri),
+        })
+      }
+    >
+      <button
+        type="button"
+        disabled={!canControl}
+        onClick={() => playSong(uri, null)}
+        aria-label={`${playing ? 'Pause' : 'Play'} ${name}`}
+        className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full bg-white/[0.07] text-white hover:bg-white/15 disabled:opacity-40"
+      >
+        <Icon className="size-4" fill="currentColor" />
+      </button>
+      <div className="min-w-0 flex-1">
+        <TrackLink
+          track={song}
+          className="block max-w-full truncate text-sm font-medium text-white hover:underline"
+        />
+        <p className="truncate text-[13px] text-[var(--ink-secondary)]">{artistNames}</p>
+      </div>
+      <span className="hidden text-[13px] text-[var(--ink-secondary)] tabular-nums @min-[420px]/match:inline">
+        {song.target_plays} {song.target_plays === 1 ? 'play' : 'plays'}
+      </span>
+      <RowSaveButton song={{ uri, name, artistNames }} />
+    </div>
+  );
+});

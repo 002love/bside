@@ -1,7 +1,6 @@
-import { Children, isValidElement, memo, useCallback, type ReactNode } from 'react';
+import { memo, useCallback, type ReactNode } from 'react';
 import { askAhead } from '@/components/library/askAhead';
 import { useEntryMenu, type MenuHandlers } from '@/components/library/edit/folderMenu';
-import { LibraryGrid } from '@/components/library/LibraryGrid';
 import { useLibraryNav } from '@/components/library/LibraryNav';
 import {
   COVER_FOCUS,
@@ -116,18 +115,3 @@ export const Tile = memo(function Tile(props: TileProps) {
   }
   return <StandaloneTile {...props} />;
 });
-
-const keyOf = (tile: ReactNode) => (isValidElement(tile) ? tile.key : null) ?? '';
-const asItIs = (tile: ReactNode) => tile;
-
-/** Tiles side by side, as many as fit. `rows` hides what does not fit into that many. */
-export function TileGrid({ rows, children }: { rows?: 1 | 2; children: ReactNode }) {
-  return (
-    <LibraryGrid
-      items={Children.toArray(children)}
-      getKey={keyOf}
-      renderTile={asItIs}
-      rows={rows}
-    />
-  );
-}
