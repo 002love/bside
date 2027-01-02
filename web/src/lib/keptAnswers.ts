@@ -105,18 +105,24 @@ function dropConnection(own: Promise<IDBDatabase>): void {
   own.then((database) => database.close()).catch(() => undefined);
 }
 
-/** Runs `work` as a whole or not at all, and answers with what it returned once that is done. */
+/**
+ * Runs `work` as a whole or not at all, and answers with what it returned once that is done. Lost
+ * halfway, it begins anew only if it `canRepeat`: another window may have had its turn since.
+ */
 async function onStore<T>(
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore) => T,
+  canRepeat = true,
   isAgain = false,
 ): Promise<T> {
   const wasOpen = connection !== null;
+  let hasBegun = false;
   const own = (connection ??= openDatabase());
   try {
     const database = await own;
     return await new Promise<T>((resolve, reject) => {
       const transaction = database.transaction(STORE, mode);
+      hasBegun = true;
       const result = work(transaction.objectStore(STORE));
       transaction.oncomplete = () => resolve(result);
       transaction.onabort = () => reject(transaction.error);
@@ -124,8 +130,8 @@ async function onStore<T>(
   } catch (err) {
     dropConnection(own);
     // One that was open for long can be dead without a word, e.g. in WebKit after the computer slept.
-    if (!wasOpen || isAgain) throw err;
-    return onStore(mode, work, true);
+    if (!wasOpen || isAgain || (hasBegun && !canRepeat)) throw err;
+    return onStore(mode, work, canRepeat, true);
   }
 }
 
@@ -149,7 +155,7 @@ const disk: Shelf = {
       store.put(owner, OWNER);
       for (const { url, text, at } of put) store.put({ text, at }, url);
       for (const url of gone) store.delete(url);
-    }),
+    }, false),
   clear: () => onStore('readwrite', (store) => void store.clear()),
 };
 
@@ -241,7 +247,18 @@ function writeKnown(account: string): void {
   const gone = wasOnDisk.filter((url) => !next.get(url)?.isOnDisk);
   written = next;
   if (put.length === 0 && gone.length === 0) return;
-  void inTurn(() => shelf.write(ownerOf(account), put, gone));
+  void inTurn(async () => {
+    try {
+      await shelf.write(ownerOf(account), put, gone);
+    } catch (err) {
+      // Whatever of it is still open goes with the next change, unless there is no room for it.
+      if (err instanceof DOMException && err.name === 'QuotaExceededError') return;
+      for (const { url } of put) {
+        const seen = written.get(url);
+        if (seen) written.set(url, { ...seen, isOnDisk: false });
+      }
+    }
+  });
 }
 
 /** Keeps what `account` has open from now on, until the returned function is called. */

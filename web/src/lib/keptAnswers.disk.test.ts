@@ -31,6 +31,7 @@ let opened: number;
 let refusal: Error | null;
 /** The next transactions that come to nothing, e.g. because the browser lost the disk. */
 let failures: number;
+let failure: Error;
 
 class FakeDatabase {
   isClosed = false;
@@ -67,7 +68,7 @@ class FakeDatabase {
     setTimeout(() => {
       if (failures > 0) {
         failures -= 1;
-        own.error = new Error('connection lost');
+        own.error = failure;
         own.onabort?.();
         return;
       }
@@ -114,6 +115,7 @@ beforeEach(async () => {
   opened = 0;
   refusal = null;
   failures = 0;
+  failure = new Error('connection lost');
   vi.stubGlobal('indexedDB', { open });
   setShelf(null);
   stop = keepAnswersOf(ROBIN);
@@ -163,7 +165,7 @@ it('opens the disk again after the browser has closed it', async () => {
 });
 
 it('writes once more when a connection that was open for long turns out to be dead', async () => {
-  failures = 1;
+  connections[0].close();
   putResource(ALBUM, { name: 'one' });
   await wait();
   expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'one' }));
@@ -171,15 +173,39 @@ it('writes once more when a connection that was open for long turns out to be de
   expect(connections).toHaveLength(1);
 });
 
-it('gives up when the new connection fails as well, until the next change', async () => {
-  failures = 2;
+it('never repeats a write that was lost halfway, as another window may have deleted it all since', async () => {
+  failures = 1;
   putResource(ALBUM, { name: 'one' });
   await wait(20_000);
-  expect(opened).toBe(2);
+  expect(rows!.size).toBe(0);
   expect(connections).toHaveLength(0);
-  putResource(ALBUM, { name: 'two' });
+
+  // What is open by then goes to the disk with the next change of anything.
+  putResource(ARTIST, { name: 'two' });
   await wait();
-  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'two' }));
+  expect(textOf(ALBUM)).toBe(JSON.stringify({ name: 'one' }));
+  expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'two' }));
+  expect(opened).toBe(2);
+});
+
+it('does not write everything again and again when there is no room', async () => {
+  failures = 1;
+  failure = new DOMException('full', 'QuotaExceededError');
+  putResource(ALBUM, { name: 'one' });
+  await wait();
+  putResource(ARTIST, { name: 'two' });
+  await wait();
+  expect(textOf(ALBUM)).toBeNull();
+  expect(textOf(ARTIST)).toBe(JSON.stringify({ name: 'two' }));
+});
+
+it('deletes everything at sign-out also when that is lost halfway', async () => {
+  putResource(ALBUM, { name: 'one' });
+  await wait();
+  failures = 1;
+  void forgetKept();
+  await wait(20);
+  expect(rows!.size).toBe(0);
 });
 
 it('deletes everything at sign-out while another window has it open too', async () => {
