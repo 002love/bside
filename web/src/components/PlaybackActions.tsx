@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   Headphones,
@@ -11,7 +10,7 @@ import {
 import { CoverArt, type CoverArtProps } from '@/components/CoverArt';
 import { InfoTooltip } from '@/components/InfoTooltip';
 import { PixelEq } from '@/components/PixelEq';
-import { MOTION_DURATION } from '@/components/ui/motion';
+import { IconSwap } from '@/components/ui/IconSwap';
 import { useListenAlongState } from '@/headless';
 import { usePlayerCommands, useTrackPlaybackStatus } from '@/hooks/usePlayerSelector';
 import { cn } from '@/lib/utils';
@@ -211,24 +210,15 @@ export const QueueButton = memo(function QueueButton({
           className,
         )}
       >
-        <AnimatePresence initial={false}>
-          <motion.span
-            key={status}
-            initial={{ opacity: 0, scale: 0.6 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.6 }}
-            transition={{ duration: MOTION_DURATION.swapIcon, ease: 'easeInOut' }}
-            className="absolute inset-0 flex items-center justify-center"
-          >
-            {status === 'pending' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : status === 'added' ? (
-              <Check className="h-3.5 w-3.5" />
-            ) : (
-              <ListPlus className="h-3.5 w-3.5" />
-            )}
-          </motion.span>
-        </AnimatePresence>
+        <IconSwap id={status}>
+          {status === 'pending' ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : status === 'added' ? (
+            <Check className="h-3.5 w-3.5" />
+          ) : (
+            <ListPlus className="h-3.5 w-3.5" />
+          )}
+        </IconSwap>
       </button>
     </InfoTooltip>
   );

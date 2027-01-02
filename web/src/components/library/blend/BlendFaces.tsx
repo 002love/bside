@@ -5,7 +5,7 @@ import { useLibraryNav } from '@/components/library/LibraryNav';
 import { ThingArt } from '@/components/library/ThingArt';
 import { SheetHeader } from '@/components/ui/MenuSheet';
 import { Sheet } from '@/components/ui/Sheet';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { LazyTooltip } from '@/components/ui/LazyTooltip';
 import { UserAvatar } from '@/components/UserAvatar';
 import { cn } from '@/lib/utils';
 import type { BlendedFor, Song } from '@/types/library';
@@ -70,9 +70,14 @@ export function BlendFaces({
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <LazyTooltip
+      side="top"
+      contentClassName="px-3 py-2"
+      content={<BlendReasons byPriority={byPriority} selfUri={selfUri} />}
+    >
+      {(trigger) => (
         <span
+          {...trigger}
           role="group"
           aria-label={label}
           className={cn('inline-flex shrink-0', className)}
@@ -100,32 +105,41 @@ export function BlendFaces({
             </button>
           ))}
         </span>
-      </TooltipTrigger>
-      <TooltipContent side="top" className="px-3 py-2">
-        <ul className="flex flex-col gap-1.5">
-          {byPriority.map((person) => {
-            const { who, why } = blendReasonParts(person, selfUri);
-            return (
-              <li key={person.uri} className="flex items-center gap-2 text-[13px] leading-snug">
-                <span aria-hidden="true" className="inline-flex shrink-0">
-                  <UserAvatar
-                    name={person.name}
-                    imageUrl={person.image_url}
-                    size="xs"
-                    disableCrossfade
-                    className="pointer-events-none"
-                  />
-                </span>
-                <span className="min-w-0">
-                  <span className="font-medium text-white">{who}</span>{' '}
-                  <span className="text-[var(--ink-secondary)]">{why}</span>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      </TooltipContent>
-    </Tooltip>
+      )}
+    </LazyTooltip>
+  );
+}
+
+function BlendReasons({
+  byPriority,
+  selfUri,
+}: {
+  byPriority: readonly BlendedFor[];
+  selfUri: string | null;
+}) {
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {byPriority.map((person) => {
+        const { who, why } = blendReasonParts(person, selfUri);
+        return (
+          <li key={person.uri} className="flex items-center gap-2 text-[13px] leading-snug">
+            <span aria-hidden="true" className="inline-flex shrink-0">
+              <UserAvatar
+                name={person.name}
+                imageUrl={person.image_url}
+                size="xs"
+                disableCrossfade
+                className="pointer-events-none"
+              />
+            </span>
+            <span className="min-w-0">
+              <span className="font-medium text-white">{who}</span>{' '}
+              <span className="text-[var(--ink-secondary)]">{why}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
