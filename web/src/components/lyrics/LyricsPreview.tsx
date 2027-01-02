@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { LiveLyricsView, LiveRecordLyrics } from '@/components/lyrics/LiveLyrics';
 import { MoodStage } from '@/components/lyrics/MoodStage';
 import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { useFitScale } from '@/components/settings/useFitScale';
@@ -9,7 +10,6 @@ import { usePlayerState } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useMoodPart } from '@/hooks/useMoodStage';
 import { useRecordFace } from '@/hooks/useRecordFace';
-import { useReportedPosition } from '@/hooks/useSongClock';
 import { useCoverAccent } from '@/lib/extractColor';
 import { useLyricsPrefs } from '@/lib/lyricsPrefs';
 import type { AccountProfile } from '@/types/api';
@@ -53,16 +53,43 @@ const EXAMPLE_MOOD: TrackMood = {
 };
 const noop = () => {};
 
-/** The position in a song that does not exist, over and over. */
+/** The position in a song that does not exist, over and over. Pauses while the tab is hidden. */
 function useExampleClock(isOn: boolean): number {
   const [positionMs, setPositionMs] = useState(2 * LINE_MS);
   useEffect(() => {
     if (!isOn) return;
-    const timer = window.setInterval(
-      () => setPositionMs((now) => (now + 250) % EXAMPLE_MS),
-      250,
-    );
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer != null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (timer != null) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      timer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          stop();
+          return;
+        }
+        setPositionMs((now) => (now + 250) % EXAMPLE_MS);
+      }, 250);
+    };
+    start();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      stop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [isOn]);
   return positionMs;
 }
@@ -73,7 +100,6 @@ function useExampleClock(isOn: boolean): number {
  */
 export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
   const player = usePlayerState();
-  const reportedPosition = useReportedPosition();
   const { layout, look } = useLyricsPrefs();
   const { track } = player;
   const palette = useCoverAccent(track?.cover_url, track?.uri);
@@ -84,13 +110,22 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
   const face = useRecordFace(profile);
   const backdropRef = useRef<BackdropHandle>(null);
   const breathe = useCallback(() => backdropRef.current?.breathe(), []);
-  const view = {
+
+  const previewSong = useMemo(
+    () => ({
+      uri: track?.uri ?? '',
+      name: track?.name ?? 'Your song',
+      artists: track?.all_artists ?? '',
+      coverUrl: track?.cover_url ?? null,
+    }),
+    [track?.uri, track?.name, track?.all_artists, track?.cover_url],
+  );
+
+  const baseView = {
     lyrics: isLive ? lyrics : EXAMPLE,
     loading: false,
     error: null,
     onRetry: noop,
-    positionMs: isLive ? reportedPosition.positionMs : exampleMs,
-    positionAt: isLive ? reportedPosition.positionAt : undefined,
     isActivelyPlaying: isLive,
     isBuffering: player.isBuffering,
     canSeek: false,
@@ -109,7 +144,10 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
         className="relative w-full max-w-[860px] overflow-hidden rounded-[14px] bg-[var(--bg-canvas)] shadow-[0_0_0_1px_var(--hairline-strong)]"
         style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}` }}
       >
-        <MoodStage example={isLive ? undefined : { mood: EXAMPLE_MOOD, positionMs: exampleMs }}>
+        <MoodStage
+          example={isLive ? undefined : { mood: EXAMPLE_MOOD, positionMs: exampleMs }}
+          layoutKey={scale}
+        >
           <div
             className="absolute top-0 left-0 flex origin-top-left items-center"
             style={{ ...SCREEN, transform: `scale(${scale})` }}
@@ -121,21 +159,26 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
               palette={palette}
               isMoving
             />
-            {look === 'record' && (
-              <RecordLyrics
-                {...view}
-                song={{
-                  uri: track?.uri ?? '',
-                  name: track?.name ?? 'Your song',
-                  artists: track?.all_artists ?? '',
-                  coverUrl: track?.cover_url ?? null,
-                }}
-                face={face}
-                progress={isLive ? undefined : exampleMs / EXAMPLE_MS}
-                color={palette.accent}
-                isTextOnly={layout === 'text'}
-              />
-            )}
+            {look === 'record' &&
+              (isLive ? (
+                <LiveRecordLyrics
+                  {...baseView}
+                  song={previewSong}
+                  face={face}
+                  color={palette.accent}
+                  isTextOnly={layout === 'text'}
+                />
+              ) : (
+                <RecordLyrics
+                  {...baseView}
+                  positionMs={exampleMs}
+                  song={previewSong}
+                  face={face}
+                  progress={exampleMs / EXAMPLE_MS}
+                  color={palette.accent}
+                  isTextOnly={layout === 'text'}
+                />
+              ))}
             {look === 'lines' && layout === 'cover' && (
               <div className="relative ml-20 w-[368px] shrink-0">
                 <PreviewCover uri={track?.uri} src={track?.cover_url} />
@@ -151,7 +194,15 @@ export function LyricsPreview({ profile }: { profile: AccountProfile | null }) {
             )}
             {look === 'lines' && (
               <div className="relative h-full min-w-0 flex-1 px-14">
-                <LyricsView {...view} room={layout === 'cover' ? 'beside' : 'screen'} />
+                {isLive ? (
+                  <LiveLyricsView {...baseView} room={layout === 'cover' ? 'beside' : 'screen'} />
+                ) : (
+                  <LyricsView
+                    {...baseView}
+                    positionMs={exampleMs}
+                    room={layout === 'cover' ? 'beside' : 'screen'}
+                  />
+                )}
               </div>
             )}
           </div>

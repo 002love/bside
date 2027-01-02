@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { InfoTooltip } from '@/components/InfoTooltip';
-import { LyricsView } from '@/components/LyricsView';
 import { CoverBackdrop, type BackdropHandle } from '@/components/lyrics/CoverBackdrop';
+import { LiveLyricsView, LiveRecordLyrics } from '@/components/lyrics/LiveLyrics';
 import { LyricsOptionsPopover } from '@/components/lyrics/LyricsOptionsPopover';
 import { MoodStage } from '@/components/lyrics/MoodStage';
-import { RecordLyrics } from '@/components/lyrics/RecordLyrics';
 import { CloseIcon, TextSizeIcon } from '@/components/playerIcons';
 import {
   usePlayerState,
 } from '@/headless';
 import { useLyrics } from '@/hooks/useLyrics';
 import { useRecordFace } from '@/hooks/useRecordFace';
-import { useReportedPosition } from '@/hooks/useSongClock';
 import { useWakeLock } from '@/hooks/useWakeLock';
 import { useCoverAccent } from '@/lib/extractColor';
 import { stepSize, getLyricsPrefs, updateLyricsPrefs, useLyricsPrefs } from '@/lib/lyricsPrefs';
@@ -49,7 +47,6 @@ function LyricsPageView({
   canMove: boolean;
 }) {
   const player = usePlayerState();
-  const reportedPosition = useReportedPosition();
   const { track, seek } = player;
   const { look } = useLyricsPrefs();
   const face = useRecordFace(profile, avatarMap);
@@ -57,12 +54,16 @@ function LyricsPageView({
   const palette = useCoverAccent(track?.cover_url, track?.uri || track?.name);
   const { lyrics, loading, error, retry } = useLyrics(track, true, player.queueNext[0]);
   const isActivelyPlaying = player.isPlaying && !player.isPaused;
-  useWakeLock(isActivelyPlaying);
+  // Freeze all animations, timers, wake lock, and background motion while covered by fullscreen.
+  const isActive = isActivelyPlaying && !isCovered;
+  useWakeLock(isActive);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsRef = useRef<HTMLButtonElement>(null);
   const handleSeek = useCallback((ms: number) => void seek(ms), [seek]);
   const backdropRef = useRef<BackdropHandle>(null);
-  const breathe = useCallback(() => backdropRef.current?.breathe(), []);
+  const breathe = useCallback(() => {
+    if (!isCovered) backdropRef.current?.breathe();
+  }, [isCovered]);
 
   useEffect(() => {
     if (isCovered) return;
@@ -83,18 +84,31 @@ function LyricsPageView({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [onClose, isCovered]);
 
+  const recordSong = useMemo(
+    () =>
+      track
+        ? {
+            uri: track.uri,
+            name: track.name,
+            artists: track.all_artists,
+            coverUrl: track.cover_url,
+          }
+        : null,
+    [track],
+  );
+
   const view = {
     lyrics,
     loading,
     error,
     onRetry: retry,
-    ...reportedPosition,
     durationMs: player.durationMs,
-    isActivelyPlaying,
+    isActivelyPlaying: isActive,
     isBuffering: player.isBuffering,
     canSeek: canMove && player.durationMs > 0 && player.restrictions.can_seek,
     onSeek: handleSeek,
     onLine: breathe,
+    frozen: isCovered,
   };
 
   return (
@@ -111,24 +125,19 @@ function LyricsPageView({
         songUri={track?.uri}
         coverUrl={track?.cover_url}
         palette={palette}
-        isMoving={isActivelyPlaying}
+        isMoving={isActive}
       />
-      {track && look === 'record' && (
-        <RecordLyrics
+      {recordSong && look === 'record' && (
+        <LiveRecordLyrics
           {...view}
-          song={{
-            uri: track.uri,
-            name: track.name,
-            artists: track.all_artists,
-            coverUrl: track.cover_url,
-          }}
+          song={recordSong}
           face={face}
           color={palette.accent}
         />
       )}
       <div className={cn('relative h-full px-4 sm:px-8 lg:px-12', track && look === 'record' && 'hidden')}>
         {track ? (
-          look === 'lines' && <LyricsView {...view} room="page" />
+          look === 'lines' && <LiveLyricsView {...view} room="page" />
         ) : (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <p className="text-2xl font-bold tracking-tight">Nothing playing</p>
