@@ -868,6 +868,16 @@ describe('the history', () => {
     expect(text()).toMatch(/^Song 3Artistnow/);
   });
 
+  it('asks for what was played while the panel was closed', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await render('history');
+    await act(async () => root.render(null));
+    history = [record(3, 0), ...history];
+    await render('history', {}, 1);
+    expect(asked).toHaveLength(2);
+    expect(text()).toMatch(/^Song 3Artistnow/);
+  });
+
   it('asks again if another tab was opened before the answer was there', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     await render('history');

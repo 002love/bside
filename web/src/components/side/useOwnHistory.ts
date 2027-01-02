@@ -51,7 +51,8 @@ export function useOwnHistory(selfUri: string): OwnHistory & { loadMore: () => v
   // Both requests build on what the other one has brought, also before React shows it.
   const latest = useRef(pages);
   const pending = useRef<AbortController | null>(null);
-  const lastRefresh = useRef(refreshTick);
+  // None yet when the panel opens, so it also asks for what was played while it was closed.
+  const lastRefresh = useRef<number | null>(null);
 
   const change = useCallback((next: Partial<Pages>) => {
     latest.current = { ...latest.current, ...next };
