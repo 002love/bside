@@ -93,14 +93,16 @@ function useContainerImageSize(
   const [detectedSize, setDetectedSize] = useState<CrossfadeImageSize | null>(null);
   const probeRef = useRef<HTMLElement | null>(null);
   const resolvedSize = staticSize ?? detectedSize;
-  const canRewrite = Boolean(src && spotifyCoverUrl(src, 'thumb') !== src);
-  const waitingDetect = resolvedSize === null && canRewrite;
+  // Skip URL rewrite check completely when `imageSize` is already known statically.
+  const canRewrite =
+    resolvedSize === null && Boolean(src && spotifyCoverUrl(src, 'thumb') !== src);
+  const waitingDetect = canRewrite;
 
+  // Detect once as soon as a probe or mounted element exists so late `src` changes never double-commit.
   useLayoutEffect(() => {
-    if (!waitingDetect) return;
-    if (!probeRef.current) return;
+    if (resolvedSize !== null || !probeRef.current) return;
     setDetectedSize(detectThumbFromParent(probeRef.current) ? 'thumb' : 'full');
-  }, [waitingDetect]);
+  }, [resolvedSize, waitingDetect]);
 
   return { resolvedSize, waitingDetect, probeRef };
 }

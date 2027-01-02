@@ -17,6 +17,7 @@ export function JamLabel({
       <CrossfadeImage
         src={coverUrl}
         alt=""
+        imageSize="full"
         fallback={
           <div className="flex h-full w-full items-start justify-center bg-[#1b1b21] pt-[11%]">
             <BrandMark className="h-[26%] w-[26%]" />

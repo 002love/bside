@@ -7,9 +7,11 @@ import {
   fallbackPaletteForSeed,
   paletteFromRgbInt,
   peekPalette,
+  preloadCovers,
   useCoverAccent,
+  useCoverGlow,
 } from './extractColor';
-import { clearImageCache } from './imageCache';
+import { clearImageCache, isImageReady } from './imageCache';
 
 // Pictures come straight from their source here, like on any other computer.
 vi.mock('@/lib/pictures', () => ({ pictureUrl: (url: string) => url }));
@@ -165,5 +167,151 @@ describe('extractPalette', () => {
 
     await finishLoading(url, 1);
     await expect(palette).resolves.toEqual(paletteFromRgbInt(0x2040d0));
+  });
+
+  it('commits cached palettes in a single render without render-time setState cascades', async () => {
+    COLORS['/cached-hit-a.jpg'] = 0xd0202a;
+    COLORS['/cached-hit-b.jpg'] = 0x20a060;
+    const pA = extractPalette('/cached-hit-a.jpg');
+    await finishLoading('/cached-hit-a.jpg');
+    await pA;
+    const pB = extractPalette('/cached-hit-b.jpg');
+    await finishLoading('/cached-hit-b.jpg');
+    await pB;
+
+    const seenAccents: string[] = [];
+    function CountingProbe({ url }: { url: string }) {
+      const palette = useCoverAccent(url, 'seed');
+      seenAccents.push(palette.accent);
+      return <span data-accent={palette.accent} />;
+    }
+
+    await act(async () => root.render(<CountingProbe url="/cached-hit-a.jpg" />));
+    expect(seenAccents).toEqual([paletteFromRgbInt(0xd0202a).accent]);
+    expect(accent()).toBe(paletteFromRgbInt(0xd0202a).accent);
+
+    seenAccents.length = 0;
+    await act(async () => root.render(<CountingProbe url="/cached-hit-b.jpg" />));
+    expect(seenAccents).toEqual([paletteFromRgbInt(0x20a060).accent]);
+    expect(accent()).toBe(paletteFromRgbInt(0x20a060).accent);
+  });
+
+  it('preloadCovers fetches both display cover image and 64x64 CORS sample and cancels queued items', async () => {
+    const hashA = '00112233445566778899aabb';
+    const hashB = 'ffeeddccbbaa998877665544';
+    const hashC = '11223344556677889900aabb';
+    const fullA = `https://i.scdn.co/image/ab67616d0000b273${hashA}`;
+    const sampleA = `https://i.scdn.co/image/ab67616d00004851${hashA}`;
+    const fullB = `https://i.scdn.co/image/ab67616d0000b273${hashB}`;
+    const sampleB = `https://i.scdn.co/image/ab67616d00004851${hashB}`;
+    const fullC = `https://i.scdn.co/image/ab67616d0000b273${hashC}`;
+    COLORS[sampleA] = 0xd0202a;
+    COLORS[sampleB] = 0x2040d0;
+
+    const cancel = preloadCovers([fullA, fullB, fullC]);
+    // Pump runs asynchronously on idle/timeout; cancel C before the 3rd slot starts by cancelling immediately after pump starts.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Concurrency is capped at 2: A and B have started (each fetching display image + 64x64 sample), C has not started yet.
+    expect(requestsFor(fullA)).toHaveLength(1);
+    expect(requestsFor(fullA)[0].crossOrigin).toBeNull();
+    expect(requestsFor(sampleA)).toHaveLength(1);
+    expect(requestsFor(sampleA)[0].crossOrigin).toBe('anonymous');
+    expect(requestsFor(fullB)).toHaveLength(1);
+    expect(requestsFor(sampleB)).toHaveLength(1);
+    expect(requestsFor(fullC)).toHaveLength(0);
+
+    // Cancel before A/B complete: C must remain unrequested when A/B finish.
+    cancel();
+    await finishLoading(fullA);
+    await finishLoading(sampleA);
+    await finishLoading(fullB);
+    await finishLoading(sampleB);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(isImageReady(fullA)).toBe(true);
+    expect(peekPalette(fullA)).toEqual(paletteFromRgbInt(0xd0202a));
+    expect(isImageReady(fullB)).toBe(true);
+    expect(requestsFor(fullC)).toHaveLength(0);
+  });
+
+  it('renders concurrent dark and bright glows on isolated canvases without overwriting pixels', async () => {
+    const url = '/race-free-glow.jpg';
+    COLORS[url] = 0xd05020;
+
+    const createdCanvases: HTMLCanvasElement[] = [];
+    const blobCallbacks: Array<() => void> = [];
+    const origCreateElement = document.createElement.bind(document);
+    const origImageData = globalThis.ImageData;
+    const origCreateObjectURL = URL.createObjectURL;
+
+    vi.stubGlobal(
+      'ImageData',
+      class FakeImageData {
+        constructor(
+          public data: Uint8ClampedArray,
+          public width: number,
+          public height: number,
+        ) {}
+      },
+    );
+    let blobSeq = 0;
+    URL.createObjectURL = (blob: Blob) => {
+      blobSeq += 1;
+      return `blob:mock-${blobSeq}-${(blob as unknown as { firstR: number }).firstR}`;
+    };
+
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
+      const el = origCreateElement(tag);
+      if (tag === 'canvas') {
+        const canvas = el as HTMLCanvasElement;
+        createdCanvases.push(canvas);
+        let lastPutR = -1;
+        canvas.getContext = (() => ({
+          ...fakeContext(),
+          putImageData(imgData: ImageData) {
+            lastPutR = imgData.data[0];
+          },
+        })) as unknown as typeof canvas.getContext;
+        canvas.toBlob = ((cb: BlobCallback) => {
+          blobCallbacks.push(() => cb({ firstR: lastPutR } as unknown as Blob));
+        }) as typeof canvas.toBlob;
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    function DualGlow({ src }: { src: string }) {
+      const dark = useCoverGlow(src, false);
+      const bright = useCoverGlow(src, true);
+      return <div data-dark={dark ?? ''} data-bright={bright ?? ''} />;
+    }
+
+    try {
+      await act(async () => root.render(<DualGlow src={url} />));
+      await finishLoading(url);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      // Both dark and bright deferred toBlob callbacks are pending simultaneously.
+      expect(blobCallbacks).toHaveLength(2);
+      await act(async () => {
+        blobCallbacks.forEach((finish) => finish());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const el = container.querySelector('div')!;
+      const darkUrl = el.dataset.dark!;
+      const brightUrl = el.dataset.bright!;
+      expect(darkUrl).toMatch(/^blob:mock-/);
+      expect(brightUrl).toMatch(/^blob:mock-/);
+      // Extract the first red pixel channel written into each canvas: bright must be strictly lighter than dark!
+      const darkR = Number(darkUrl.split('-').at(-1));
+      const brightR = Number(brightUrl.split('-').at(-1));
+      expect(brightR).toBeGreaterThan(darkR);
+    } finally {
+      createSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      if (origImageData) vi.stubGlobal('ImageData', origImageData);
+      else Reflect.deleteProperty(globalThis, 'ImageData');
+    }
   });
 });
